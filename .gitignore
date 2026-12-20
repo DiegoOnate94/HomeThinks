@@ -1,5 +1,6 @@
-# Datos reales: base de datos y respaldos (finanzas, usuarios y hashes de contraseñas)
+# Datos reales: la base principal SÍ va (el repositorio es privado); respaldos y archivos temporales de SQLite no
 *.db
+!homethinks.db
 *.db-journal
 *.db-wal
 *.db-shm

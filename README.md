@@ -107,7 +107,12 @@ equipos, instala a mano `~/.homethinks/https/ca.crt` para que el navegador no mu
 - Todo se guarda en `homethinks.db`, en la carpeta del proyecto. **Haz copias de ese archivo**: es tu información.
 - La clave que firma las sesiones recordadas («Mantener sesión») está en `~/.homethinks/clave_sesion`. Si la
   borras, se cierran las sesiones recordadas de todos.
-- `homethinks.db` y las carpetas de respaldos están en `.gitignore`: nunca se suben al repositorio.
+- Este repositorio es **privado** e incluye `homethinks.db` con los datos del hogar. Las carpetas de respaldos y
+  los archivos temporales de SQLite (`-journal`, `-wal`) están en `.gitignore`.
+- Para llevar los cambios de un equipo a otro: detén la app, haz `git add homethinks.db`, `git commit` y
+  `git push`; en el otro equipo, `git pull` antes de abrirla. Usa la app en **un solo equipo a la vez**: Git no
+  puede combinar dos versiones distintas de la base.
+- Si alguna vez haces público el repositorio, quita antes la base del historial.
 
 ## Estructura
 
