@@ -1,0 +1,6 @@
+streamlit
+sqlalchemy>=2.0
+pandas
+openpyxl
+defusedxml
+segno>=1.6

@@ -1,0 +1,204 @@
+"""Enrutador principal de HomeThinks: sidebar y delegación a los módulos de views/.
+
+No consulta la BD directamente: las vistas usan services.py.
+"""
+from datetime import date
+
+import streamlit as st
+
+import services as svc
+import styles
+from database import SessionLocal, init_db
+from views import acceso, calendario, compras, despensa, finanzas, hogar, inicio, menu, presupuestos, recetario, usuarios
+from views.common import (cambiar_familia, cerrar_sesion, familia_id, navegar, plural, seccion_segura,
+                          sesion_activa, usuario_id)
+from views.finanzas import cdt, creditos, prestamos, recurrentes
+
+st.set_page_config(page_title="HomeThinks", page_icon=styles.FAVICON, layout="wide")
+styles.aplicar_estilos()
+
+
+@st.cache_resource
+def _arranque() -> bool:
+    init_db()
+    return True
+
+
+_arranque()
+svc.definir_sesion_activa(sesion_activa)  # services.py exige el rol de esta sesión en cada escritura
+
+# Sin sesión vigente y una familia activa no se dibuja nada más.
+with SessionLocal() as db:
+    familias = acceso.validar(db)
+    invitacion = acceso.invitacion_abierta(db)
+    if not familias or invitacion:
+        acceso.render(db, invitacion)
+        st.stop()
+
+
+def _recurrentes_automaticos() -> None:
+    """Registra los recurrentes automáticos vencidos una vez al día por sesión (y al cambiar de familia, que
+    vacía st.session_state). Avisa con un toast lo que registró y lo que quedó pendiente."""
+    marca = (familia_id(), date.today())
+    if st.session_state.get("_rec_auto") == marca:
+        return
+    st.session_state["_rec_auto"] = marca
+    with SessionLocal() as db:
+        res = svc.registrar_recurrentes_automaticos(db, familia_id(), usuario_id())
+    if res.registrados:
+        nombres = ", ".join(dict.fromkeys(n for n, _ in res.registrados))
+        st.toast(f"{plural(len(res.registrados), 'recurrente registrado', 'recurrentes registrados')} "
+                 f"automáticamente: {nombres}.", icon=":material/event_repeat:", duration="long")
+    for nombre, fecha, error in res.fallidos:
+        st.toast(f"No se pudo registrar '{nombre}' del {fecha.strftime('%d/%m/%Y')}: "
+                 f"{error} Quedó en Recurrentes por registrar.", icon=":material/warning:", duration="long")
+
+
+_recurrentes_automaticos()
+
+# Menú lateral agrupado en módulos: (título del grupo, ícono del grupo, {opción: vista}).
+# Las opciones son texto plano (es lo que guarda st.session_state["nav_<módulo>"]); el ícono solo se
+# añade al dibujarlas (ICONOS). Si se renombra una opción, actualizar IR en views/inicio.py y
+# OPCION_TARJETAS en views/finanzas.
+# "inicio" no es un grupo: se dibuja como una sola opción («Inicio») que abre el Dashboard.
+INICIO = "Dashboard"
+MODULOS = {
+    "inicio": ("Inicio", ":material/home:", {
+        INICIO: inicio.render,
+    }),
+    "recetas": ("Recetas", ":material/restaurant:", {
+        "Artículos y Despensa": despensa.render,
+        "Recetario": recetario.render,
+        "Planificador de Menú": menu.render,
+        "Listas de Compras": compras.render,
+    }),
+    "finanzas": ("Finanzas", ":material/account_balance_wallet:", {
+        "Mis Cuentas": finanzas.render_cuentas,
+        "Transacciones": finanzas.render_transacciones,
+        finanzas.OPCION_TARJETAS: finanzas.render_tarjetas,
+        "Recurrentes": recurrentes.render,
+        "Presupuestos": presupuestos.render,
+        "Categorías y Etiquetas": finanzas.render_categorias,
+    }),
+    "deudas": ("Deudas y CDT", ":material/trending_up:", {
+        "Créditos": creditos.render,
+        "Préstamos": prestamos.render,
+        "CDT": cdt.render,
+    }),
+    "hogar": ("Hogar", ":material/cottage:", {
+        "Familia y Miembros": hogar.render_familia,
+        "Calendario": calendario.render,
+    }),
+}
+# Grupo «Administrador»: solo lo ve el administrador de la app (usuario 1).
+with SessionLocal() as db:
+    if svc.es_admin_app(db, usuario_id()):
+        MODULOS["admin"] = ("Administrador", ":material/admin_panel_settings:", {
+            "Usuarios": usuarios.render,
+        })
+# No está en los grupos: se abre desde el perfil, al pie del menú (foto y nombre).
+CUENTA = "Mi Cuenta"
+# Íconos de línea (Material Symbols Rounded, incluidos en Streamlit): uno distinto por opción.
+ICONOS = {
+    "Dashboard": "space_dashboard",
+    "Artículos y Despensa": "kitchen",
+    "Recetario": "menu_book",
+    "Planificador de Menú": "calendar_month",
+    "Listas de Compras": "shopping_cart",
+    "Mis Cuentas": "account_balance",
+    finanzas.OPCION_TARJETAS: "credit_card",
+    "Transacciones": "receipt_long",
+    "Recurrentes": "event_repeat",
+    "Presupuestos": "donut_large",
+    "Categorías y Etiquetas": "sell",
+    "Créditos": "request_quote",
+    "Préstamos": "handshake",
+    "CDT": "savings",
+    "Familia y Miembros": "family_restroom",
+    "Calendario": "event_note",
+    "Usuarios": "manage_accounts",
+}
+
+
+def _etiqueta_menu(opcion: str) -> str:
+    return f":material/{ICONOS[opcion]}: {opcion}" if opcion in ICONOS else opcion
+
+
+VISTAS = {nombre: fn for _, _, opciones in MODULOS.values() for nombre, fn in opciones.items()}
+VISTAS[CUENTA] = hogar.render_cuenta
+
+# Un st.radio por módulo; al elegir una opción en uno, los demás quedan sin selección.
+_primero = next(iter(MODULOS))
+for _mod, (_, _, _ops) in MODULOS.items():
+    # Una sesión abierta antes del cambio de íconos puede guardar "📊 Dashboard": se descarta.
+    if st.session_state.get(f"nav_{_mod}") not in (None, *_ops):
+        del st.session_state[f"nav_{_mod}"]
+    st.session_state.setdefault(f"nav_{_mod}", next(iter(_ops)) if _mod == _primero else None)
+
+
+def _elegir_vista(modulo: str) -> None:
+    if st.session_state.get(f"nav_{modulo}") is None:
+        return
+    for otro in MODULOS:
+        if otro != modulo:
+            st.session_state[f"nav_{otro}"] = None
+    st.session_state["nav_cuenta"] = None
+
+
+with SessionLocal() as db:
+    perfil = svc.obtener_perfil_sesion(db, st.session_state["UsuarioId"], st.session_state["FamiliaId"])
+
+familia = next(f for f in familias if f.familia_id == st.session_state["FamiliaId"])
+
+
+def _elegir_familia() -> None:
+    cambiar_familia(st.session_state["sb_familia"])
+
+
+with st.sidebar:
+    # La marca (logo y nombre) lleva al Dashboard: el botón la cubre sin verse.
+    with st.container(key="sb_marca"):
+        styles.render_sidebar_brand(sidebar=False)
+        st.button("Ir al inicio", key="sb_logo", type="tertiary", on_click=navegar, args=("inicio", INICIO))
+    # «Inicio» es una opción directa que abre el Dashboard. Los demás módulos son grupos colapsables
+    # (st.expander) con el título del mismo tamaño que las opciones; empiezan cerrados.
+    # sb_menu es la única parte del panel con scroll: queda entre la marca y el pie, que nunca la tapan.
+    with st.container(key="sb_menu"):
+        for _mod, (_titulo, _icono, _ops) in MODULOS.items():
+            if _mod == "inicio":
+                with st.container(key="sb_inicio"):
+                    st.radio(_titulo, list(_ops), key=f"nav_{_mod}", on_change=_elegir_vista, args=(_mod,),
+                             format_func=lambda _: f"{_icono} {_titulo}", label_visibility="collapsed")
+                continue
+            with st.expander(_titulo, icon=_icono, expanded=False):
+                st.radio(_titulo, list(_ops), key=f"nav_{_mod}", on_change=_elegir_vista, args=(_mod,),
+                         format_func=_etiqueta_menu, label_visibility="collapsed")
+    iniciales = "".join(p[0] for p in perfil.usuario_nombre.split()[:2]).upper() or "?"
+    with st.container(key="sb_pie"):  # fijo abajo: no se sale de la ventana al abrir grupos
+        with st.container(key="sb_perfil"):  # todo el bloque abre Mi Cuenta (el botón lo cubre, invisible)
+            styles.render_sidebar_profile(iniciales, perfil.usuario_nombre,
+                                          perfil.familia_nombre,
+                                          activo=st.session_state.get("nav_cuenta") == CUENTA)
+            st.button(CUENTA, key="sb_cuenta", type="tertiary", on_click=navegar, args=("cuenta", CUENTA))
+        with st.container(key="sb_sesion"):
+            if len(familias) > 1:
+                nombres = {f.familia_id: f.nombre for f in familias}
+                st.session_state["sb_familia"] = familia.familia_id
+                st.selectbox("Familia activa", list(nombres), format_func=nombres.get, key="sb_familia",
+                             on_change=_elegir_familia)
+            st.button(":material/logout: Cerrar sesión", key="sb_salir", on_click=cerrar_sesion, width="stretch")
+
+vista = next((st.session_state[f"nav_{m}"] for m in ("cuenta", *MODULOS) if st.session_state.get(f"nav_{m}") in VISTAS),
+             next(iter(VISTAS)))
+if familia.rol == svc.ROL_LECTURA:
+    st.info("Tienes acceso de solo lectura en esta familia: puedes consultar todo, pero no guardar cambios.",
+            icon=":material/visibility:")
+with SessionLocal() as db, seccion_segura("esta página", db):
+    VISTAS[vista](db)
+
+# Al cambiar de vista (menú lateral o accesos directos del Dashboard): se muestra desde arriba y, en móvil,
+# se cierra el sidebar. Las claves no empiezan por "nav_": views.common.navegar() pone esas en None.
+if st.session_state.get("_vista_anterior", vista) != vista:
+    st.session_state["_cambios_vista"] = st.session_state.get("_cambios_vista", 0) + 1
+    styles.cerrar_sidebar_movil(st.session_state["_cambios_vista"])
+st.session_state["_vista_anterior"] = vista

@@ -1,0 +1,516 @@
+"""Vista: Créditos y Obligaciones (préstamos, tasas y tabla de amortización)."""
+from datetime import date
+from html import escape
+
+import streamlit as st
+
+import services as svc
+import styles
+from database import SessionLocal
+from views.common import ejecutar, familia_id, flash, moneda, mostrar_flash, num, porcentaje, usuario_id
+
+NONCE = "cre_form_nonce"
+
+
+def _etiqueta_sub(s) -> str:
+    return f"{s.categoria.CategoriaNombre} › {s.SubCategoriaNombre}"
+
+
+SIN_CUENTA = 0
+
+
+def _selector_cuenta(cuentas: list, key: str, preferida: int | None = None):
+    por_id = {c.CuentaId: c for c in cuentas}
+    ids = list(por_id)
+    principal = (ids.index(preferida) if preferida in ids
+                 else next((i for i, c in enumerate(cuentas) if c.CuentaEsPrincipal), 0))
+    return st.selectbox("Cuenta de pago", ids, index=principal, key=key,
+                        format_func=lambda i: svc.etiqueta_cuenta(por_id[i]))
+
+
+def _selector_cuenta_asociada(cuentas: list, key: str, actual: int | None = None):
+    """Cuenta asociada al crédito: solo las que ve quien usa la app (una privada oculta el crédito a los demás)."""
+    por_id = {c.CuentaId: c for c in cuentas
+              if c.CuentaTipo == "AHO" and c.CuentaPadreId is None and svc.saldo_visible(c)}
+    ids = [SIN_CUENTA, *por_id]
+    return st.selectbox("Cuenta asociada (opcional)", ids, index=ids.index(actual) if actual in ids else 0,
+                        key=key, format_func=lambda i: "Ninguna" if i == SIN_CUENTA else svc.etiqueta_cuenta(por_id[i]),
+                        help="Cuenta de donde suelen salir las cuotas. Si es una cuenta privada, solo su titular "
+                             "ve el crédito.") or None
+
+
+def _selector_subcategoria(subcategorias: list, key: str):
+    por_id = {s.SubCategoriaId: s for s in subcategorias}
+    return st.selectbox("Subcategoría del gasto", [None, *por_id], key=key, placeholder="Sin subcategoría",
+                        format_func=lambda i: "Sin subcategoría" if i is None else _etiqueta_sub(por_id[i]),
+                        help="El pago se registra como gasto y cuenta en el presupuesto de esta subcategoría.")
+
+
+# ---------------------------------------------------------------------------
+# Métricas
+# ---------------------------------------------------------------------------
+def seccion_metricas(creditos: list) -> None:
+    r = svc.resumen_creditos(creditos)
+    with st.container(border=True):
+        with st.container(key="cred_resumen"):
+            c = st.columns(3)
+        c[0].metric("Deuda total a capital", moneda(r.deuda_capital))
+        c[1].metric("Compromiso mensual", moneda(r.compromiso_mensual),
+                    help="Suma de la próxima cuota pendiente (capital + interés + seguro) de cada crédito activo.")
+        if r.proximo_vencimiento:
+            dias = (r.proximo_vencimiento - date.today()).days
+            estado = f"vencida hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
+            c[2].metric("Próximo vencimiento", r.proximo_vencimiento.strftime("%d/%m/%Y"),
+                        delta=f"{r.proximo_credito} · {estado}", delta_color="off" if dias >= 0 else "inverse")
+        else:
+            c[2].metric("Próximo vencimiento", "—")
+
+
+# ---------------------------------------------------------------------------
+# Nuevo crédito
+# ---------------------------------------------------------------------------
+def form_nuevo_credito(cuentas: list) -> None:
+    n = st.session_state.get(NONCE, 0)
+    k = f"cre_new_{n}"
+    # Grupos "_grupo2_": en el teléfono sus filas de tres se reparten de a dos campos por línea (styles.py).
+    with st.container(key=f"{k}_grupo2_datos"):
+        c = st.columns(3)
+    nombre = c[0].text_input("Nombre del crédito", placeholder="Ej: Hipotecario, Vehículo", key=f"{k}_nombre")
+    entidad = c[1].text_input("Entidad (opcional)", placeholder="Ej: Bancolombia", key=f"{k}_entidad")
+    numero = c[2].text_input("N.º (opcional)", max_chars=50, key=f"{k}_numero")
+    cuenta_id = _selector_cuenta_asociada(cuentas, f"{k}_cuenta")
+    with st.container(key=f"{k}_grupo2_valores"):
+        fila_monto, fila_tasa, fila_seguros = st.columns(3), st.columns(3), st.columns(3)
+    c = fila_monto
+    monto = c[0].number_input("Monto prestado", min_value=0.0, step=1_000_000.0, format="%.0f",
+                              key=f"{k}_monto")
+    plazo = c[1].number_input("Plazo (meses)", min_value=1, max_value=svc.MAX_PLAZO_CREDITO, value=12,
+                              step=1, key=f"{k}_plazo")
+    tipo = c[2].radio("Tipo de tasa", list(svc.TIPOS_TASA_CREDITO), horizontal=True, key=f"{k}_tipo",
+                      format_func=lambda t: "E.A." if t == "EA" else "M.V.")
+    c = fila_tasa
+    tasa = c[0].number_input(f"Tasa (% {'E.A.' if tipo == 'EA' else 'M.V.'})", min_value=0.0,
+                             max_value=1000.0 if tipo == "EA" else 25.0, step=0.01, format="%.2f",
+                             key=f"{k}_tasa_{tipo}",
+                             help="Usa la tasa *cobrada* del extracto (no la pactada si el banco aplica otra).")
+    primera = c[1].date_input("Próxima cuota", value=date.today(), format="DD/MM/YYYY",
+                              key=f"{k}_fecha")
+    dia = c[2].number_input("Día de pago", min_value=1, max_value=31, value=primera.day, step=1,
+                            key=f"{k}_dia_{primera.isoformat()}")
+    c = fila_seguros
+    seg_vida = c[0].number_input("Seguro de vida", min_value=0.0, step=1000.0, format="%.0f", key=f"{k}_svida")
+    seg_inmueble = c[1].number_input("Seguro inmueble", min_value=0.0, step=1000.0, format="%.0f",
+                                     key=f"{k}_sinm", help="Seguros de incendio y terremoto.")
+    seg_otros = c[2].number_input("Comisiones / otros cargos", min_value=0.0, step=1000.0, format="%.0f",
+                                  key=f"{k}_sotros")
+    seguro = seg_vida + seg_inmueble + seg_otros
+    iniciado = st.toggle("El crédito ya está en curso (tiene cuotas pagadas)", key=f"{k}_iniciado")
+    previas, saldo, cuota_banco = 0, monto, 0.0
+    if iniciado:
+        with st.container(key=f"{k}_grupo2_curso"):
+            c = st.columns(3)
+        previas = c[0].number_input("Cuotas pagadas", min_value=0, max_value=max(int(plazo) - 1, 0), value=0,
+                                    step=1, key=f"{k}_previas",
+                                    help="Si el extracto dice 'Nro. cuota a cancelar: 018', ya pagaste 17.")
+        saldo = c[1].number_input("Saldo a capital", min_value=0.0, max_value=max(monto, 0.0),
+                                  value=monto, step=100_000.0, format="%.2f", key=f"{k}_saldo_{int(monto)}",
+                                  help="Tómalo del extracto: capital que aún debes.")
+        cuota_banco = c[2].number_input("Cuota sin seguros (opcional)", min_value=0.0, step=1000.0,
+                                        format="%.2f", key=f"{k}_cuota",
+                                        help="Cuota que cobra el banco. Si la indicas se respeta tal cual (cuota constante del banco). "
+                                             "Vacía (0): se calcula con el saldo y los meses restantes.")
+    if monto > 0 and saldo > 0 and plazo > previas:
+        try:
+            tasa_mv = svc.tasa_mensual_credito(tasa, tipo)
+            restantes = int(plazo - previas)
+            cuota = cuota_banco or svc.cuota_fija_credito(saldo, tasa_mv, restantes)
+            texto = f"durante {restantes} meses"
+            if cuota_banco:
+                meses = svc.meses_para_saldar(saldo, tasa_mv, cuota_banco)
+                texto = (":material/warning: no alcanza a cubrir los intereses" if meses is None
+                         else f"salda el crédito en ~{min(meses, restantes)} meses (quedan {restantes} de plazo)")
+            st.caption(f":material/info: Cuota: **{moneda(cuota)}** + seguros {moneda(seguro)} = "
+                       f"**{moneda(num(cuota) + seguro)}** {texto} · tasa {float(tasa_mv) * 100:.4f} % M.V.")
+        except svc.ServiceError as e:
+            st.caption(f":material/warning: {e}")
+    if st.button("Crear crédito", type="primary", disabled=monto <= 0, key=f"{k}_crear"):
+        with SessionLocal() as db:
+            try:
+                svc.crear_credito(db, familia_id(), nombre, entidad, monto, saldo_actual=saldo, tasa_interes=tasa,
+                                  tipo_tasa=tipo, plazo_meses=int(plazo), cuotas_pagadas_previas=int(previas),
+                                  seguro_mensual=seguro, dia_pago=int(dia), fecha_proxima_cuota=primera,
+                                  usuario_id=usuario_id(), cuota_fija=cuota_banco or None, numero=numero,
+                                  cuenta_id=cuenta_id, seguro_vida=seg_vida, seguro_inmueble=seg_inmueble,
+                                  seguro_otros=seg_otros)
+            except svc.ServiceError as e:
+                st.error(str(e))
+                return
+        st.session_state[NONCE] = n + 1
+        flash(f"Crédito '{nombre}' creado con su tabla de amortización.")
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Detalle por crédito
+# ---------------------------------------------------------------------------
+def tabla_cuotas(credito) -> None:
+    filas = [{
+        "Cuota": q.CreditoCuotaNumero,
+        "Fecha": q.CreditoCuotaFechaVence,
+        "Capital": moneda(q.CreditoCuotaCapital),
+        "Interés": moneda(q.CreditoCuotaInteres),
+        "Seguro": moneda(q.CreditoCuotaSeguro),
+        "Total": moneda(svc.total_cuota_credito(q)),
+        "Abono extra": moneda(q.CreditoCuotaAbono) if num(q.CreditoCuotaAbono) > 0 else "",
+        "Saldo": moneda(q.CreditoCuotaSaldo),
+        "Estado": ("Pagada (histórica)" if svc.es_cuota_historica(q) else "Pagada")
+        if q.CreditoCuotaEstado == "C" else (
+            "Vencida" if q.CreditoCuotaFechaVence < date.today() else "Pendiente"),
+    } for q in sorted(credito.cuotas, key=lambda q: q.CreditoCuotaNumero)]
+    solo_pendientes = st.toggle("Ver solo cuotas pendientes", key=f"cre_tabla_pend_{credito.CreditoId}")
+    if solo_pendientes:
+        filas = [f for f in filas if not f["Estado"].startswith("Pagada")]
+    st.dataframe(filas, hide_index=True, width="stretch", height=min(38 + 35 * len(filas), 320),
+                 column_config={"Fecha": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                                "Abono extra": st.column_config.TextColumn(
+                                    help="Abonos extra a capital (propios o subsidios) hechos en el periodo de la "
+                                         "cuota: Saldo = saldo anterior − capital − abono extra.")})
+
+
+def _tiempo(meses: int) -> str:
+    anios, resto = divmod(meses, 12)
+    partes = [f"{anios} año{'s' if anios != 1 else ''}" if anios else "",
+              f"{resto} mes{'es' if resto != 1 else ''}" if resto else ""]
+    return " y ".join(p for p in partes if p) or "0 meses"
+
+
+def indicadores(credito) -> None:
+    ind = svc.indicadores_credito(credito)
+    # Con key: los valores pueden pasar a otra línea ("17 años y / 9 meses") en vez de cortarse (ver styles.py).
+    with st.container(key=f"cred_ind_{credito.CreditoId}"):
+        c = st.columns(3)
+    c[0].metric("Cuotas ahorradas", f"{ind.cuotas_ahorradas}",
+                delta=f"{ind.plazo_proyectado} de {ind.plazo_original} pactadas" if ind.cuotas_ahorradas else None,
+                delta_color="off",
+                help="Plazo pactado − plazo proyectado con la cuota actual (por abonos y subsidios a capital).")
+    # Espacio duro: el monto no se parte entre "$" y la cifra cuando el valor pasa a otra línea.
+    c[1].metric("Ahorro vs lo esperado", moneda(ind.ahorro).replace(" ", " "), delta_color="off",
+                delta=f"{porcentaje(100 * ind.ahorro / ind.costo_esperado, 0)} menos en intereses y seguros"
+                if ind.costo_esperado > 0 and ind.ahorro > 0 else None,
+                help=f"Intereses + seguros del plan original ({ind.plazo_original} cuotas de "
+                     f"{moneda(credito.CreditoCuotaOriginal or credito.CreditoCuotaValor)} + seguros): "
+                     f"{moneda(ind.costo_esperado)}. Pagados + proyectados ahora: {moneda(ind.costo_real)}.")
+    c[2].metric("Tiempo restante", _tiempo(ind.cuotas_pendientes), delta_color="off",
+                delta=f"Termina {ind.fecha_fin.strftime('%m/%Y')}" if ind.fecha_fin else None,
+                help=f"{ind.cuotas_pendientes} cuotas pendientes.")
+
+
+def form_pagar(credito, cuentas: list, subcategorias: list) -> None:
+    cuota = svc.proxima_cuota_credito(credito)
+    if cuota is None:
+        return
+    k = f"cre_pay_{credito.CreditoId}"
+    total = svc.total_cuota_credito(cuota)
+    st.markdown(f"**{moneda(total)}** · vence {cuota.CreditoCuotaFechaVence.strftime('%d/%m/%Y')}")
+    st.caption(f"Capital {moneda(cuota.CreditoCuotaCapital)} · Interés {moneda(cuota.CreditoCuotaInteres)} · "
+               f"Seguro {moneda(cuota.CreditoCuotaSeguro)}. Solo el capital reduce el saldo del crédito.")
+    cuenta_id = _selector_cuenta(cuentas, f"{k}_cta", credito.CuentaId)
+    sub_id = _selector_subcategoria(subcategorias, f"{k}_sub")
+    fecha = st.date_input("Fecha de pago", value=date.today(), format="DD/MM/YYYY", key=f"{k}_fecha")
+    if st.button("Confirmar pago", type="primary", key=f"{k}_ok"):
+        ejecutar(svc.pagar_cuota_credito, familia_id(), credito.CreditoId, cuota.CreditoCuotaNumero, cuenta_id,
+                 sub_id, fecha, usuario_id(),
+                 ok=f"Cuota #{cuota.CreditoCuotaNumero} de '{credito.CreditoNombre}' pagada ({moneda(total)}).")
+
+
+ORIGENES_ABONO = {"cuenta": "Desde una de mis cuentas", "tercero": "Subsidio o tercero (no sale de mis cuentas)"}
+
+
+def form_abono(credito, cuentas: list, subcategorias: list) -> None:
+    k = f"cre_abo_{credito.CreditoId}"
+    saldo = num(credito.CreditoSaldo)
+    with st.container(key=f"{k}_par2_monto"):
+        monto = st.number_input("Monto", min_value=0.0, max_value=saldo, step=100_000.0, format="%.2f",
+                                key=f"{k}_monto", help=f"Máximo el saldo a capital: {moneda(saldo)}.")
+        fecha = st.date_input("Fecha", value=date.today(), format="DD/MM/YYYY", key=f"{k}_fecha")
+    origen = st.radio("Origen del dinero", list(ORIGENES_ABONO), format_func=ORIGENES_ABONO.get,
+                      key=f"{k}_origen",
+                      help="Ej.: 'Pago Subsidio Regional' del extracto es un abono de un tercero.")
+    modo = st.radio("Al abonar", list(svc.MODOS_ABONO_CREDITO), format_func=svc.MODOS_ABONO_CREDITO.get,
+                    key=f"{k}_modo", index=1 if origen == "tercero" else 0)
+    cuenta_id = sub_id = None
+    if origen == "cuenta":
+        cuenta_id = _selector_cuenta(cuentas, f"{k}_cta", credito.CuentaId)
+        sub_id = _selector_subcategoria(subcategorias, f"{k}_sub")
+    else:
+        st.caption("No se registra gasto ni se descuenta de tus cuentas.")
+    st.caption("Las cuotas pendientes se recalculan con el nuevo saldo.")
+    if st.button("Registrar abono", type="primary", disabled=monto <= 0, key=f"{k}_ok"):
+        ejecutar(svc.registrar_abono_capital_credito, familia_id(), credito.CreditoId, monto, cuenta_id, modo,
+                 sub_id, fecha, usuario_id(),
+                 ok=f"Abono de {moneda(monto)} aplicado a '{credito.CreditoNombre}'.")
+
+
+def form_extracto(credito) -> None:
+    """Ajusta el crédito a los datos del último extracto del banco."""
+    proxima = svc.proxima_cuota_credito(credito)
+    # La clave cambia con el saldo y la cuota: tras un pago o abono los campos muestran los datos nuevos.
+    k = f"cre_ext_{credito.CreditoId}_{proxima.CreditoCuotaNumero if proxima else 0}_{int(num(credito.CreditoSaldo) * 100)}"
+    st.caption("Copia los datos del extracto: se regeneran las cuotas pendientes desde la cuota a cancelar. "
+               "Las cuotas anteriores sin pagar en la app quedan como pagadas (histórica), y la diferencia de "
+               "saldo se anota como abono extra para que la tabla cuadre al centavo.")
+    with st.container(key=f"{k}_par2_saldo"):
+        c = st.columns(2)
+    saldo = c[0].number_input("Saldo a capital", min_value=0.0, value=num(credito.CreditoSaldo),
+                              step=100_000.0, format="%.2f", key=f"{k}_saldo")
+    tasa = c[1].number_input("Tasa (% E.A.)", min_value=0.0, max_value=1000.0,
+                             value=num(credito.CreditoTasaEA), step=0.01, format="%.2f", key=f"{k}_tasa",
+                             help="La tasa cobrada del extracto.")
+    with st.container(key=f"{k}_par2_numero"):
+        c = st.columns(2)
+    numero = c[0].number_input("Cuota a cancelar", min_value=1, max_value=svc.MAX_PLAZO_CREDITO,
+                               value=proxima.CreditoCuotaNumero if proxima else 1, step=1, key=f"{k}_num")
+    fecha = c[1].date_input("Fecha de pago", format="DD/MM/YYYY", key=f"{k}_fecha",
+                            value=proxima.CreditoCuotaFechaVence if proxima else date.today())
+    with st.container(key=f"{k}_par2_cuota"):
+        c = st.columns(2)
+    cuota = c[0].number_input("Valor de cuota", min_value=0.0, value=num(credito.CreditoCuotaValor),
+                              step=1000.0, format="%.2f", key=f"{k}_cuota",
+                              help="Sin seguros. 0 = calcularla para terminar en el plazo actual.")
+    seguro = c[1].number_input("Seguros y otros", min_value=0.0, value=num(credito.CreditoSeguro),
+                               step=1000.0, format="%.2f", key=f"{k}_seguro")
+    if st.button("Actualizar crédito", type="primary", disabled=saldo <= 0, key=f"{k}_ok"):
+        ejecutar(svc.sincronizar_credito_extracto, familia_id(), credito.CreditoId, saldo, int(numero), fecha,
+                 cuota_sin_seguros=cuota or None, seguro_mensual=seguro, tasa_interes=tasa, tipo_tasa="EA",
+                 ok=f"'{credito.CreditoNombre}' actualizado con el extracto.")
+
+
+def form_seguros(credito) -> None:
+    """Edita los seguros (o los endosa a una póliza externa) y recalcula la cuota de las cuotas pendientes."""
+    pendientes = svc.cuotas_pendientes_credito(credito)
+    if not pendientes:
+        return
+    seg = svc.seguros_credito(credito)
+    # La clave cambia con los seguros y la próxima cuota: tras guardar, los campos muestran los datos nuevos.
+    k = (f"cre_seg_{credito.CreditoId}_{pendientes[0].CreditoCuotaNumero}_"
+         f"{int(seg.total * 100)}_{int(seg.endoso_vida)}{int(seg.endoso_inmueble)}")
+    st.caption("Si endosas una póliza externa, el banco deja de cobrar ese seguro en la cuota. Las cuotas "
+               "pendientes se recalculan con los nuevos seguros; capital, interés y saldo no cambian.")
+    if not seg.con_desglose and seg.total > 0:
+        st.caption(":material/info: Este crédito no tenía los seguros desglosados: el valor actual aparece "
+                   "en «Comisiones / otros». Repártelo si lo conoces.")
+    with st.container(key=f"{k}_par2_vida"):
+        c = st.columns(2, vertical_alignment="bottom")
+    endoso_vida = c[1].toggle("Endosado", value=seg.endoso_vida, key=f"{k}_evida",
+                              help="Póliza de vida propia endosada al banco: no se cobra en la cuota.")
+    vida = c[0].number_input("Seguro de vida", min_value=0.0, value=0.0 if endoso_vida else num(seg.vida),
+                             step=1000.0, format="%.2f", key=f"{k}_vida_{int(endoso_vida)}",
+                             disabled=endoso_vida)
+    with st.container(key=f"{k}_par2_inm"):
+        c = st.columns(2, vertical_alignment="bottom")
+    endoso_inm = c[1].toggle("Endosado", value=seg.endoso_inmueble, key=f"{k}_einm",
+                             help="Póliza de incendio y terremoto propia endosada al banco.")
+    inmueble = c[0].number_input("Seguro inmueble", min_value=0.0,
+                                 value=0.0 if endoso_inm else num(seg.inmueble), step=1000.0, format="%.2f",
+                                 key=f"{k}_inm_{int(endoso_inm)}", disabled=endoso_inm,
+                                 help="Seguros de incendio y terremoto.")
+    with st.container(key=f"{k}_par2_otros"):
+        c = st.columns(2)
+    otros = c[0].number_input("Comisiones / otros", min_value=0.0, value=num(seg.otros), step=1000.0,
+                              format="%.2f", key=f"{k}_otros")
+    numeros = [q.CreditoCuotaNumero for q in pendientes]
+    desde = c[1].selectbox("Aplicar desde la cuota", numeros, key=f"{k}_desde",
+                           format_func=lambda n: f"#{n}")
+    nuevo = (0.0 if endoso_vida else vida) + (0.0 if endoso_inm else inmueble) + otros
+    cuota = next(q for q in pendientes if q.CreditoCuotaNumero == desde)
+    base = num(cuota.CreditoCuotaCapital) + num(cuota.CreditoCuotaInteres)
+    diferencia = nuevo - num(cuota.CreditoCuotaSeguro)
+    cambio = (f" ({'+' if diferencia > 0 else '−'}{moneda(abs(diferencia))} al mes)"
+              if abs(diferencia) >= 0.005 else "")
+    st.caption(f":material/info: Cuota #{desde}: **{moneda(base)}** + seguros {moneda(nuevo)} = "
+               f"**{moneda(base + nuevo)}**{cambio}.")
+    if st.button("Recalcular cuotas", type="primary", key=f"{k}_ok"):
+        ejecutar(svc.actualizar_seguros_credito, familia_id(), credito.CreditoId, vida, inmueble, otros,
+                 endoso_vida=endoso_vida, endoso_inmueble=endoso_inm, desde_cuota=desde,
+                 ok=f"Seguros de '{credito.CreditoNombre}' actualizados: cuotas desde la #{desde} recalculadas.")
+
+
+def _texto_seguros(credito) -> str:
+    seg = svc.seguros_credito(credito)
+    texto = f"Seguros: {moneda(seg.total)}"
+    endosos = [n for n, e in (("vida", seg.endoso_vida), ("inmueble", seg.endoso_inmueble)) if e]
+    return texto + (f" (endoso de {' e '.join(endosos)})" if endosos else "")
+
+
+def form_editar(credito, cuentas: list) -> None:
+    """Cambia el nombre, la entidad, el número y la cuenta asociada del crédito."""
+    with st.form(f"cre_edit_{credito.CreditoId}", border=False):
+        nombre = st.text_input("Nombre del crédito", value=credito.CreditoNombre, max_chars=100)
+        with st.container(key=f"cred_edit_par2_{credito.CreditoId}"):
+            entidad = st.text_input("Entidad", value=credito.CreditoEntidad or "", max_chars=100)
+            numero = st.text_input("Número de crédito", value=credito.CreditoNumero or "", max_chars=50)
+        cuenta_id = _selector_cuenta_asociada(cuentas, f"cre_edit_cta_{credito.CreditoId}", credito.CuentaId)
+        if st.form_submit_button("Guardar", type="primary"):
+            ejecutar(svc.actualizar_datos_credito, familia_id(), credito.CreditoId, nombre, entidad, numero,
+                     cuenta_id=cuenta_id, ok=f"Crédito '{nombre.strip()}' actualizado.")
+
+
+def tarjeta_credito(credito, cuentas: list) -> str | None:
+    """Dibuja el crédito; devuelve la acción pulsada ("pagar", "abono"…), cuya ventana se abre después."""
+    accion = None
+    k = credito.CreditoId
+    with st.container(border=True):
+        numero = f"N.º {credito.CreditoNumero}" if credito.CreditoNumero else None
+        tasa_ea = f"{num(credito.CreditoTasaEA):.2f}".replace(".", ",")
+        tasa_mv = f"{num(credito.CreditoTasaMV):.4f}".replace(".", ",")
+        cuenta = f"Cuenta: {svc.nombre_cuenta(credito.cuenta)}" if credito.cuenta else None
+        detalle = " · ".join(x for x in (credito.CreditoEntidad, numero, f"{tasa_ea} % E.A.", f"{tasa_mv} % M.V.",
+                                         cuenta) if x)
+        # Con key: el botón Editar toma el ancho de su texto y el título el resto (ver styles.py).
+        with st.container(key=f"cred_cab_{credito.CreditoId}"):
+            cab = st.columns([6, 1], vertical_alignment="center")
+        cab[0].markdown(f"#### :material/credit_card: {escape(credito.CreditoNombre)}")
+        if cab[1].button(":material/edit: Editar", key=f"cred_btn_editar_{k}",
+                         help="Editar nombre, entidad, número y cuenta asociada"):
+            accion = "editar"
+        st.caption(detalle)  # fuera del encabezado: usa todo el ancho y no queda apretado junto a Editar
+        proxima = svc.proxima_cuota_credito(credito)
+        c = st.columns(3)
+        c[0].metric("Saldo a capital", moneda(credito.CreditoSaldo))
+        c[1].metric("Próxima cuota", moneda(svc.total_cuota_credito(proxima)) if proxima else "—",
+                    help=f"Vence {proxima.CreditoCuotaFechaVence.strftime('%d/%m/%Y')}" if proxima else None)
+        c[2].metric("Total pendiente", moneda(credito.CreditoMontoPendiente),
+                    help="Suma de capital + interés + seguro de las cuotas pendientes.")
+        monto = num(credito.CreditoMonto)
+        amortizado = min(max((monto - num(credito.CreditoSaldo)) / monto, 0.0), 1.0) if monto > 0 else 0.0
+        pagadas = proxima.CreditoCuotaNumero - 1 if proxima else credito.CreditoPlazoMeses
+        st.progress(amortizado, text=f"Capital amortizado: {porcentaje(amortizado * 100)} de {moneda(monto)}")
+        st.caption(f"Cuotas pagadas: {pagadas} de {credito.CreditoPlazoMeses} (plazo proyectado) · "
+                   f"Cuota sin seguros: {moneda(credito.CreditoCuotaValor)} · Día de pago: "
+                   f"{credito.CreditoDiaPago or '—'} · {_texto_seguros(credito)}")
+        st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
+                    "color:#64748B'>:material/trending_up: Indicadores frente al plan original</small>",
+                    unsafe_allow_html=True)
+        indicadores(credito)
+        with st.expander(":material/table_rows: Tabla de amortización"):
+            tabla_cuotas(credito)
+        # Con key: los botones bajan de fila cuando no caben completos (ver styles.py).
+        with st.container(key=f"cred_acc_{credito.CreditoId}"):
+            c = st.columns(4)
+        if c[2].button(":material/refresh: Actualizar extracto", width="stretch", key=f"cred_btn_extracto_{k}",
+                       help="Ajustar el crédito con los datos del último extracto"):
+            accion = "extracto"
+        if svc.cuotas_pendientes_credito(credito) and c[3].button(
+                ":material/shield: Seguros", width="stretch", key=f"cred_btn_seguros_{k}",
+                help="Editar o endosar los seguros y recalcular la cuota"):
+            accion = "seguros"
+        if not cuentas:
+            st.info("Crea una cuenta en 'Mis Cuentas' para registrar pagos.")
+            return accion
+        if proxima is not None and c[0].button(f":material/payments: Pagar cuota #{proxima.CreditoCuotaNumero}",
+                                               width="stretch", key=f"cred_btn_pagar_{k}"):
+            accion = "pagar"
+        if c[1].button(":material/add: Abono a capital", width="stretch", key=f"cred_btn_abono_{k}",
+                       help="Abono extra a capital, propio o de un subsidio"):
+            accion = "abono"
+    return accion
+
+
+# ---------------------------------------------------------------------------
+# Ventanas corredizas (como en Mis Cuentas): nuevo crédito y las acciones de cada crédito. Abren su propia sesión
+# de BD porque se vuelven a ejecutar solas; al guardar, ejecutar() recarga la página y la ventana se cierra.
+# styles.py les pone fondo blanco (st-key-cred_drawer_*).
+# ---------------------------------------------------------------------------
+@st.dialog("Nuevo crédito", width="medium", position="right", icon=":material/add:")
+def ventana_nuevo() -> None:
+    with st.container(key="cred_drawer_nuevo"), SessionLocal() as db:
+        form_nuevo_credito(svc.listar_cuentas(db, familia_id()))
+
+
+# acción: (título, ícono)
+ACCIONES = {
+    "pagar": ("Pagar cuota", ":material/payments:"),
+    "abono": ("Abono a capital", ":material/add:"),
+    "extracto": ("Actualizar extracto", ":material/refresh:"),
+    "seguros": ("Seguros", ":material/shield:"),
+    "editar": ("Editar crédito", ":material/edit:"),
+}
+
+
+def ventana_accion(accion: str, credito_id: int, nombre: str) -> None:
+    titulo, icono = ACCIONES[accion]
+    st.dialog(f"{titulo} · {nombre}", width="medium", position="right",
+              icon=icono)(_contenido_accion)(accion, credito_id)
+
+
+def _contenido_accion(accion: str, credito_id: int) -> None:
+    with st.container(key=f"cred_drawer_{accion}"), SessionLocal() as db:
+        credito = next((c for c in svc.listar_creditos(db, familia_id())
+                        if c.CreditoId == credito_id and c.CreditoEstado == "ACT"), None)
+        if credito is None:
+            st.info("Este crédito ya no está disponible. Cierra la ventana para actualizar la página.")
+            return
+        cuentas = svc.listar_cuentas(db, familia_id())
+        if accion == "pagar":
+            if svc.proxima_cuota_credito(credito) is None:
+                st.info("Este crédito no tiene cuotas pendientes.")
+            form_pagar(credito, cuentas, svc.listar_subcategorias(db, familia_id(), "Gasto"))
+        elif accion == "abono":
+            form_abono(credito, cuentas, svc.listar_subcategorias(db, familia_id(), "Gasto"))
+        elif accion == "extracto":
+            form_extracto(credito)
+        elif accion == "seguros":
+            form_seguros(credito)
+        else:
+            form_editar(credito, cuentas)
+
+
+def encabezado() -> None:
+    """Título a la izquierda y "Nuevo crédito" a la derecha, que abre su ventana corrediza."""
+    with st.container(key="cred_encabezado"):
+        c = st.columns([3, 2], vertical_alignment="center")
+    with c[0]:
+        styles.render_page_header("Créditos y Obligaciones", "Control de préstamos, tasas y tabla de amortización")
+    with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        nuevo = st.button(":material/add: Nuevo crédito", type="primary", key="cred_btn_nuevo",
+                          help="Registra un crédito nuevo o uno que ya estás pagando")
+    if nuevo:
+        ventana_nuevo()
+
+
+def seccion_pagados(creditos: list) -> None:
+    pagados = [c for c in creditos if c.CreditoEstado == "PAG"]
+    if not pagados:
+        return
+    with st.expander(f":material/check_circle: Créditos pagados ({len(pagados)})"):
+        st.dataframe([{
+            "Crédito": c.CreditoNombre,
+            "Entidad": c.CreditoEntidad or "—",
+            "Monto original": moneda(c.CreditoMonto),
+            "Cuotas": c.CreditoPlazoMeses,
+            "Último pago": max((q.CreditoCuotaFechaPago for q in c.cuotas if q.CreditoCuotaFechaPago),
+                               default=None),
+        } for c in pagados], hide_index=True, width="stretch")
+
+
+def render(db) -> None:
+    encabezado()
+    mostrar_flash()
+    creditos = svc.listar_creditos(db, familia_id(), incluir_pagados=True)
+    activos = [c for c in creditos if c.CreditoEstado == "ACT"]
+    seccion_metricas(activos)
+    cuentas = svc.listar_cuentas(db, familia_id())
+    if any(not svc.saldo_visible(c) for c in cuentas):
+        st.caption(":material/lock: No se muestran los créditos asociados a cuentas privadas de otra persona.")
+    pedida = None
+    for credito in activos:
+        if accion := tarjeta_credito(credito, cuentas):
+            pedida = (accion, credito.CreditoId, credito.CreditoNombre)
+    if not creditos:
+        with st.container(border=True):
+            st.info("Aún no tienes créditos. Registra el primero con «Nuevo crédito», arriba.")
+    elif not activos:
+        st.info("No tienes créditos activos.")
+    seccion_pagados(creditos)
+    if pedida:
+        ventana_accion(*pedida)

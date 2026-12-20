@@ -1,0 +1,380 @@
+"""Configuración del motor SQLAlchemy, sesión y semilla inicial de HomeThinks."""
+from pathlib import Path
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+DB_PATH = Path(__file__).resolve().parent / "homethinks.db"
+DATABASE_URL = f"sqlite:///{DB_PATH.as_posix()}"
+
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    echo=False,
+)
+
+SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# Usuario y familia que crea la semilla (el usuario 1 es el administrador de la app)
+DEFAULT_USUARIO_ID = 1
+DEFAULT_FAMILIA_ID = 1
+
+
+def get_db():
+    """Generador de sesión para usar desde services/app."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _seed(db: Session) -> None:
+    """Inserta de forma idempotente el usuario, familia y membresía por defecto."""
+    from models import Familia, FamiliaMiembro, Usuario
+
+    if db.get(Usuario, DEFAULT_USUARIO_ID) is None:
+        db.add(
+            Usuario(
+                UsuarioId=DEFAULT_USUARIO_ID,
+                UsuarioUser="admin",
+                UsuarioNombre="Administrador",
+                UsuarioEstado="A",
+            )
+        )
+        db.flush()
+
+    if db.get(Familia, DEFAULT_FAMILIA_ID) is None:
+        db.add(
+            Familia(
+                FamiliaId=DEFAULT_FAMILIA_ID,
+                UsuarioId=DEFAULT_USUARIO_ID,
+                FamiliaNombre="Hogar Principal",
+                FamiliaEstado="A",
+                FamiliaEsPersonal=False,
+            )
+        )
+        db.flush()
+
+    miembro = db.scalars(
+        select(FamiliaMiembro).where(
+            FamiliaMiembro.FamiliaId == DEFAULT_FAMILIA_ID,
+            FamiliaMiembro.UsuarioMiembroFamiliaId == DEFAULT_USUARIO_ID,
+        )
+    ).first()
+    if miembro is None:
+        db.add(
+            FamiliaMiembro(
+                FamiliaId=DEFAULT_FAMILIA_ID,
+                UsuarioMiembroFamiliaId=DEFAULT_USUARIO_ID,
+                RolFamilia="A",
+                FamiliaMiembroEstado="A",
+            )
+        )
+
+
+TIPO_MOVIMIENTO_INGRESO_ID = 1
+TIPO_MOVIMIENTO_GASTO_ID = 2
+DEFAULT_MONEDA_ID = 1
+# Monedas adicionales disponibles para las cuentas (código ISO 4217, nombre, símbolo).
+MONEDAS_BASE = (
+    ("USD", "Dólar Estadounidense", "US$"),
+    ("EUR", "Euro", "€"),
+)
+
+
+def _seed_finanzas(db: Session) -> None:
+    """Catálogos financieros base (idempotente): moneda COP, tipos de movimiento,
+    categoría/subcategoría de alimentación y la cuenta por defecto de la familia."""
+    from models import Moneda, TipoMovimiento
+
+    if db.get(Moneda, DEFAULT_MONEDA_ID) is None and db.scalars(
+        select(Moneda).where(Moneda.MonedaCodigo == "COP")
+    ).first() is None:
+        db.add(Moneda(MonedaId=DEFAULT_MONEDA_ID, MonedaNombre="Peso Colombiano", MonedaCodigo="COP",
+                      MonedaSimbolo="$", MonedaEstado="A"))
+    db.flush()
+    for codigo, nombre, simbolo in MONEDAS_BASE:
+        if db.scalars(select(Moneda).where(Moneda.MonedaCodigo == codigo)).first() is None:
+            db.add(Moneda(MonedaNombre=nombre, MonedaCodigo=codigo, MonedaSimbolo=simbolo, MonedaEstado="A"))
+
+    for tipo_id, nombre, naturaleza in ((TIPO_MOVIMIENTO_INGRESO_ID, "Ingreso", "I"),
+                                        (TIPO_MOVIMIENTO_GASTO_ID, "Gasto", "E")):
+        if db.get(TipoMovimiento, tipo_id) is None:
+            db.add(TipoMovimiento(TipoMovimientoId=tipo_id, TipoMovimientoNombre=nombre,
+                                  TipoMovimientoNaturaleza=naturaleza, TipoMovimientoEstado="A"))
+    db.flush()
+
+    sembrar_familia(db, DEFAULT_FAMILIA_ID, DEFAULT_USUARIO_ID)
+    _migrar_tipos_cuenta(db)
+    _migrar_estados_credito(db)
+    _enlazar_gastos_listas(db)
+    _marcar_manuales_listas(db)
+
+
+def sembrar_familia(db: Session, familia_id: int, usuario_id: int) -> None:
+    """Datos con los que arranca una familia (idempotente): categoría de alimentación y cuenta principal.
+    No confirma la transacción."""
+    from models import Categoria, Cuenta, SubCategoria
+
+    categoria = db.scalars(
+        select(Categoria).where(Categoria.FamiliaId == familia_id,
+                                Categoria.CategoriaNombre == "Alimentación")
+    ).first()
+    if categoria is None:
+        # "GAS" (gasto) se representa con el tipo de movimiento Gasto.
+        categoria = Categoria(FamiliaId=familia_id, TipoMovimientoId=TIPO_MOVIMIENTO_GASTO_ID,
+                              CategoriaNombre="Alimentación", CategoriaColor="#BFA181", CategoriaEstado="A")
+        db.add(categoria)
+        db.flush()
+
+    if db.scalars(
+        select(SubCategoria).where(SubCategoria.CategoriaId == categoria.CategoriaId,
+                                   SubCategoria.SubCategoriaNombre == "Supermercado y Despensa")
+    ).first() is None:
+        db.add(SubCategoria(CategoriaId=categoria.CategoriaId, SubCategoriaNombre="Supermercado y Despensa",
+                            SubCategoriaEstado="A"))
+
+    # Solo para una familia sin ninguna cuenta: si el usuario borró la cuenta por defecto, no se recrea.
+    if db.scalars(select(Cuenta.CuentaId).where(Cuenta.FamiliaId == familia_id)).first() is None:
+        db.add(Cuenta(FamiliaId=familia_id, MonedaId=DEFAULT_MONEDA_ID,
+                      CuentaNombre="Efectivo / Débito Principal", CuentaTipo="AHO",
+                      CuentaSaldoInicial=0, CuentaSaldoActual=0, CuentaCupoDisponible=0,
+                      CuentaEsPrincipal=True, CuentaEstado="A", CuentaUsuCrea=usuario_id))
+    db.flush()
+
+
+def _marcar_manuales_listas(db: Session) -> None:
+    """Migración idempotente: en listas pendientes creadas a mano (sin rango de menú), todo lo que tienen
+    es manual; así 'Recalcular' no las trata como calculadas."""
+    from models import ListaCompra, ListaCompraDetalle
+
+    for det in db.scalars(
+        select(ListaCompraDetalle).join(ListaCompra, ListaCompra.ListaCompraId == ListaCompraDetalle.ListaCompraId)
+        .where(ListaCompra.ListaEstado == "P", ListaCompra.ListaCompraFechaDesde.is_(None),
+               ListaCompraDetalle.ListaCompraDetalleCantidadManual == 0)
+    ):
+        det.ListaCompraDetalleCantidadManual = det.ListaCompraDetalleCantidad
+    db.flush()
+
+
+def _enlazar_gastos_listas(db: Session) -> None:
+    """Migración idempotente: crea el enlace ListaCompraMovimiento de las listas que solo tenían
+    `ListaCompra.MovimientoId` (antes de repartir el gasto por pasillo)."""
+    from models import ListaCompra, ListaCompraMovimiento
+
+    enlazadas = set(db.execute(select(ListaCompraMovimiento.ListaCompraId, ListaCompraMovimiento.MovimientoId)).all())
+    for lista_id, mov_id in db.execute(
+        select(ListaCompra.ListaCompraId, ListaCompra.MovimientoId).where(ListaCompra.MovimientoId.is_not(None))
+    ).all():
+        if (lista_id, mov_id) not in enlazadas:
+            db.add(ListaCompraMovimiento(ListaCompraId=lista_id, MovimientoId=mov_id))
+    db.flush()
+
+
+def _migrar_estados_credito(db: Session) -> None:
+    """Migración idempotente de CreditoEstado de 1 carácter (A/P) a ACT/PAG."""
+    from sqlalchemy import update
+    from models import Credito
+
+    db.execute(update(Credito).where(Credito.CreditoEstado == "A").values(CreditoEstado="ACT"))
+    db.execute(update(Credito).where(Credito.CreditoEstado == "P").values(CreditoEstado="PAG"))
+    db.flush()
+
+
+def _migrar_tipos_cuenta(db: Session) -> None:
+    """Migración idempotente de CuentaTipo de 1 carácter (E/B/T/D) a AHO/TCR y cuenta principal por familia."""
+    from sqlalchemy import update
+    from models import Cuenta
+
+    db.execute(update(Cuenta).where(Cuenta.CuentaTipo == "T").values(CuentaTipo="TCR"))
+    db.execute(update(Cuenta).where(Cuenta.CuentaTipo.in_(["E", "B", "D"])).values(CuentaTipo="AHO"))
+    db.flush()
+    familias_con_principal = set(db.scalars(
+        select(Cuenta.FamiliaId).where(Cuenta.CuentaEsPrincipal.is_(True), Cuenta.CuentaEstado == "A")
+    ))
+    for cuenta in db.scalars(
+        select(Cuenta).where(Cuenta.CuentaEstado == "A", Cuenta.CuentaTipo == "AHO").order_by(Cuenta.CuentaId)
+    ):
+        if cuenta.FamiliaId not in familias_con_principal:
+            cuenta.CuentaEsPrincipal = True
+            familias_con_principal.add(cuenta.FamiliaId)
+
+
+def _valor_por_defecto(col):
+    """Valor para rellenar una columna nueva en filas existentes (o error si no se puede)."""
+    if col.default is not None and col.default.is_scalar:
+        return col.default.arg
+    if col.nullable:
+        return None
+    raise RuntimeError(
+        f"La columna nueva '{col.table.name}.{col.name}' es obligatoria y no tiene valor por "
+        "defecto escalar; se requiere una migración manual."
+    )
+
+
+def _sync_tablas_vacias() -> None:
+    """Recrea (vía DDL del ORM/Core) las tablas cuyo esquema quedó desactualizado.
+
+    Si la tabla tiene datos, los conserva: lee las filas con las columnas que siguen
+    existiendo, recrea la tabla y las reinserta rellenando las columnas nuevas con su
+    valor por defecto. Todo en una sola transacción y sin SQL crudo.
+    """
+    from sqlalchemy import MetaData, Table, inspect
+
+    insp = inspect(engine)
+    existentes = set(insp.get_table_names())
+    desactualizadas = []
+    for tabla in Base.metadata.sorted_tables:
+        if tabla.name not in existentes:
+            continue
+        cols_bd = {c["name"] for c in insp.get_columns(tabla.name)}
+        if set(tabla.columns.keys()) - cols_bd:
+            desactualizadas.append((tabla, cols_bd))
+
+    if not desactualizadas:
+        return
+
+    with engine.begin() as conn:
+        for tabla, cols_bd in desactualizadas:
+            # Tabla reflejada con el esquema actual de la BD, para leer las filas existentes.
+            vieja = Table(tabla.name, MetaData(), autoload_with=conn)
+            comunes = [c for c in tabla.columns.keys() if c in cols_bd]
+            nuevas = [tabla.c[c] for c in tabla.columns.keys() if c not in cols_bd]
+            filas = [dict(r._mapping) for r in conn.execute(select(*(vieja.c[c] for c in comunes)))]
+            rellenos = {c.name: _valor_por_defecto(c) for c in nuevas} if filas else {}
+            vieja.drop(conn)
+            tabla.create(conn)
+            if filas:
+                conn.execute(tabla.insert(), [{**f, **rellenos} for f in filas])
+
+
+def _falta_columna(tabla: str, columna: str) -> bool:
+    """True si la tabla existe en la BD pero aún no tiene la columna."""
+    from sqlalchemy import inspect
+
+    insp = inspect(engine)
+    if tabla not in insp.get_table_names():
+        return False
+    return columna not in {c["name"] for c in insp.get_columns(tabla)}
+
+
+def _backfill_frecuencia(db: Session) -> None:
+    """Migración única: copia la frecuencia que se venía guardando en ArticuloCategoria."""
+    from sqlalchemy import func, update
+    from models import Articulo
+
+    for codigo, nombre in (("S", "semanal"), ("Q", "quincenal"), ("M", "mensual")):
+        db.execute(
+            update(Articulo)
+            .where(Articulo.ArticuloFrecuenciaCompra.is_(None),
+                   func.lower(func.trim(Articulo.ArticuloCategoria)) == nombre)
+            .values(ArticuloFrecuenciaCompra=codigo)
+        )
+
+
+def _backfill_clave_fecha(db: Session) -> None:
+    """Migración única: las contraseñas que ya existían empiezan a contar su vigencia hoy."""
+    from datetime import datetime
+    from sqlalchemy import update
+    from models import Usuario
+
+    db.execute(update(Usuario).where(Usuario.UsuarioClave.is_not(None)).values(UsuarioClaveFecha=datetime.now()))
+
+
+def _backfill_invitado_por(db: Session) -> None:
+    """Migración única: quien se registró con una invitación queda invitado por quien la creó. Se toma la
+    invitación aceptada en el momento del registro (las que aceptó después ya tenía usuario)."""
+    from datetime import timedelta
+    from models import FamiliaInvitacion, Usuario
+
+    for u in db.scalars(select(Usuario).where(Usuario.UsuarioInvitadoPorId.is_(None))):
+        inv = db.scalars(
+            select(FamiliaInvitacion)
+            .where(FamiliaInvitacion.InvitacionUsuAcepta == u.UsuarioId, FamiliaInvitacion.InvitacionEstado == "A",
+                   FamiliaInvitacion.InvitacionFechaAcepta.is_not(None),
+                   FamiliaInvitacion.InvitacionFechaAcepta <= u.UsuarioFechaCrea + timedelta(minutes=5))
+            .order_by(FamiliaInvitacion.InvitacionFechaAcepta)
+        ).first()
+        if inv is not None and inv.InvitacionUsuCrea != u.UsuarioId:
+            u.UsuarioInvitadoPorId = inv.InvitacionUsuCrea
+
+
+PASILLOS_NO_COMESTIBLES = ("aseo",)
+
+
+def _backfill_comestible(db: Session) -> None:
+    """Migración única: los artículos de pasillos de aseo no son comestibles (no van en recetas)."""
+    from sqlalchemy import func, update
+    from models import Articulo
+
+    db.execute(
+        update(Articulo)
+        .where(func.lower(func.trim(Articulo.ArticuloPasillo)).in_(PASILLOS_NO_COMESTIBLES))
+        .values(ArticuloComestible=False)
+    )
+
+
+def _falta_tabla(tabla: str) -> bool:
+    from sqlalchemy import inspect
+
+    return tabla not in inspect(engine).get_table_names()
+
+
+def _migrar_pasillos(db: Session) -> None:
+    """Migración única: pasa los pasillos asociados a subcategorías de categorías "de despensa"
+    (`SubCategoriaPasillo`) a la tabla PasilloSubCategoria."""
+    from models import Categoria, PasilloSubCategoria, SubCategoria
+
+    vistos: set[tuple[int, str]] = set()
+    filas = db.execute(
+        select(Categoria.FamiliaId, SubCategoria.SubCategoriaPasillo, SubCategoria.SubCategoriaId)
+        .join(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
+        .where(Categoria.CategoriaEsDespensa.is_(True), SubCategoria.SubCategoriaPasillo.is_not(None))
+    ).all()
+    for familia, pasillo, sub_id in filas:
+        pasillo = pasillo.strip()
+        if pasillo and (familia, pasillo.casefold()) not in vistos:
+            vistos.add((familia, pasillo.casefold()))
+            db.add(PasilloSubCategoria(FamiliaId=familia, PasilloNombre=pasillo, SubCategoriaId=sub_id))
+
+
+def init_db() -> None:
+    """Crea todas las tablas (si no existen) e inserta los datos semilla."""
+    import models  # noqa: F401  (registra los modelos en Base.metadata)
+
+    nuevo_comestible = _falta_columna("Articulo", "ArticuloComestible")
+    nueva_frecuencia = _falta_columna("Articulo", "ArticuloFrecuenciaCompra")
+    nueva_clave_fecha = _falta_columna("Usuario", "UsuarioClaveFecha")
+    nuevo_invitado_por = _falta_columna("Usuario", "UsuarioInvitadoPorId")
+    nuevos_pasillos = _falta_tabla("PasilloSubCategoria")
+    _sync_tablas_vacias()
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        try:
+            _seed(db)
+            _seed_finanzas(db)
+            if nueva_frecuencia:
+                _backfill_frecuencia(db)
+            if nuevo_comestible:
+                _backfill_comestible(db)
+            if nueva_clave_fecha:
+                _backfill_clave_fecha(db)
+            if nuevo_invitado_por:
+                _backfill_invitado_por(db)
+            if nuevos_pasillos:
+                _migrar_pasillos(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+
+if __name__ == "__main__":
+    init_db()
+    print(f"Base de datos inicializada en {DB_PATH}")

@@ -1,0 +1,59 @@
+[theme]
+base = "light"
+primaryColor = "#1E293B"
+backgroundColor = "#F8F7F4"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1E293B"
+# Inter como fuente del tema: así Streamlit no descarga su Source Sans, que styles.py reemplaza
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap, sans-serif"
+linkColor = "#0369A1"
+borderColor = "#E2E8F0"
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F8F7F4"
+dataframeHeaderTextColor = "#334155"
+
+# Colores semánticos de la paleta HomeThinks (alertas, deltas de métricas, :red[...], badges)
+redColor = "#BE123C"
+greenColor = "#15803D"
+yellowColor = "#B45309"
+orangeColor = "#B45309"
+blueColor = "#0369A1"
+violetColor = "#334155"
+grayColor = "#64748B"
+
+redBackgroundColor = "rgba(190, 18, 60, 0.08)"
+greenBackgroundColor = "rgba(21, 128, 61, 0.08)"
+yellowBackgroundColor = "rgba(180, 83, 9, 0.08)"
+orangeBackgroundColor = "rgba(180, 83, 9, 0.08)"
+blueBackgroundColor = "rgba(3, 105, 161, 0.08)"
+violetBackgroundColor = "rgba(51, 65, 85, 0.08)"
+grayBackgroundColor = "rgba(100, 116, 139, 0.08)"
+
+redTextColor = "#BE123C"
+greenTextColor = "#15803D"
+yellowTextColor = "#B45309"
+orangeTextColor = "#B45309"
+blueTextColor = "#0369A1"
+violetTextColor = "#334155"
+grayTextColor = "#64748B"
+
+chartCategoricalColors = ["#1E293B", "#BFA181", "#0369A1", "#15803D", "#B45309", "#BE123C", "#94A3B8", "#334155"]
+
+[client]
+# Sin menús de desarrollo (Deploy, Rerun, Clear cache…) para nadie, ni siquiera desde localhost.
+toolbarMode = "viewer"
+# Un error no previsto muestra solo un aviso genérico; el tipo, el mensaje y la traza quedan en la consola del
+# servidor (no revelan código, rutas ni datos). Para depurar en el navegador, cambiar a "full" temporalmente.
+showErrorDetails = "none"
+
+[browser]
+# No enviar estadísticas de uso a Streamlit.
+gatherUsageStats = false
+
+[server]
+# --- HTTPS (configurar_https.py) ---
+sslCertFile = "C:/Users/donat/.homethinks/https/servidor.crt"
+sslKeyFile = "C:/Users/donat/.homethinks/https/servidor.key"
+# --- fin HTTPS ---
+# Carga masiva: una plantilla de Excel pesa unos KB; 10 MB sobra y evita saturar el equipo con archivos enormes.
+maxUploadSize = 10

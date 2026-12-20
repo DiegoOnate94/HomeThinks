@@ -1,0 +1,434 @@
+"""Vistas: Familia y Miembros (personas, roles y familias) y Mi Cuenta (perfil y contraseña)."""
+import io
+import ipaddress
+import socket
+from html import escape
+from urllib.parse import urlsplit
+
+import segno
+import streamlit as st
+
+import services as svc
+import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
+from database import SessionLocal
+from views.acceso import PARAM_INVITACION
+from views.common import (MESES, cambiar_familia, campos_codigo, campos_nueva_clave, ejecutar, familia_id,
+                          familias_archivadas, form_crear_familia,
+                          guardar_seguridad, mostrar_flash, usuario_id)
+
+AYUDA_ROLES = ("Administrador: registra y gestiona personas. Miembro: registra y edita todo. "
+               "Solo lectura: consulta, sin guardar cambios.")
+CHIP_ROL = {svc.ROL_ADMIN: "ht-chip-gold", svc.ROL_MIEMBRO: "ht-chip-info", svc.ROL_LECTURA: ""}
+
+
+def _selector_rol(key: str, actual: str = svc.ROL_MIEMBRO, roles=tuple(svc.ROLES_FAMILIA)) -> str:
+    return st.selectbox("Rol", roles, index=roles.index(actual), format_func=svc.ROLES_FAMILIA.get, key=key,
+                        help=AYUDA_ROLES)
+
+
+def _chip(texto: str, clase: str = "") -> str:
+    return f"<span class='ht-chip {clase}'>{escape(texto)}</span>"
+
+
+# ---------------------------------------------------------------------------
+# Familia y Miembros
+# ---------------------------------------------------------------------------
+def _opciones_miembro(db, m: svc.MiembroVista, soy_admin: bool, soy_dueno: bool) -> None:
+    fid, uid, yo = familia_id(), m.usuario_id, usuario_id()
+    if soy_admin and not m.es_propietario:
+        with st.form(f"form_rol_{uid}", border=False):
+            rol = _selector_rol(f"hog_rol_{uid}_{m.rol}", m.rol)
+            if st.form_submit_button("Guardar rol"):
+                ejecutar(svc.cambiar_rol_miembro, yo, fid, uid, rol,
+                         ok=f"{m.nombre} ahora es: {svc.ROLES_FAMILIA[rol]}.")
+    if svc.puede_administrar_usuario(db, yo, uid):
+        with st.form(f"form_clave_{uid}", border=False, clear_on_submit=True):
+            nueva = st.text_input("Nueva contraseña", type="password", autocomplete="new-password",
+                                  help=f"Mínimo {svc.CLAVE_MINIMA} caracteres. La persona deberá cambiarla al entrar.")
+            if st.form_submit_button("Restablecer contraseña"):
+                ejecutar(svc.restablecer_clave, yo, uid, nueva, ok=f"Contraseña de {m.nombre} restablecida.")
+        if m.activo:
+            if st.button(":material/block: Desactivar usuario", key=f"hog_des_{uid}", width="stretch",
+                         help="No podrá entrar a la app. Lo que registró se conserva y puedes reactivarlo."):
+                ejecutar(svc.cambiar_estado_usuario, yo, uid, False, ok=f"{m.nombre} ya no puede entrar a la app.")
+        elif st.button(":material/check_circle: Reactivar usuario", key=f"hog_act_{uid}", width="stretch"):
+            ejecutar(svc.cambiar_estado_usuario, yo, uid, True, ok=f"{m.nombre} puede volver a entrar.")
+    if soy_dueno and uid != yo and m.activo:
+        if st.button(":material/swap_horiz: Hacer propietario", key=f"hog_prop_{uid}", width="stretch",
+                     help="Tú quedas como administrador. Solo el propietario puede archivar la familia."):
+            ejecutar(svc.transferir_familia, yo, fid, uid, ok=f"{m.nombre} es ahora propietario de la familia.")
+    if not m.es_propietario:
+        texto = "Salir de la familia" if uid == yo else "Quitar de la familia"
+        if st.button(f":material/close: {texto}", key=f"hog_quitar_{uid}", width="stretch",
+                     help="Lo que registró se conserva."):
+            ejecutar(svc.quitar_miembro, yo, fid, uid,
+                     ok="Saliste de la familia." if uid == yo else f"{m.nombre} ya no pertenece a la familia.")
+
+
+def _miembros(db, familia: svc.FamiliaVista) -> None:
+    soy_admin = familia.rol == svc.ROL_ADMIN
+    opciones = None
+    with st.container(border=True):
+        st.markdown("#### :material/groups: Miembros")
+        for m in svc.listar_miembros(db, familia.familia_id):
+            yo = m.usuario_id == usuario_id()
+            with st.container(key=f"hog_row_{m.usuario_id}"):  # en el teléfono, Opciones junto al nombre (styles.py)
+                c = st.columns([4, 1.4], vertical_alignment="center")
+            chips = [_chip("Propietario", "ht-chip-gold") if m.es_propietario
+                     else _chip(svc.ROLES_FAMILIA[m.rol], CHIP_ROL[m.rol])]
+            if not m.activo:
+                chips.append(_chip("Desactivado", "ht-chip-alert"))
+            c[0].markdown(f"**{escape(m.nombre)}**{' (tú)' if yo else ''} <small>· {escape(m.user)}</small><br>"
+                          + " ".join(chips), unsafe_allow_html=True)
+            if not m.es_propietario and (soy_admin or yo):
+                if c[1].button(":material/tune: Opciones", key=f"hog_opc_{m.usuario_id}", width="stretch",
+                               help=f"Opciones de {m.nombre}"):
+                    opciones = m
+        if familia.es_personal:
+            st.caption("Esta familia es personal: solo tú puedes verla.")
+        elif not soy_admin:
+            st.caption("Solo un administrador puede agregar personas o cambiar roles.")
+    if opciones is not None:
+        ventana_miembro(opciones.usuario_id, opciones.nombre)
+
+
+def _url_invitacion(token: str) -> tuple[str, bool]:
+    """(enlace, solo_red_local). "localhost" no sirve en otro equipo: se cambia por la dirección de este en la red."""
+    partes = urlsplit(st.context.url or "http://localhost:8501")
+    host, puerto = partes.hostname or "localhost", f":{partes.port}" if partes.port else ""
+    try:
+        local = ipaddress.ip_address(host)
+    except ValueError:
+        local = None
+    if host == "localhost" or (local and local.is_loopback):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            try:
+                s.connect(("10.255.255.255", 1))  # UDP: no envía nada, solo elige la interfaz de red
+                host = s.getsockname()[0]
+            except OSError:
+                pass
+        local = True
+    return (f"{partes.scheme}://{host}{puerto}/?{PARAM_INVITACION}={token}",
+            local is True or bool(local and local.is_private))
+
+
+def _qr_png(texto: str) -> bytes:
+    salida = io.BytesIO()
+    segno.make(texto, error="m", micro=False).save(salida, kind="png", scale=8, border=4, dark=styles.SLATE_CHARCOAL)
+    return salida.getvalue()
+
+
+def _invitar(db, familia: svc.FamiliaVista) -> None:
+    """Invitación por enlace o QR: la persona crea su propio usuario, o entra con el que ya tiene."""
+    creada = st.session_state.get("hog_invitacion")  # el token solo se conoce al crearla
+    if creada:
+        try:
+            svc.leer_invitacion(db, creada)
+        except svc.ServiceError:  # ya la usaron o venció
+            del st.session_state["hog_invitacion"]
+            creada = None
+    if creada:
+        url, red_local = _url_invitacion(creada)
+        qr = _qr_png(url)
+        st.markdown("**Invitación lista.** Pide que escaneen el código o envía el enlace.")
+        with st.container(key="hog_qr"):
+            st.image(qr, width=220)
+        st.code(url, language=None, wrap_lines=True)
+        st.caption(f"Sirve para una persona y vence en {svc.INVITACION_DIAS} días. Guárdala ahora: si "
+                   "recargas la página no se vuelve a mostrar.")
+        if red_local:
+            st.caption(":material/wifi: Para abrirla, la otra persona debe estar en la misma red Wi-Fi que este equipo.")
+        with st.container(horizontal=True):
+            st.download_button(":material/download: Descargar QR", qr, "invitacion-homethinks.png", "image/png",
+                               on_click="ignore")
+            if st.button("Crear otra", key="hog_inv_otra"):
+                del st.session_state["hog_invitacion"]
+                st.rerun(scope="fragment")
+    else:
+        with st.form("form_invitar", border=False):
+            para = st.text_input("Para quién es (opcional)", max_chars=150, key="hog_inv_para", autocomplete="off",
+                                 help="Solo para que la reconozcas en la lista de pendientes.")
+            rol = _selector_rol("hog_inv_rol", roles=svc.ROLES_INVITACION)
+            if st.form_submit_button("Crear invitación", type="primary"):
+                with SessionLocal() as sesion:
+                    try:
+                        st.session_state["hog_invitacion"] = svc.crear_invitacion(
+                            sesion, usuario_id(), familia.familia_id, rol, para)
+                    except svc.ServiceError as e:
+                        st.error(str(e))
+                        return
+                st.rerun(scope="fragment")  # va en su ventana corrediza: el QR se muestra sin cerrarla
+    pendientes = svc.listar_invitaciones(db, usuario_id(), familia.familia_id)
+    if pendientes:
+        st.markdown("**Invitaciones pendientes**")
+    for i in pendientes:
+        with st.container(key=f"hog_row_inv_{i.invitacion_id}"):
+            c = st.columns([3, 1.6], vertical_alignment="center")
+        c[0].markdown(f"{escape(i.para or 'Sin nombre')}<br><small>{svc.ROLES_FAMILIA[i.rol]} · vence el "
+                      f"{i.vence.day} de {MESES[i.vence.month - 1].lower()}</small>", unsafe_allow_html=True)
+        if c[1].button(":material/close: Anular", key=f"hog_inv_anular_{i.invitacion_id}", width="stretch"):
+            st.session_state.pop("hog_invitacion", None)  # podría ser la que está en pantalla
+            ejecutar(svc.anular_invitacion, usuario_id(), familia.familia_id, i.invitacion_id,
+                     ok="Invitación anulada: el enlace ya no sirve.")
+
+
+def _agregar_persona(db, familia: svc.FamiliaVista) -> None:
+    invitar, nueva, existente = st.tabs(["Invitar", "Usuario nuevo", "Ya tiene usuario"])
+    with invitar:
+        _invitar(db, familia)
+    # Sin clear_on_submit: si hay un error se conserva lo escrito. Al guardar, el nonce vacía el formulario.
+    n = st.session_state.get("hog_nonce", 0)
+    with nueva, st.form(f"form_usuario_{n}", border=False):
+        nombre = st.text_input("Nombre", max_chars=150, key=f"hog_nombre_{n}")
+        user = st.text_input("Usuario", max_chars=50, key=f"hog_user_{n}", autocomplete="off",
+                             help="Con este nombre inicia sesión: sin espacios ni tildes.")
+        email = st.text_input("Correo (opcional)", max_chars=150, key=f"hog_email_{n}", autocomplete="off")
+        clave = st.text_input("Contraseña inicial", type="password", key=f"hog_clave_{n}",
+                              autocomplete="new-password",
+                              help=f"Mínimo {svc.CLAVE_MINIMA} caracteres. La persona deberá cambiarla al entrar.")
+        rol = _selector_rol(f"hog_rol_nuevo_{n}")
+        if st.form_submit_button("Crear usuario", type="primary"):
+            st.session_state["hog_nonce"] = n + 1
+            if not ejecutar(svc.crear_usuario, usuario_id(), familia.familia_id, nombre, user, clave, rol, email,
+                            ok=f"{nombre.strip()} ya puede entrar con el usuario '{user.strip().lower()}'."):
+                st.session_state["hog_nonce"] = n
+    with existente, st.form("form_miembro", border=False):
+        user = st.text_input("Usuario", max_chars=50, key="hog_user_existente", autocomplete="off")
+        rol = _selector_rol("hog_rol_existente")
+        if st.form_submit_button("Agregar a la familia"):
+            ejecutar(svc.agregar_miembro, usuario_id(), familia.familia_id, user, rol,
+                     ok=f"'{user.strip().lower()}' agregado a {familia.nombre}.")
+
+
+def _datos_familia(familia: svc.FamiliaVista) -> None:
+    with st.form(f"form_familia_{familia.familia_id}", border=False):
+        nombre = st.text_input("Nombre", value=familia.nombre, max_chars=100)
+        if st.form_submit_button("Guardar nombre", type="primary"):
+            ejecutar(svc.renombrar_familia, usuario_id(), familia.familia_id, nombre,
+                     ok="Nombre de la familia actualizado.")
+    if familia.es_propietario:
+        st.divider()
+        st.markdown("**Archivar familia**")
+        st.caption(f"Nadie podrá entrar a {familia.nombre} hasta que la reactives. No se borra ningún dato.")
+        confirmar = st.checkbox("Confirmo que quiero archivarla", key="hog_archivar_conf")
+        if st.button(":material/block: Archivar familia", disabled=not confirmar, key="hog_archivar"):
+            ejecutar(svc.archivar_familia, usuario_id(), familia.familia_id,
+                     ok=f"'{familia.nombre}' quedó archivada.")
+
+
+def _mis_familias(familias: list[svc.FamiliaVista]) -> None:
+    with st.container(border=True):
+        st.markdown("#### :material/cottage: Mis familias")
+        st.caption("Cada familia tiene sus propias cuentas, presupuestos, despensa, recetas y listas.")
+        for f in familias:
+            with st.container(key=f"hog_row_fam_{f.familia_id}"):
+                c = st.columns([4, 1.4], vertical_alignment="center")
+            detalle = "Propietario" if f.es_propietario else svc.ROLES_FAMILIA[f.rol]
+            c[0].markdown(f"**{escape(f.nombre)}** <small>· {detalle}{' · Personal' if f.es_personal else ''}</small>",
+                          unsafe_allow_html=True)
+            if f.familia_id == familia_id():
+                c[1].markdown(_chip("Activa", "ht-chip-ok"), unsafe_allow_html=True)
+            else:
+                c[1].button("Entrar", key=f"hog_entrar_{f.familia_id}", width="stretch", on_click=cambiar_familia,
+                            args=(f.familia_id,), help=f"Cambiar a {f.nombre}")
+        st.caption("Para crear otra, usa «Nueva familia», arriba.")
+
+
+# Ventanas corredizas (como en Mis Cuentas): agregar persona, editar la familia, crear otra y las opciones de cada
+# miembro. Abren su propia sesión de BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la
+# ventana se cierra (salvo al crear una invitación: el QR se muestra en la misma ventana).
+# styles.py les pone fondo blanco (st-key-hog_drawer_*).
+
+def _familia_activa(db) -> svc.FamiliaVista | None:
+    return next((f for f in svc.listar_familias(db, usuario_id()) if f.familia_id == familia_id()), None)
+
+
+@st.dialog("Agregar persona", width="medium", position="right", icon=":material/group_add:")
+def ventana_agregar() -> None:
+    with st.container(key="hog_drawer_agregar"), SessionLocal() as db:
+        familia = _familia_activa(db)
+        if familia is None or familia.rol != svc.ROL_ADMIN or familia.es_personal:
+            st.info("Solo un administrador puede agregar personas a esta familia.")
+            return
+        _agregar_persona(db, familia)
+
+
+@st.dialog("Editar familia", width="medium", position="right", icon=":material/edit:")
+def ventana_editar_familia() -> None:
+    with st.container(key="hog_drawer_familia"), SessionLocal() as db:
+        familia = _familia_activa(db)
+        if familia is None or familia.rol != svc.ROL_ADMIN:
+            st.info("Solo un administrador puede editar la familia.")
+            return
+        _datos_familia(familia)
+
+
+@st.dialog("Nueva familia", width="medium", position="right", icon=":material/add:")
+def ventana_nueva_familia() -> None:
+    with st.container(key="hog_drawer_nueva"):
+        st.caption("Cada familia tiene sus propias cuentas, presupuestos, despensa, recetas y listas. Al crearla "
+                   "entras en ella.")
+        form_crear_familia("hog_fam", principal=True)
+
+
+def ventana_miembro(miembro_id: int, nombre: str) -> None:
+    st.dialog(f"Opciones: {nombre}", width="medium", position="right",
+              icon=":material/tune:")(_contenido_miembro)(miembro_id)
+
+
+def _contenido_miembro(miembro_id: int) -> None:
+    with st.container(key="hog_drawer_miembro"), SessionLocal() as db:
+        familia = _familia_activa(db)
+        m = next((x for x in svc.listar_miembros(db, familia_id()) if x.usuario_id == miembro_id), None)
+        if familia is None or m is None:
+            st.info("Esta persona ya no está en la familia. Cierra la ventana para actualizar la página.")
+            return
+        st.markdown(f"**{escape(m.nombre)}** <small>· {escape(m.user)} · "
+                    f"{'Propietario' if m.es_propietario else svc.ROLES_FAMILIA[m.rol]}</small>",
+                    unsafe_allow_html=True)
+        _opciones_miembro(db, m, familia.rol == svc.ROL_ADMIN, familia.es_propietario)
+
+
+def encabezado(familia: svc.FamiliaVista) -> None:
+    """Título a la izquierda y, a la derecha, los botones que abren las ventanas corredizas."""
+    admin = familia.rol == svc.ROL_ADMIN
+    with st.container(key="hog_encabezado"):
+        c = st.columns([3, 2], vertical_alignment="center")
+    with c[0]:
+        styles.render_page_header("Familia y Miembros", "Quién participa en tu hogar y qué puede hacer cada persona")
+    agregar = editar = False
+    with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        if admin and not familia.es_personal:
+            agregar = st.button(":material/group_add: Agregar persona", type="primary", key="hog_btn_agregar",
+                                help="Invítala con un enlace o QR, o crea su usuario")
+        if admin:
+            editar = st.button(":material/edit: Editar familia", key="hog_btn_editar",
+                               help="Cambiar el nombre o archivar la familia")
+        nueva = st.button(":material/add: Nueva familia", key="hog_btn_nueva",
+                          type="secondary" if admin and not familia.es_personal else "primary",
+                          help="Crea otra familia con sus propias cuentas, despensa y listas")
+    if agregar:
+        ventana_agregar()
+    elif editar:
+        ventana_editar_familia()
+    elif nueva:
+        ventana_nueva_familia()
+
+
+def render_familia(db) -> None:
+    familias = svc.listar_familias(db, usuario_id())
+    familia = next(f for f in familias if f.familia_id == familia_id())
+    encabezado(familia)
+    mostrar_flash()
+    with st.container(key="hog_cols"):
+        izq, der = st.columns([3, 2])
+    with izq:
+        _miembros(db, familia)
+    with der:
+        _mis_familias(familias)
+        familias_archivadas(db)
+
+
+# ---------------------------------------------------------------------------
+# Mi Cuenta
+# ---------------------------------------------------------------------------
+# Ventanas corredizas (como en Familia y Miembros): editar mis datos, cambiar la contraseña o el código y cerrar las
+# sesiones. Abren su propia sesión de BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la
+# ventana se cierra. styles.py les pone fondo blanco (st-key-mic_drawer_*).
+@st.dialog("Editar mis datos", width="medium", position="right", icon=":material/person:")
+def ventana_datos() -> None:
+    with st.container(key="mic_drawer_datos"), SessionLocal() as db:
+        u = svc.obtener_usuario_activo(db, usuario_id())
+        with st.form("form_perfil", border=False):
+            nombre = st.text_input("Nombre", value=u.UsuarioNombre, max_chars=150)
+            user = st.text_input("Usuario", value=u.UsuarioUser, max_chars=50,
+                                 help="Con este nombre inicias sesión: sin espacios ni tildes.")
+            email = st.text_input("Correo (opcional)", value=u.UsuarioEmail or "", max_chars=150)
+            if st.form_submit_button("Guardar", type="primary"):
+                ejecutar(svc.actualizar_perfil, u.UsuarioId, nombre, user, email, ok="Tus datos se actualizaron.")
+
+
+@st.dialog("Cambiar contraseña", width="medium", position="right", icon=":material/key:")
+def ventana_clave() -> None:
+    with st.container(key="mic_drawer_clave"):
+        st.caption("Escribe tu contraseña actual y la nueva. En los demás equipos donde la sesión quedó "
+                   "guardada tendrás que volver a entrar.")
+        with st.form("form_clave", border=False):
+            actual = st.text_input("Contraseña actual", type="password", autocomplete="current-password")
+            nueva = campos_nueva_clave()
+            if st.form_submit_button("Cambiar contraseña", type="primary"):
+                guardar_seguridad(usuario_id(), actual, nueva=nueva, ok="Tu contraseña se cambió.")
+
+
+@st.dialog("Cambiar código de recuperación", width="medium", position="right", icon=":material/lock_reset:")
+def ventana_codigo() -> None:
+    with st.container(key="mic_drawer_codigo"):
+        st.caption("Con él creas una contraseña nueva si olvidas la tuya. Sirve una sola vez: guárdalo en un lugar "
+                   "seguro.")
+        with st.form("form_codigo", border=False):
+            actual = st.text_input("Contraseña actual", type="password", autocomplete="current-password")
+            codigo = campos_codigo()
+            if st.form_submit_button("Cambiar código", type="primary"):
+                guardar_seguridad(usuario_id(), actual, codigo=codigo, ok="Tu código de recuperación se cambió.")
+
+
+@st.dialog("Cerrar sesión en todos los equipos", width="medium", position="right", icon=":material/logout:")
+def ventana_sesiones() -> None:
+    with st.container(key="mic_drawer_sesiones"):
+        st.markdown("Se cerrará tu sesión en **todos** los equipos y navegadores, también en este, "
+                    "y «Mantener sesión» dejará de servir en ellos.")
+        st.caption("Después vuelves a entrar con tu usuario y tu contraseña.")
+        if st.button(":material/logout: Sí, cerrar todas", key="cta_cerrar_todas", type="primary"):
+            ejecutar(svc.cerrar_sesiones, usuario_id(), usuario_id())
+
+
+def _dato(etiqueta: str, valor: str | None) -> None:
+    st.markdown(f"<small>{escape(etiqueta)}</small><br>{escape(valor) if valor else '<small>Sin dato</small>'}",
+                unsafe_allow_html=True)
+
+
+def encabezado_cuenta() -> None:
+    """Título a la izquierda y "Editar mis datos" a la derecha, que abre su ventana corrediza."""
+    with st.container(key="mic_encabezado"):
+        c = st.columns([3, 2], vertical_alignment="center")
+    with c[0]:
+        styles.render_page_header("Mi Cuenta", "Tus datos, tu contraseña y tu código de recuperación")
+    with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        editar = st.button(":material/edit: Editar mis datos", type="primary", key="mic_btn_datos")
+    if editar:
+        ventana_datos()
+
+
+def render_cuenta(db) -> None:
+    encabezado_cuenta()
+    mostrar_flash()
+    u = svc.obtener_usuario_activo(db, usuario_id())
+    estado = svc.estado_seguridad(u)
+    abrir = None
+    with st.container(key="hog_cols"):
+        izq, der = st.columns(2)
+    with izq, st.container(border=True):
+        st.markdown("#### :material/person: Mis datos")
+        _dato("Nombre", u.UsuarioNombre)
+        _dato("Usuario", u.UsuarioUser)
+        _dato("Correo", u.UsuarioEmail)
+    with izq, st.container(border=True):
+        st.markdown("#### :material/devices: Sesiones")
+        st.caption("Si dejaste la sesión abierta en otro equipo o perdiste un teléfono, ciérrala en todos. "
+                   "También se cierra aquí: vuelves a iniciar sesión con tu contraseña.")
+        if st.button(":material/logout: Cerrar sesión en todos los equipos", key="mic_btn_sesiones"):
+            abrir = ventana_sesiones
+    with der:
+        with st.container(border=True):
+            st.markdown("#### :material/key: Contraseña")
+            st.caption(f"Debes cambiarla antes del {estado.clave_vence:%d/%m/%Y}.")
+            if st.button(":material/key: Cambiar contraseña", key="mic_btn_clave"):
+                abrir = ventana_clave
+        with st.container(border=True):
+            st.markdown("#### :material/lock_reset: Código de recuperación")
+            st.caption("Con él creas una contraseña nueva si olvidas la tuya. Sirve una sola vez. "
+                       f"Debes cambiarlo antes del {estado.codigo_vence:%d/%m/%Y}.")
+            if st.button(":material/lock_reset: Cambiar código", key="mic_btn_codigo"):
+                abrir = ventana_codigo
+    if abrir:
+        abrir()

@@ -1,0 +1,3778 @@
+"""Sistema de Diseño UI de HomeThinks (estética Paper Card).
+
+Uso en app.py:
+    import styles
+    styles.apply_custom_styles()              # una vez por ejecución, tras st.set_page_config
+    with st.sidebar:
+        styles.render_sidebar_brand()
+        ...st.radio de navegación...
+        styles.render_sidebar_profile("AD", "Administrador", "Hogar Principal")
+    styles.render_page_header("Inventario", "Control de artículos del hogar")
+"""
+from base64 import b64encode
+from html import escape
+from pathlib import Path
+
+import streamlit as st
+
+# Paleta oficial (ver CLAUDE.md > Sistema de Diseño UI). Ningún color fuera de esta lista.
+SLATE_CHARCOAL = "#1E293B"   # Azul principal
+SLATE_LIGHT = "#334155"      # Azul claro principal
+PURE_WHITE = "#FFFFFF"       # Blanco
+ANTIQUE_WHITE = "#F8F7F4"    # Fondo
+BORDE = "#E2E8F0"            # Bordes
+MUTED_GOLD = "#BFA181"       # Dorado
+SUBTITULO = "#64748B"        # Texto secundario
+STEEL_MIST = "#94A3B8"       # Azul texto
+VERDE = "#15803D"
+ROJO = "#BE123C"
+AMARILLO = "#B45309"
+AZUL = "#0369A1"
+# Colores que se pueden elegir para una nota o evento del calendario (views/calendario.py), en este orden.
+# "" = según el tipo (azul los eventos, dorado las notas). Su muestra se dibuja con CSS (_css_colores_calendario).
+COLORES_CALENDARIO = (
+    ("", "Según el tipo"),
+    (AZUL, "Azul"),
+    (MUTED_GOLD, "Dorado"),
+    (VERDE, "Verde"),
+    (ROJO, "Rojo"),
+    (AMARILLO, "Ámbar"),
+    (SLATE_CHARCOAL, "Azul oscuro"),
+    (SUBTITULO, "Gris"),
+)
+# Derivados (alias de la paleta, se conservan por compatibilidad)
+SIDEBAR_TEXTO = BORDE
+INPUT_FONDO = ANTIQUE_WHITE
+
+_ASSETS = Path(__file__).resolve().parent / "assets"
+FAVICON = str(_ASSETS / "favicon.png")  # logo azul sobre disco blanco: se distingue en pestañas claras y oscuras
+# Logo blanco con fondo transparente, para fondos oscuros: menú lateral y círculo del inicio de sesión.
+LOGO_BLANCO = b64encode((_ASSETS / "logo_blanco.png").read_bytes()).decode()
+# Ilustración de las pantallas de acceso (izquierda de la tarjeta; fondo en el móvil).
+LOGIN_ARTE = b64encode((_ASSETS / "login_hogar.jpg").read_bytes()).decode()
+
+# CSS crudo (sin <style>). No es f-string: las llaves son literales.
+# apply_custom_styles() lo compacta antes de inyectarlo.
+# No escribir etiquetas HTML (p. ej. "<script>", "<div>") ni siquiera en comentarios: st.html deja de tratar
+# el bloque como solo-estilos y la página se queda sin todo este CSS.
+_RAW_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:wght@500;700&display=swap');
+
+:root {
+  --slate-charcoal: #1E293B;
+  --slate-light: #334155;
+  --antique-white: #F8F7F4;
+  --pure-white: #FFFFFF;
+  --muted-gold: #BFA181;
+  --steel-mist: #94A3B8;
+  --border: #E2E8F0;
+  --input-bg: #F8F7F4;
+  --sidebar-text: #E2E8F0;
+  --sidebar-hover: #334155;
+  --label-color: rgba(30, 41, 59, 0.7);  /* 0.7 ≈ 5.3:1 sobre blanco (WCAG AA para texto pequeño) */
+  --card-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+  --card-border: 1px solid #E2E8F0;
+  --subtitle-color: #64748B;
+  --green: #15803D;
+  --red: #BE123C;
+  --yellow: #B45309;
+  --blue: #0369A1;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);  /* respuesta inmediata al presionar */
+}
+
+/* ---------- Chrome de Streamlit oculto (sin tocar el control del sidebar) ---------- */
+#MainMenu,
+footer,
+[data-testid="stMainMenu"],
+[data-testid="stDecoration"],
+[data-testid="stAppDeployButton"],
+[data-testid="stDeployButton"] {
+  display: none !important;
+}
+/* st.html que solo trae un script (ajuste de expanders, cerrar_sidebar_movil): mide 0 px pero sumaría
+   el espacio entre elementos (16 px); el script se ejecuta igual aunque su contenedor no se muestre. */
+[data-testid="stElementContainer"]:has(> [data-testid="stHtml"] > script:only-child) {
+  display: none;
+}
+/* Fondo sólido: el contenido (y la cabecera fija de la Despensa) pasa por debajo sin transparentarse */
+[data-testid="stHeader"] {
+  background: var(--antique-white);
+}
+/* El botón para reabrir el sidebar colapsado siempre visible */
+[data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="collapsedControl"] {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  z-index: 1000;
+}
+[data-testid="stExpandSidebarButton"] svg,
+[data-testid="stSidebarCollapsedControl"] svg,
+[data-testid="collapsedControl"] svg {
+  color: var(--slate-charcoal) !important;
+  fill: var(--slate-charcoal);
+}
+
+/* ---------- Base y tipografía ---------- */
+html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+  background-color: var(--antique-white);
+  font-family: 'Inter', sans-serif;
+  color: var(--slate-charcoal);
+}
+.stApp p, .stApp li, .stApp label, .stApp input, .stApp textarea, .stApp button, .stApp select {
+  font-family: 'Inter', sans-serif;
+}
+/* Popups (st.dialog): Streamlit los dibuja fuera de .stApp, así que no heredan las reglas de arriba */
+[role="dialog"], [role="dialog"] p, [role="dialog"] li, [role="dialog"] label, [role="dialog"] input,
+[role="dialog"] textarea, [role="dialog"] button, [role="dialog"] select,
+[role="dialog"] h3, [role="dialog"] h4 {
+  font-family: 'Inter', sans-serif;
+}
+[role="dialog"] h2, [role="dialog"] h2 p {
+  font-family: 'Playfair Display', serif !important;
+  color: var(--slate-charcoal);
+  font-weight: 700;
+}
+.stApp h1, .stApp h2, .ht-brand-title, .ht-page-title {
+  font-family: 'Playfair Display', serif !important;
+  color: var(--slate-charcoal);
+  font-weight: 700;
+}
+
+/* ---------- Labels de formularios ---------- */
+[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] label {
+  font-size: 0.7rem !important;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  font-weight: 700 !important;
+  color: var(--label-color) !important;
+}
+/* Checkboxes y toggles: su rótulo es una frase que se lee, no un título de campo; va en texto normal */
+[data-testid="stCheckbox"] [data-testid="stWidgetLabel"] p {
+  font-size: 0.875rem !important;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 500 !important;
+  color: var(--slate-charcoal) !important;
+}
+
+/* ---------- Paper Cards: st.container(border=True), formularios y expanders ----------
+   Streamlit >= 1.5x: st.container(border=True) es un stVerticalBlock hijo de stLayoutWrapper con
+   data-test-scroll-behavior (sin clase "border"). Un st.container(key=...) sin borde tiene los mismos
+   atributos, por eso se excluyen los contenedores con key (clase st-key-*).
+   Los selectores con stVerticalBlockBorderWrapper / [class*="border"] cubren versiones anteriores. */
+[data-testid="stMain"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]),
+[data-testid="stMain"] [data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"]),
+[data-testid="stMain"] [data-testid="stVerticalBlock"][class*="border"],
+[data-testid="stForm"],
+[data-testid="stExpander"] details {
+  background-color: var(--pure-white);
+  border-radius: 10px !important;  /* como botones, campos y el ítem activo del menú */
+  box-shadow: var(--card-shadow);
+  border: var(--card-border) !important;
+}
+[data-testid="stMain"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]),
+[data-testid="stMain"] [data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"]),
+[data-testid="stMain"] [data-testid="stVerticalBlock"][class*="border"] {
+  padding: 1.75rem;
+}
+[data-testid="stExpander"] details summary p {
+  font-weight: 600;
+}
+/* Una tarjeta dentro de otra no repite sombra */
+[data-testid="stExpander"] [data-testid="stForm"],
+[data-testid="stVerticalBlock"][data-test-scroll-behavior] [data-testid="stForm"],
+[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stForm"],
+[data-testid="stVerticalBlock"][class*="border"] [data-testid="stForm"] {
+  box-shadow: none;
+}
+
+/* ---------- Inputs: texto, número, fecha, área de texto, selectbox y multiselect ----------
+   Streamlit >= 1.5x ya no usa data-baseweb en estos controles: el borde está en el *RootElement /
+   *Container / *Field de cada widget, o en el [role="group"] de selectbox y multiselect.
+   Los selectores data-baseweb cubren versiones anteriores. */
+[data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"],
+[data-testid="stDateInputField"], [data-testid="stTextAreaRootElement"],
+[data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"],
+[data-baseweb="input"], [data-baseweb="base-input"],
+[data-baseweb="textarea"], [data-baseweb="select"] > div {
+  background-color: var(--input-bg) !important;
+  border: 1px solid var(--steel-mist) !important;
+  border-radius: 10px !important;  /* como los botones y el ítem activo del menú */
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+[data-testid="stTextInputRootElement"] input, [data-testid="stNumberInputContainer"] input,
+[data-testid="stDateInputField"] input, [data-testid="stTextAreaRootElement"] textarea,
+[data-testid="stSelectbox"] [role="group"] input, [data-testid="stMultiSelect"] [role="group"] input,
+[data-baseweb="input"] input, [data-baseweb="base-input"] input,
+[data-baseweb="textarea"] textarea {
+  background-color: transparent !important;
+  color: var(--slate-charcoal);
+}
+[data-testid="stTextInputRootElement"]:focus-within, [data-testid="stNumberInputContainer"]:focus-within,
+[data-testid="stDateInputField"]:focus-within, [data-testid="stTextAreaRootElement"]:focus-within,
+[data-testid="stSelectbox"] [role="group"]:focus-within, [data-testid="stMultiSelect"] [role="group"]:focus-within,
+[data-baseweb="input"]:focus-within, [data-baseweb="base-input"]:focus-within,
+[data-baseweb="textarea"]:focus-within, [data-baseweb="select"] > div:focus-within {
+  border-color: var(--slate-charcoal) !important;
+  background-color: var(--pure-white) !important;
+}
+/* number_input y date_input anidan un base-input dentro de input: evita doble borde */
+[data-baseweb="input"] [data-baseweb="base-input"] {
+  border: none !important;
+  background-color: transparent !important;
+}
+
+/* ---------- Botones ---------- */
+button[kind^="primary"], [data-testid^="stBaseButton-primary"] {
+  background-color: var(--slate-charcoal) !important;
+  border: 1px solid var(--slate-charcoal) !important;
+  color: var(--pure-white) !important;
+  border-radius: 10px !important;  /* como el ítem activo del menú y los botones de acción */
+  font-weight: 600 !important;
+}
+button[kind^="primary"] p, [data-testid^="stBaseButton-primary"] p {
+  color: var(--pure-white) !important;
+  font-weight: 600 !important;
+}
+/* Hover solo con mouse: en pantallas táctiles el :hover se queda pegado tras tocar */
+@media (hover: hover) and (pointer: fine) {
+  button[kind^="primary"]:hover:not(:disabled), [data-testid^="stBaseButton-primary"]:hover:not(:disabled) {
+    background-color: var(--slate-light) !important;
+    border-color: var(--slate-light) !important;
+  }
+}
+button[kind^="secondary"], [data-testid^="stBaseButton-secondary"],
+[data-testid="stPopover"] > div > button {
+  background-color: transparent !important;
+  border: 1px solid var(--steel-mist) !important;
+  color: var(--slate-charcoal) !important;
+  border-radius: 10px !important;  /* como el ítem activo del menú y el botón principal */
+}
+@media (hover: hover) and (pointer: fine) {
+  button[kind^="secondary"]:hover:not(:disabled),
+  [data-testid^="stBaseButton-secondary"]:hover:not(:disabled),
+  [data-testid="stPopover"] > div > button:hover {
+    border-color: var(--slate-charcoal) !important;
+  }
+}
+/* Color según el ícono de la etiqueta (Streamlit lo dibuja con aria-label="delete icon", etc.). Las listas de
+   íconos son ICONOS_ACCION e ICONOS_ELIMINAR, más abajo en este archivo.
+   Acción sobre un registro (pagar, registrar, agregar): dorado lleno con texto --slate-charcoal en negrita, como
+   el ítem activo del menú; solo en secundarios y popovers.
+   Eliminar, anular o quitar: rojo lleno con texto blanco en negrita, igual en secundarios, popovers y el
+   primary que confirma (el mismo estilo de «Eliminar receta»). */
+:is([data-testid^="stBaseButton-secondary"], [data-testid="stPopoverButton"]):has(%ACCION%) {
+  background-color: var(--muted-gold) !important;
+  border-color: var(--muted-gold) !important;
+  color: var(--slate-charcoal) !important;
+  font-weight: 600;
+}
+:is([data-testid^="stBaseButton-secondary"], [data-testid="stPopoverButton"]):has(%ACCION%) p {
+  font-weight: 600;
+}
+:is([data-testid^="stBaseButton-secondary"], [data-testid="stPopoverButton"]):has(%ELIMINAR%) {
+  background-color: var(--red) !important;
+  border-color: var(--red) !important;
+  color: var(--pure-white) !important;
+  font-weight: 600;
+}
+:is([data-testid^="stBaseButton-secondary"], [data-testid="stPopoverButton"]):has(%ACCION%, %ELIMINAR%) p {
+  color: inherit !important;
+  font-weight: 600;
+}
+[data-testid^="stBaseButton-primary"]:has(%ELIMINAR%) {
+  background-color: var(--red) !important;
+  border-color: var(--red) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is([data-testid^="stBaseButton-secondary"], [data-testid="stPopoverButton"]):has(%ACCION%):hover:not(:disabled) {
+    background-color: var(--muted-gold) !important;
+    background-image: linear-gradient(rgba(30, 41, 59, 0.12), rgba(30, 41, 59, 0.12)) !important;
+    border-color: var(--muted-gold) !important;
+  }
+  :is([data-testid^="stBaseButton-secondary"], [data-testid^="stBaseButton-primary"], [data-testid="stPopoverButton"]):has(%ELIMINAR%):hover:not(:disabled) {
+    background-color: var(--red) !important;
+    background-image: linear-gradient(rgba(30, 41, 59, 0.18), rgba(30, 41, 59, 0.18)) !important;
+    border-color: var(--red) !important;
+  }
+}
+button:disabled {
+  opacity: 0.5;
+}
+
+/* ---------- Sidebar ---------- */
+[data-testid="stSidebar"] {
+  background-color: var(--slate-charcoal);
+}
+/* Ancho fijo solo cuando está expandido: al minimizarlo no debe reservar espacio (el contenido ocupa todo). */
+[data-testid="stSidebar"]:not([data-collapsed="true"]) {
+  width: 300px !important;
+  min-width: 300px !important;
+  max-width: 300px !important;
+}
+[data-testid="stSidebar"][data-collapsed="true"] {
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  overflow: hidden;
+}
+[data-testid="stSidebar"] * {
+  color: var(--sidebar-text);
+}
+[data-testid="stSidebar"] hr {
+  border-color: var(--sidebar-hover);
+}
+[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] svg {
+  color: var(--sidebar-text) !important;
+}
+
+/* ---------- Sidebar a toda la altura: marca arriba, menú en medio y perfil abajo ----------
+   El panel no se desplaza: solo lo hace el menú (sb_menu en app.py), entre la marca y el pie, así el pie
+   nunca tapa las opciones de un grupo abierto. min-height: 0 deja que la columna se encoja al alto de la ventana. */
+[data-testid="stSidebarContent"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+[data-testid="stSidebarUserContent"] {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* Margen lateral corto: "Categorías y Etiquetas" en negrita (ítem activo) no cabía en la píldora */
+  padding: 0 0.5rem;
+}
+[data-testid="stSidebarUserContent"] > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+[data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"] {
+  flex: 1;
+  gap: 0;
+  min-height: 0;
+}
+[data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_menu) {
+  flex: 1 1 0;  /* base 0: con auto, el contenedor con scroll se queda en 0 px */
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sidebar-hover) transparent;
+}
+.st-key-sb_menu {
+  gap: 0 !important;
+  padding-bottom: 1rem;
+}
+/* Pie (perfil, familia activa y cerrar sesión): abajo, debajo del menú */
+[data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_pie) {
+  flex-shrink: 0;
+}
+.st-key-sb_pie {
+  gap: 0 !important;
+  padding: 0.75rem 0 1.5rem 0;
+  border-top: 1px solid var(--sidebar-hover);
+  background-color: var(--slate-charcoal);
+  pointer-events: auto;
+}
+
+/* ---------- Marca del sidebar ----------
+   Queda fija arriba: al abrir grupos o bajar por el menú solo se mueven las opciones. La franja del botón de
+   cerrar también es fija y no se encoge (flex-shrink); si no, la marca subiría al abrir un grupo. */
+[data-testid="stSidebarHeader"] {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: 4.75rem;
+  margin-bottom: 0;
+  padding-bottom: 1rem;
+  background-color: var(--slate-charcoal);
+}
+[data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_marca) {
+  position: sticky;
+  top: 4.75rem;  /* alto de stSidebarHeader */
+  z-index: 2;
+}
+/* Todo el bloque de la marca lleva al Dashboard: el botón «Ir al inicio» lo cubre sin verse */
+.st-key-sb_marca {
+  position: relative;
+  gap: 0 !important;
+}
+.st-key-sb_logo, .st-key-sb_logo div {
+  position: static !important;
+}
+.stApp .st-key-sb_logo button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent !important;
+  transform: none !important;
+  cursor: pointer;
+}
+.st-key-sb_logo button > * {
+  opacity: 0;
+}
+.stApp .st-key-sb_logo button:focus-visible {
+  outline: 2px solid var(--muted-gold);
+  box-shadow: none;
+}
+.ht-brand-logo {
+  transition: opacity 0.15s var(--ease-out);
+}
+.st-key-sb_marca:active .ht-brand-logo {
+  opacity: 0.75;
+}
+@media (hover: hover) and (pointer: fine) {
+  .st-key-sb_marca:hover .ht-brand-logo {
+    opacity: 0.85;
+  }
+}
+/* «Inicio» es una opción directa, sin grupo: mismo espacio arriba que los grupos */
+.st-key-sb_inicio {
+  margin-top: 1rem;
+}
+/* Sin seleccionar se ve como el título de un grupo (dorado, en negrita), no como una opción interna */
+.st-key-sb_inicio [data-testid="stRadioOption"]:not(:has(input:checked)):not([data-selected="true"]) p,
+.st-key-sb_inicio [data-testid="stRadioOption"]:not(:has(input:checked)):not([data-selected="true"]) p span[role="img"] {
+  color: var(--muted-gold) !important;
+}
+.st-key-sb_inicio [data-testid="stRadioOption"] p {
+  font-weight: 600 !important;
+}
+.ht-brand {
+  background-color: var(--slate-charcoal);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 0 1.5rem 0;
+  border-bottom: 1px solid var(--sidebar-hover);
+}
+.ht-brand-logo {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+}
+.ht-brand-title {
+  color: var(--pure-white) !important;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+.ht-brand-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 2.5px;
+  color: var(--muted-gold) !important;
+  font-weight: 500;
+  margin-top: 0.35rem;
+}
+
+/* ---------- Navegación: un st.radio por módulo, como menú de enlaces ---------- */
+.ht-nav-group {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.8px;
+  color: var(--muted-gold) !important;
+  margin: 1.75rem 0 0.5rem 0.25rem;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] {
+  margin-top: 0;
+}
+/* Grupo de módulo colapsable (st.expander en el sidebar): sin tarjeta, título del tamaño de las opciones */
+[data-testid="stSidebar"] [data-testid="stExpander"] {
+  margin-top: 1rem;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] details {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.6rem;
+  padding: 0.35rem 1.25rem;
+  border-radius: 10px;
+  background-color: transparent !important;
+  transition: background-color 0.15s ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {
+    background-color: var(--sidebar-hover) !important;
+  }
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary p {
+  font-family: 'Inter', sans-serif;
+  font-size: 1rem !important;
+  font-weight: 600 !important;
+  color: var(--muted-gold) !important;
+  white-space: nowrap;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary svg {
+  color: var(--muted-gold) !important;
+  fill: var(--muted-gold);
+}
+[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {
+  padding: 0.25rem 0 0 0 !important;
+  border-top: none !important;  /* el borderColor claro del tema se vería como raya sobre el fondo oscuro */
+}
+[data-testid="stSidebar"] [role="radiogroup"] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+}
+[data-testid="stSidebar"] [role="radiogroup"] > div {
+  width: 100%;
+}
+/* El contenedor del radio se ajusta al texto por defecto: a todo el ancho para que la píldora
+   del ítem activo ocupe la fila completa, igual que el hover. */
+[data-testid="stSidebar"] [data-testid="stElementContainer"]:has([data-testid="stRadio"]),
+[data-testid="stSidebar"] [data-testid="stRadio"] {
+  width: 100% !important;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0.35rem 1.25rem;
+  border-radius: 10px;
+  margin: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+/* Oculta el círculo del radio (primer div sin data-testid dentro de la opción) */
+[data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:not([data-testid]) {
+  display: none !important;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"] p {
+  color: var(--sidebar-text);
+  font-family: 'Inter', sans-serif;
+  font-size: 1rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-testid="stSidebar"] [data-testid="stRadioOption"]:hover {
+    background-color: var(--sidebar-hover);
+  }
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked),
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] {
+  background-color: var(--muted-gold);
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked) p,
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p {
+  color: var(--slate-charcoal) !important;
+  font-weight: 600 !important;
+}
+/* Íconos de línea del menú (Material Symbols): tenues en reposo, del color del texto en el ítem activo.
+   En las opciones del radio el ícono es un span[role="img"] dentro del markdown; en el grupo, stExpanderIcon. */
+[data-testid="stSidebar"] [data-testid="stRadioOption"] p span[role="img"] {
+  font-size: 1.15rem !important;
+  margin-right: 0.55rem;
+  vertical-align: -0.2em;
+  color: var(--steel-mist) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-testid="stSidebar"] [data-testid="stRadioOption"]:hover p span[role="img"] {
+    color: var(--sidebar-text) !important;
+  }
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked) p span[role="img"],
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p span[role="img"] {
+  color: var(--slate-charcoal) !important;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary [data-testid="stExpanderIcon"] {
+  font-size: 1.15rem !important;
+  color: var(--muted-gold) !important;
+}
+
+/* ---------- Perfil del usuario activo: todo el bloque abre Mi Cuenta ---------- */
+.st-key-sb_perfil {
+  position: relative;
+  gap: 0 !important;
+  padding: 0.5rem;
+  border-radius: 10px;
+  transition: background-color 0.15s ease;
+}
+.st-key-sb_pie [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0;
+}
+.ht-profile {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+/* El botón «Mi Cuenta» cubre el bloque sin verse (su texto queda para lectores de pantalla) */
+.st-key-sb_cuenta, .st-key-sb_cuenta div {
+  position: static !important;
+}
+.stApp .st-key-sb_cuenta button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent !important;
+  transform: none !important;
+}
+.st-key-sb_cuenta button > * {
+  opacity: 0;
+}
+.stApp .st-key-sb_cuenta button:focus-visible {
+  outline: 2px solid var(--muted-gold);
+  box-shadow: none;
+}
+.st-key-sb_perfil:active {
+  background-color: var(--sidebar-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .st-key-sb_perfil:hover {
+    background-color: var(--sidebar-hover);
+  }
+}
+/* Con Mi Cuenta abierta, el bloque va en dorado, como la opción activa del menú */
+.st-key-sb_perfil:has(.ht-profile-activo) {
+  background-color: var(--muted-gold);
+}
+.st-key-sb_perfil:has(.ht-profile-activo) :is(.ht-profile-name, .ht-profile-meta) {
+  color: var(--slate-charcoal) !important;
+}
+.ht-profile-activo .ht-avatar {
+  background-color: var(--slate-charcoal);
+  color: var(--pure-white) !important;
+}
+.ht-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background-color: var(--muted-gold);
+  color: var(--slate-charcoal) !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.95rem;
+  font-family: 'Inter', sans-serif;
+  flex-shrink: 0;
+}
+.ht-profile-name {
+  font-weight: 500;
+  color: var(--pure-white) !important;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+.ht-profile-meta {
+  font-size: 0.85rem;
+  color: var(--steel-mist) !important;
+  line-height: 1.3;
+}
+
+/* Familia activa y cerrar sesión, debajo del perfil (app.py) */
+.st-key-sb_sesion {
+  margin-top: 0.75rem;
+  gap: 0.75rem !important;
+}
+[data-testid="stSidebar"] .st-key-sb_sesion label p {
+  color: var(--steel-mist) !important;
+}
+[data-testid="stSidebar"] .st-key-sb_sesion [role="group"] * {
+  color: var(--slate-charcoal) !important;
+}
+[data-testid="stSidebar"] .st-key-sb_sesion [data-testid^="stBaseButton-secondary"] {
+  border-color: var(--sidebar-hover) !important;
+}
+[data-testid="stSidebar"] .st-key-sb_sesion [data-testid^="stBaseButton-secondary"] * {
+  color: var(--sidebar-text) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-testid="stSidebar"] .st-key-sb_sesion [data-testid^="stBaseButton-secondary"]:hover {
+    background-color: var(--sidebar-hover) !important;
+  }
+}
+/* Ventana baja (celular acostado): la marca comparte fila con el botón de cerrar, y el nombre con
+   Cerrar sesión, para que el logo y el pie sigan fijos y quede espacio para el menú. */
+@media (max-height: 480px) {
+  [data-testid="stSidebarHeader"] {
+    height: 3.5rem;
+    margin-bottom: -3.5rem;
+    padding-bottom: 0;
+    background-color: transparent;
+    pointer-events: none;
+  }
+  [data-testid="stSidebarHeader"] > * {
+    pointer-events: auto;
+  }
+  [data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_marca) {
+    top: 0;
+  }
+  .ht-brand {
+    box-sizing: border-box;
+    height: 3.5rem;
+    padding: 0;
+  }
+  .ht-brand-logo {
+    width: 34px;
+    height: 34px;
+  }
+  .ht-brand-title {
+    font-size: 1.1rem;
+  }
+  .ht-brand-sub {
+    font-size: 0.7rem;
+    letter-spacing: 1.8px;
+    margin-top: 0.1rem;
+  }
+  [data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_pie) {
+    padding-top: 0.5rem;
+  }
+  .st-key-sb_pie {
+    flex-flow: row wrap !important;
+    align-items: center;
+    gap: 0.5rem !important;
+    padding: 0.5rem 0;
+  }
+  .st-key-sb_pie > [data-testid="stLayoutWrapper"]:has(> .st-key-sb_perfil) {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+  .ht-avatar,
+  .ht-profile-meta {
+    display: none;
+  }
+  .st-key-sb_perfil {
+    padding: 0.5rem 0.25rem;
+  }
+  .ht-profile > div {
+    min-width: 0;
+  }
+  .ht-profile-name {
+    font-size: 0.85rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Cerrar sesión va junto al nombre; el selector de familia (si hay varias), en una segunda fila */
+  .st-key-sb_pie > [data-testid="stLayoutWrapper"]:has(> .st-key-sb_sesion),
+  .st-key-sb_sesion {
+    display: contents !important;
+  }
+  .st-key-sb_sesion > [data-testid="stElementContainer"] {
+    flex: 0 0 auto;
+    width: auto;
+  }
+  .st-key-sb_sesion > [data-testid="stElementContainer"]:has([data-testid="stSelectbox"]) {
+    flex: 1 0 100%;
+    order: 1;
+  }
+  .st-key-sb_sesion [data-testid="stSelectbox"] label {
+    display: none;
+  }
+}
+
+/* ---------- Acceso, Familia y Miembros y Mi Cuenta ----------
+   Los st.form ya están dentro de una tarjeta o de una ventana corrediza: sin marco propio pegado a los campos. */
+.st-key-hog_cols [data-testid="stForm"],
+[class*="st-key-hog_drawer_"] [data-testid="stForm"],
+[class*="st-key-mic_drawer_"] [data-testid="stForm"],
+[class*="st-key-usr_drawer_"] [data-testid="stForm"] {
+  border: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+/* Si las dos columnas no caben con un ancho cómodo, la derecha baja debajo de la izquierda */
+.st-key-hog_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+}
+.st-key-hog_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: min(100%, 22rem) !important;
+}
+/* En el teléfono, el botón queda junto al nombre */
+@media (max-width: 640px) {
+  [class*="st-key-hog_row_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+  }
+  [class*="st-key-hog_row_"] [data-testid="stColumn"] {
+    min-width: 0 !important;
+  }
+  [class*="st-key-hog_row_"] [data-testid="stColumn"]:last-child {
+    flex: 0 0 7.5rem !important;
+  }
+}
+
+/* ---------- Métricas: montos grandes (p. ej. $ 82.048.342) sin truncarse ---------- */
+/* La métrica es un contenedor de consulta: en tarjetas angostas (p. ej. dos métricas por cuenta en
+   Mis Cuentas) el monto se achica según el ancho disponible (13cqi) en vez de cortarse con "…". */
+[data-testid="stMain"] [data-testid="stMetric"] {
+  container-type: inline-size;
+}
+[data-testid="stMain"] [data-testid="stMetricValue"] {
+  font-size: min(clamp(1.25rem, 2.2vw, 1.85rem), 13cqi);
+}
+
+/* ---------- Encabezado de página ---------- */
+.ht-page-header {
+  margin-bottom: 1.5rem;
+}
+.ht-page-title {
+  font-size: 2rem !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 1.2;
+}
+.ht-page-sub {
+  color: var(--subtitle-color);
+  font-size: 0.9rem;
+  margin-top: 0.35rem;
+}
+
+/* ---------- Dashboard (Inicio) ---------- */
+/* Los KPIs miden su propio ancho: con menos de 760px (p. ej. 1024px de pantalla) van de a dos por fila. */
+.st-key-ini_kpis {
+  container-type: inline-size;
+}
+@container (max-width: 760px) {
+  .st-key-ini_kpis [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0.75rem !important;
+  }
+  .st-key-ini_kpis [data-testid="stColumn"] {
+    flex: 1 1 calc(50% - 0.375rem) !important;
+    width: calc(50% - 0.375rem) !important;
+    min-width: calc(50% - 0.375rem) !important;
+  }
+}
+/* El contenedor de la segunda fila (ini_kpis_extra) no es tarjeta: sin el relleno de las tarjetas KPI,
+   para que quede alineado con la primera fila. */
+.st-key-ini_kpis [data-testid="stLayoutWrapper"] > .st-key-ini_kpis_extra[data-test-scroll-behavior],
+.st-key-ini_kpis [data-testid="stLayoutWrapper"] > .st-key-ini_kpis_extra {
+  padding: 0 !important;
+}
+/* Presupuesto y Despensa: sus dos métricas se apilan si la tarjeta es angosta */
+.st-key-ini_pre_met > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-ini_desp_met > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.5rem !important;
+}
+.st-key-ini_pre_met > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 7rem !important;
+}
+.st-key-ini_desp_met > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 5rem !important;
+}
+/* KPIs en 4 columnas: montos un poco más pequeños para que quepan completos */
+.st-key-ini_kpis [data-testid="stMetricValue"] {
+  font-size: clamp(1.1rem, 1.55vw, 1.6rem);
+}
+/* Tarjetas KPI más compactas para que etiquetas y montos no se recorten */
+.st-key-ini_kpis [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior] {
+  padding: 1rem 1.1rem;
+}
+.st-key-ini_kpis [data-testid="stMetricLabel"] * {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+/* El texto de comparación (delta, p. ej. "-$ 4.117.579 vs. nov") pasa a otra línea en vez de cortarse */
+.st-key-ini_kpis [data-testid="stMetricDelta"] {
+  height: auto !important;
+  align-items: flex-start;
+}
+.st-key-ini_kpis [data-testid="stMetricDelta"] [data-testid="stMarkdownContainer"],
+.st-key-ini_kpis [data-testid="stMetricDelta"] p {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+/* En pantallas angostas los KPIs van de a dos por fila en lugar de uno debajo del otro */
+@media (max-width: 640px) {
+  .st-key-ini_kpis [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0.75rem !important;
+  }
+  .st-key-ini_kpis [data-testid="stColumn"] {
+    flex: 1 1 calc(50% - 0.375rem) !important;
+    width: calc(50% - 0.375rem) !important;
+    min-width: calc(50% - 0.375rem) !important;
+  }
+  .st-key-ini_kpis {
+    gap: 0.75rem !important;
+  }
+  .st-key-ini_kpis [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior] {
+    padding: 0.75rem 0.8rem !important;
+  }
+  .st-key-ini_kpis [data-testid="stMetricLabel"] p {
+    font-size: 0.75rem !important;
+  }
+  .st-key-ini_kpis [data-testid="stMetricValue"] {
+    font-size: 1.05rem !important;
+  }
+  .st-key-ini_kpis [data-testid="stMetricValue"] * {
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+  /* Solo 4 KPI en móvil: la segunda fila (deudas, patrimonio, vencimientos) se oculta */
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_kpis_extra),
+  .st-key-ini_kpis_extra {
+    display: none !important;
+  }
+}
+
+/* ---------- Despensa: cabecera de la tabla de artículos fija al hacer scroll ----------
+   La tabla tiene su propio scroll (.st-key-art_scroll): la cabecera queda arriba de ese contenedor.
+   El sticky va en el stLayoutWrapper que envuelve al contenedor de la cabecera. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-art_cab) {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+/* Compras: cada artículo marcado en una sola fila también en el teléfono */
+[class*="st-key-lc_marc_row_"] [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+  gap: 0.5rem !important;
+}
+[class*="st-key-lc_marc_row_"] [data-testid="stColumn"] {
+  min-width: 0 !important;
+}
+[class*="st-key-lc_marc_row_"] [data-testid="stColumn"]:nth-child(3) {
+  flex: 0 0 3rem !important;
+}
+[class*="st-key-lc_marc_row_"] [data-testid="stMarkdownContainer"],
+[class*="st-key-lc_marc_row_"] [data-testid="stMarkdownContainer"] p {
+  margin-bottom: 0 !important;
+}
+/* ---------- Compras: popup "Marcar artículos" ----------
+   Filas de altura fija: al marcar aparece la casilla de cantidad sin que se muevan las demás. */
+.st-key-lc_m_tabla {
+  gap: 0 !important;
+  container-type: inline-size;
+  container-name: lc_m_tabla;
+}
+[class*="st-key-lc_m_row_"] {
+  min-height: 3.25rem;
+  justify-content: center;
+  border-bottom: 1px solid var(--border);
+}
+[class*="st-key-lc_m_row_"] [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+  gap: 0.75rem !important;
+}
+[class*="st-key-lc_m_row_"] [data-testid="stColumn"] {
+  min-width: 0 !important;
+}
+[class*="st-key-lc_m_row_"] [data-testid="stMarkdownContainer"],
+[class*="st-key-lc_m_row_"] [data-testid="stMarkdownContainer"] p,
+.st-key-lc_m_pie [data-testid="stMarkdownContainer"],
+.st-key-lc_m_pie [data-testid="stMarkdownContainer"] p {
+  margin-bottom: 0 !important;
+}
+[class*="st-key-lc_m_row_"] [data-testid="stMarkdownContainer"] small {
+  color: var(--subtitle-color);
+}
+[class*="st-key-lc_m_row_"] [data-testid="stCheckbox"] .stMarkdownEllipsis,
+[class*="st-key-lc_m_row_"] [data-testid="stCheckbox"] p {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+/* Casilla vacía: el borde de la paleta casi no se ve sobre el fondo del popup */
+[class*="st-key-lc_m_row_"] [data-testid="stCheckbox"] label:not(:has(input:checked)) > span + div {
+  border-color: var(--steel-mist) !important;
+}
+[class*="st-key-lc_m_row_"] [data-testid="stCheckbox"] label {
+  min-height: 44px;
+  align-items: center;
+}
+/* Teléfono: nombre con sus datos debajo, y la cantidad a la derecha de ambos */
+@container lc_m_tabla (max-width: 560px) {
+  [class*="st-key-lc_m_row_"] {
+    min-height: 4.75rem;
+  }
+  [class*="st-key-lc_m_row_"] [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 7.5rem;
+    gap: 0 0.5rem !important;
+  }
+  [class*="st-key-lc_m_row_"] [data-testid="stColumn"] {
+    width: auto !important;
+  }
+  [class*="st-key-lc_m_row_"] [data-testid="stColumn"]:nth-child(3) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+}
+.st-key-lc_m_filtros [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+}
+.st-key-lc_m_filtros [data-testid="stColumn"] {
+  flex: 1 1 8.5rem !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+/* Teléfono (ventana "Marcar artículos"): los cuatro filtros en dos columnas y la tarjeta con menos relleno, para ver antes la lista */
+@media (max-width: 640px) {
+  .st-key-lc_m_filtros [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem !important;
+  }
+  .st-key-lc_m_filtros [data-testid="stColumn"] {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-lc_m_filtros) {
+    padding: 0.75rem !important;
+    gap: 0.5rem !important;
+  }
+}
+/* Recetario en el teléfono: buscador sin rótulo a la vista (lo dice el texto de ejemplo; los lectores de
+   pantalla lo siguen leyendo) y tarjeta con menos relleno */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> .st-key-rec_f_nombre) {
+    padding: 0.75rem !important;
+  }
+  .st-key-rec_f_nombre [data-testid="stWidgetLabel"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* El marco de la ventana recorta con overflow: hidden, que anula el sticky; clip recorta igual y lo permite. */
+[data-testid="stDialog"] div:has(> [role="dialog"] .st-key-lc_m_pie) {
+  overflow: clip !important;
+}
+[data-testid="stLayoutWrapper"]:has(> .st-key-lc_m_pie) {
+  position: sticky;
+  bottom: -1.5rem;  /* compensa el relleno del fondo de la ventana corrediza: sin esto se ven filas por debajo */
+  z-index: 5;
+}
+.st-key-lc_m_pie {
+  background-color: var(--pure-white);
+  border-top: 1px solid var(--border);
+  padding: 0.6rem 0;
+}
+.st-key-lc_m_pie [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+}
+.st-key-lc_m_pie [data-testid="stColumn"] {
+  min-width: 0 !important;
+}
+.st-key-lc_m_pie [data-testid="stColumn"]:nth-child(2) {
+  flex: 0 0 6rem !important;
+}
+/* Ventanas corredizas de Artículos y Despensa, el Recetario, el Planificador, las Listas de Compras, Mis Cuentas,
+   Transacciones, Tarjetas, Presupuestos, Categorías, Recurrentes, Créditos, Préstamos, CDT,
+   Familia y Miembros, Mi Cuenta, Calendario y Usuarios (st.dialog con position="right"): fondo blanco
+   como las tarjetas */
+div:has(> [role="dialog"] [class*="st-key-art_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-rec_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-menu_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-lc_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-cta_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-trx_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-tcr_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-pre_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-cat_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-rcr_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-cred_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-prs_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-cdt_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-hog_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-mic_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-cal_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-usr_drawer_"]) {
+  background-color: var(--pure-white) !important;
+}
+/* ---------- Artículos y Despensa ----------
+   Encabezado (también los del Recetario, el Planificador, las Listas de Compras, Mis Cuentas, Transacciones,
+   Tarjetas, Presupuestos, Categorías, Recurrentes, Créditos, Préstamos, CDT,
+   Familia y Miembros, Mi Cuenta, Calendario y Usuarios: rec_, menu_, lc_, cta_, trx_, tcr_, pre_, cat_,
+   rcr_, cred_, prs_, cdt_, hog_, mic_, cal_ y usr_encabezado): título a la izquierda y "Nuevo artículo" /
+   "Importar Excel" a la derecha; si no caben, los botones pasan debajo del título. */
+.st-key-art_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-rec_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-menu_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-lc_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-cta_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-trx_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-tcr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-pre_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-cat_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-rcr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-cred_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-prs_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-cdt_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-hog_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-mic_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-cal_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-usr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.75rem !important;
+  margin-bottom: 0.75rem;
+}
+.st-key-art_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-rec_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-menu_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-lc_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-cta_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-trx_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-tcr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-pre_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-cat_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-rcr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-cred_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-prs_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-cdt_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-hog_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-mic_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-cal_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-usr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 18rem !important;
+}
+.st-key-art_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-rec_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-menu_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-lc_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-cta_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-trx_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-tcr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-pre_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-cat_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-rcr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-cred_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-prs_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-cdt_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-hog_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-mic_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-cal_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-usr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+  flex: 0 1 auto !important;
+}
+.st-key-art_encabezado .ht-page-header,
+.st-key-rec_encabezado .ht-page-header,
+.st-key-menu_encabezado .ht-page-header,
+.st-key-lc_encabezado .ht-page-header,
+.st-key-cta_encabezado .ht-page-header,
+.st-key-trx_encabezado .ht-page-header,
+.st-key-tcr_encabezado .ht-page-header,
+.st-key-pre_encabezado .ht-page-header,
+.st-key-cat_encabezado .ht-page-header,
+.st-key-rcr_encabezado .ht-page-header,
+.st-key-cred_encabezado .ht-page-header,
+.st-key-prs_encabezado .ht-page-header,
+.st-key-cdt_encabezado .ht-page-header,
+.st-key-hog_encabezado .ht-page-header,
+.st-key-mic_encabezado .ht-page-header,
+.st-key-cal_encabezado .ht-page-header,
+.st-key-usr_encabezado .ht-page-header {
+  margin-bottom: 0;
+}
+/* Planificador y Listas de Compras en el teléfono: sus tres botones no caben en una línea; el principal
+   ocupa la primera y los otros dos se reparten la segunda (sin dejar uno solo colgando). En Presupuestos
+   los dos tampoco caben juntos: cada uno ocupa su línea a todo el ancho. */
+@media (max-width: 640px) {
+  :is(.st-key-menu_encabezado, .st-key-lc_encabezado, .st-key-pre_encabezado, .st-key-hog_encabezado) > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+    flex: 1 1 100% !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar)) > [data-testid="stElementContainer"] {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar)) > :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar) {
+    flex: 1 1 100% !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar)) button {
+    width: 100% !important;
+  }
+}
+/* Barra de filtros sobre el fondo (sin tarjeta): campos blancos; los interruptores toman el ancho de su texto
+   y la barra pasa a otra línea si no cabe. */
+.st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  gap: 0.6rem 0.75rem !important;
+}
+.st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 9.5rem !important;
+}
+.st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) {
+  flex: 1.6 1 12rem !important;
+}
+.st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(4) {
+  flex: 0 0 auto !important;
+}
+/* "Solo bajo stock" y "Solo manejan stock" van en la misma celda y nunca se separan. */
+.st-key-art_filtros_si {
+  flex-wrap: nowrap !important;
+}
+/* Filtros del móvil (botón de embudo y chips): no se ven en escritorio. */
+.st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(5),
+[data-testid="stLayoutWrapper"]:has(> .st-key-art_filtros_movil) {
+  display: none !important;
+}
+/* Teléfono: buscador con el botón de filtros al lado (Pasillo y Frecuencia van dentro) y, debajo, los
+   chips Bajo stock / Solo inventario / filtros elegidos. */
+@media (max-width: 640px) {
+  .st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    gap: 0.5rem !important;
+  }
+  .st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(n+2):nth-child(-n+4) {
+    display: none !important;
+  }
+  .st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) {
+    flex: 1 1 auto !important;
+  }
+  .st-key-art_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(5) {
+    display: flex !important;
+    flex: 0 0 auto !important;
+  }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-art_filtros_movil) {
+    display: flex !important;
+  }
+  .st-key-art_fm_boton button {
+    min-width: 44px;
+    height: 100%;
+    background-color: var(--pure-white);
+  }
+  /* Solo el embudo, sin la flecha del popover */
+  .st-key-art_fm_boton button [data-testid="stIconMaterial"] {
+    display: none;
+  }
+  /* Chips en una sola línea; si no caben, se desplazan de lado */
+  .st-key-art_filtros_movil [data-testid="stButtonGroup"] div:has(> button) {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .st-key-art_filtros_movil [data-testid="stButtonGroup"] button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+.st-key-art_filtros :is([data-testid="stTextInputRootElement"], [data-testid="stSelectbox"] [role="group"]),
+.st-key-art_filtros [data-testid="stTextInputRootElement"] input {
+  background-color: var(--pure-white) !important;
+}
+.st-key-art_filtros [data-testid="stSelectbox"] [role="group"] {
+  font-size: 0.85rem;
+}
+/* Tabla quieta en la pantalla: las filas se desplazan dentro de un contenedor del alto que queda en la
+   ventana (encabezado, filtros y pie fuera de él), y el pie con la paginación y Guardar / Descartar
+   siempre se ve. El height=520 de despensa.py solo es el valor inicial: Streamlit lo pone como
+   flex-basis del stLayoutWrapper que envuelve al contenedor, así que el alto se cambia ahí. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-art_scroll) {
+  flex: 0 0 max(18rem, calc(100dvh - 23rem)) !important;
+  height: max(18rem, calc(100dvh - 23rem)) !important;
+}
+.st-key-art_scroll {
+  gap: 0 !important;
+}
+/* Sin el relleno inferior de Streamlit la página no se desplaza: solo la tabla. */
+[data-testid="stMain"]:has(.st-key-art_scroll) [data-testid="stMainBlockContainer"] {
+  padding-bottom: 1.5rem !important;
+}
+.st-key-art_tabla {
+  gap: 0 !important;
+}
+.st-key-art_pie {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.st-key-art_pie > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.5rem !important;
+}
+.st-key-art_pie > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 auto !important;
+}
+/* Teléfono: con encabezado y filtros apilados no queda alto para un scroll propio. La tabla crece con la
+   página y el pie (paginación, Descartar y Guardar) queda fijo abajo de la pantalla, sin la nota. */
+@media (max-width: 640px) {
+  /* Más específico que la regla de @container art_tabla, que viene después */
+  .st-key-art_tabla > [data-testid="stLayoutWrapper"]:has(> .st-key-art_scroll) {
+    flex: 0 0 auto !important;
+    height: auto !important;
+  }
+  .st-key-art_scroll {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-art_pie) {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+  }
+  .st-key-art_pie {
+    background-color: var(--pure-white);
+    padding-bottom: 0.6rem;
+  }
+  .st-key-art_pie [data-testid="stColumn"]:nth-child(2) [data-testid="stElementContainer"]:has([data-testid="stMarkdown"]) {
+    display: none;
+  }
+  /* Descartar y Guardar en la misma línea */
+  .st-key-art_pie [data-testid="stColumn"]:nth-child(2) [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+  }
+}
+.st-key-art_pag button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+}
+.st-key-art_pag p {
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+/* Tabla: filas pegadas, separadas solo por su línea; las columnas de números y las acciones a la derecha. */
+[class*="st-key-art_row_"] {
+  border-bottom: 1px solid var(--border);
+  padding: 0.55rem 0;
+}
+/* Las filas y la cabecera (contenedores con key) van pegadas; el panel de acciones (tarjeta sin key) se separa. */
+.st-key-art_scroll > [data-testid="stLayoutWrapper"] {
+  margin: 0 !important;
+}
+.st-key-art_scroll > [data-testid="stLayoutWrapper"]:has(> [data-test-scroll-behavior]:not([class*="st-key-"])) {
+  margin: 0.75rem 0 !important;
+}
+/* Stock y mínimo editables: casilla angosta, alineada a la derecha como el resto de los números. */
+[class*="st-key-art_row_"] [data-testid="stNumberInput"] {
+  width: 100%;
+  max-width: 8.5rem;
+}
+[class*="st-key-art_row_"] small,
+.ht-art-manual {
+  color: var(--subtitle-color);
+}
+.ht-art-manual {
+  white-space: nowrap;
+}
+:is(.st-key-art_cab, [class*="st-key-art_row_"]) [data-testid="stColumn"]:nth-child(n+4) [data-testid="stVerticalBlock"] {
+  align-items: flex-end;
+}
+:is(.st-key-art_cab, [class*="st-key-art_row_"]) [data-testid="stColumn"]:nth-child(n+4) [data-testid="stMarkdownContainer"] {
+  text-align: right;
+}
+[class*="st-key-art_row_"] [data-testid="stButton"] button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+}
+[class*="st-key-art_row_"] [data-testid="stButton"] button p {
+  font-size: 0.85rem;
+}
+/* Tabla angosta: cada fila de artículo (.st-key-art_row_*) se reacomoda como tarjeta compacta
+   (nombre arriba; pasillo y frecuencia; Stock / Precio / Mínimo en 3 columnas; botones), y la
+   cabecera de columnas se oculta porque cada casilla lleva su propio rótulo.
+   Depende del ancho de la tabla (.st-key-art_tabla), no de la ventana: con la barra lateral
+   abierta la tabla queda angosta aunque la ventana sea de portátil o tablet. */
+.st-key-art_tabla {
+  container-type: inline-size;
+  container-name: art_tabla;
+}
+@container art_tabla (max-width: 860px) {
+  /* Los títulos de columna pasan a ser una fila de botones para ordenar ("Ordenar por" + Artículo,
+     Pasillo, …), sin "Acciones"; dejan de estar fijos porque la tabla ya no tiene scroll propio. */
+  [data-testid="stLayoutWrapper"]:has(> .st-key-art_cab) {
+    position: static;
+  }
+  .st-key-art_cab::before {
+    content: "Ordenar por";
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: var(--label-color);
+  }
+  .st-key-art_cab {
+    gap: 0.25rem !important;
+    padding-bottom: 0.5rem;
+  }
+  .st-key-art_cab [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0 0.9rem !important;
+  }
+  .st-key-art_cab [data-testid="stColumn"] {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  .st-key-art_cab [data-testid="stColumn"]:nth-child(7) {
+    display: none !important;
+  }
+  .st-key-art_cab [data-testid="stColumn"]:nth-child(n+4) [data-testid="stVerticalBlock"] {
+    align-items: flex-start;
+  }
+  [class*="st-key-art_row_"] {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  [class*="st-key-art_row_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0.5rem 0.6rem !important;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"] {
+    min-width: 0 !important;
+    width: auto !important;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(1) {
+    flex: 1 1 100% !important;
+  }
+  /* El pasillo ya va debajo del nombre: su columna se oculta y la frecuencia ocupa la línea completa,
+     para que Stock / Precio / Mínimo pasen juntos a la siguiente. */
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(2) {
+    display: none !important;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(3) {
+    flex: 1 1 100% !important;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(3) p {
+    font-size: 0.85rem;
+    color: var(--subtitle-color);
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(4),
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(5),
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(6) {
+    flex: 1 1 calc(33.33% - 0.4rem) !important;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(4)::before,
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(5)::before,
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(6)::before {
+    display: block;
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: var(--label-color);
+    margin-bottom: 0.2rem;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(4)::before { content: "Stock"; }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(5)::before { content: "Precio ref."; }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(6)::before { content: "Mínimo"; }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(4) [data-testid="stVerticalBlock"],
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(5) [data-testid="stVerticalBlock"],
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(6) [data-testid="stVerticalBlock"] {
+    align-items: flex-start;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(n+4) [data-testid="stMarkdownContainer"] {
+    text-align: left;
+  }
+  /* "(Manual)" sin el guion: "— (Manual)" no cabe en un tercio de la fila */
+  .ht-art-guion {
+    display: none;
+  }
+  [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(7) {
+    flex: 1 1 100% !important;
+  }
+  /* Paginación sin el rango de artículos: ◀ Página 1 de 6 ▶ */
+  .st-key-art_pag .ht-pag-rango {
+    display: none;
+  }
+  [class*="st-key-art_row_"] [data-testid="stNumberInput"] {
+    max-width: none;
+  }
+  /* Tarjetas más altas que las filas: más espacio para la tabla */
+  [data-testid="stLayoutWrapper"]:has(> .st-key-art_scroll) {
+    flex-basis: max(18rem, calc(100dvh - 18rem)) !important;
+    height: max(18rem, calc(100dvh - 18rem)) !important;
+  }
+}
+/* Paginación: Streamlit da al texto un margin-bottom de -16px, que lo deja 8 px más bajo que los
+   botones al centrarlo; sin ese margen queda alineado. */
+.st-key-art_pag [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0 !important;
+}
+/* En pantallas angostas el párrafo lleva 16 px de margen inferior: sin él, "1 de 6" queda centrado con los botones */
+.st-key-art_pag [data-testid="stMarkdownContainer"] p {
+  margin: 0 !important;
+}
+/* Tabla de teléfono: entre los dos botones solo cabe "1 de 6" */
+@container art_tabla (max-width: 480px) {
+  .st-key-art_pag .ht-pag-palabra {
+    display: none;
+  }
+}
+
+/* ---------- Recetario: lista de tarjetas ----------
+   Las recetas van en filas de dos (.st-key-rec_fila_*). Con la lista angosta (barra lateral abierta en
+   portátil o tablet, o teléfono) cada fila pasa a una sola columna. */
+.st-key-rec_lista {
+  container-type: inline-size;
+  container-name: rec_lista;
+}
+@container rec_lista (max-width: 760px) {
+  [class*="st-key-rec_fila_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+  }
+  [class*="st-key-rec_fila_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+    width: auto !important;
+  }
+}
+/* Botones de la tarjeta: Editar receta ocupa el espacio y Eliminar queda angosto al lado, también en
+   móvil (donde Streamlit los apilaría a todo el ancho, con el mismo peso). */
+[class*="st-key-rec_acc_"] [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+  gap: 0.5rem !important;
+}
+[class*="st-key-rec_acc_"] [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+}
+[class*="st-key-rec_acc_"] [data-testid="stColumn"]:nth-child(1) {
+  flex: 1 1 0 !important;
+}
+[class*="st-key-rec_acc_"] [data-testid="stColumn"]:nth-child(2) {
+  flex: 0 0 auto !important;
+}
+/* Botones de la tarjeta y de cada ingrediente: al menos 44 × 44 px */
+[class*="st-key-rec_acc_"] button,
+[class*="st-key-ing_row_"] [data-testid="stPopover"] button {
+  min-width: 44px;
+  min-height: 44px;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+}
+
+/* ---------- Recetario: ingredientes del popup "Editar receta" ----------
+   Con el popup angosto (teléfono) cada ingrediente pasa a tarjeta compacta: nombre; unidad y costo;
+   cantidad con Quitar en la misma línea. La cabecera se oculta. */
+.st-key-rec_ing {
+  container-type: inline-size;
+  container-name: rec_ing;
+}
+@container rec_ing (max-width: 560px) {
+  [data-testid="stLayoutWrapper"]:has(> .st-key-rec_ing_cab) {
+    display: none;
+  }
+  [class*="st-key-ing_row_"] {
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  [class*="st-key-ing_row_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0.35rem 0.5rem !important;
+  }
+  [class*="st-key-ing_row_"] [data-testid="stColumn"] {
+    min-width: 0 !important;
+    width: auto !important;
+  }
+  [class*="st-key-ing_row_"] [data-testid="stColumn"]:nth-child(1) {
+    flex: 1 1 100% !important;
+    order: 1;
+  }
+  [class*="st-key-ing_row_"] [data-testid="stColumn"]:nth-child(3) {
+    flex: 1 1 100% !important;
+    order: 2;
+  }
+  [class*="st-key-ing_row_"] [data-testid="stColumn"]:nth-child(3) p {
+    font-size: 0.85rem;
+    color: var(--subtitle-color);
+  }
+  [class*="st-key-ing_row_"] [data-testid="stColumn"]:nth-child(2) {
+    flex: 1 1 0 !important;
+    order: 3;
+  }
+  [class*="st-key-ing_row_"] [data-testid="stColumn"]:nth-child(4) {
+    flex: 0 0 auto !important;
+    order: 4;
+  }
+}
+
+/* ---------- Planificador: el calendario conserva sus 7 columnas en móvil ---------- */
+/* Sin relleno lateral para que el día de hoy ("12 •") no se corte en ningún ancho */
+.st-key-menu_cal_grid [class*="st-key-menu_cal_d_"] button {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+@media (max-width: 640px) {
+  .st-key-menu_cal_grid [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    gap: 0.25rem !important;
+  }
+  .st-key-menu_cal_grid [data-testid="stColumn"] {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+  }
+  .st-key-menu_cal_grid button {
+    padding: 0.25rem 0 !important;
+    min-height: 2.1rem;
+  }
+}
+/* ---------- Planificador: cada comida en fila angosta (tablet, 1024 px o móvil):
+   la tarjeta arriba y Preparada / Editar / Quitar juntos en una fila debajo ---------- */
+[class*="st-key-menu_row_"] {
+  container-type: inline-size;
+}
+@container (max-width: 50rem) {
+  [class*="st-key-menu_row_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0.6rem 0.4rem !important;
+  }
+  [class*="st-key-menu_row_"] [data-testid="stColumn"] {
+    min-width: 0 !important;
+    width: auto !important;
+    flex: 1 1 0 !important;
+  }
+  /* La tarjeta de la comida desborda su columna ~1rem: el relleno evita que tape los botones */
+  [class*="st-key-menu_row_"] [data-testid="stColumn"]:nth-child(1) {
+    flex: 1 1 100% !important;
+    padding-bottom: 1rem;
+  }
+  [class*="st-key-menu_row_"] [data-testid="stColumn"]:nth-child(2) {
+    flex: 1.3 1 0 !important;
+  }
+  [class*="st-key-menu_row_"] button {
+    padding-left: 0.3rem !important;
+    padding-right: 0.3rem !important;
+  }
+  [class*="st-key-menu_row_"] button p {
+    font-size: 0.85rem !important;
+  }
+  /* Sin la flecha del popover (Editar / Quitar) para que los tres rótulos quepan completos */
+  [class*="st-key-menu_row_"] [data-testid="stPopoverButton"] div:has(> span > [data-testid="stIconMaterial"]) {
+    display: none !important;
+  }
+}
+/* ---------- Listas de Compras: totales y cierre de la lista pendiente ---------- */
+[class*="st-key-lc_totales_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+[class*="st-key-lc_cierre_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+[class*="st-key-lc_hist_met_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.75rem !important;
+}
+[class*="st-key-lc_totales_"] [data-testid="stColumn"],
+[class*="st-key-lc_hist_met_"] [data-testid="stColumn"] {
+  flex: 1 1 8rem !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+[class*="st-key-lc_totales_"] [data-testid="stColumn"]:nth-child(4) {
+  flex: 1.5 1 16rem !important;
+}
+[class*="st-key-lc_hist_met_"] [data-testid="stColumn"]:nth-child(3) {
+  flex: 1.5 1 12rem !important;
+}
+[class*="st-key-lc_cierre_"] [data-testid="stColumn"] {
+  flex: 0 0 auto !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+[class*="st-key-lc_cierre_"] [data-testid="stColumn"]:nth-child(1) {
+  flex: 1 1 16rem !important;
+}
+/* ---------- Listas de Compras: lista comprada — el botón de recetas toma su ancho ---------- */
+[class*="st-key-lc_hist_row_"] [data-testid="stColumn"] {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+[class*="st-key-lc_hist_row_"] [data-testid="stColumn"]:nth-child(2) {
+  flex: 0 0 auto !important;
+}
+/* ---------- Listas de Compras: artículos de la lista pendiente en fila angosta (1024 px o móvil)
+   Línea 1: casilla, artículo y quitar. Línea 2: cantidad, unidad, total pagado, precio y recetas,
+   con sus rótulos visibles porque el encabezado de columnas se oculta. ---------- */
+/* ---------- Listas de Compras: tabla de la lista pendiente (ancha). Casilla, unidad, recetas y quitar con
+   ancho fijo para que Cantidad (con − / +) muestre su número completo; el encabezado usa las mismas columnas. ---------- */
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+}
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(1) { flex: 0 0 1.5rem !important; }
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(2) { flex: 4 1 0 !important; }
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(3) { flex: 3 1 0 !important; }
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(4) { flex: 0 0 4.5rem !important; }
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(5) { flex: 2 1 0 !important; }
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(6) { flex: 3 1 0 !important; }
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(7) { flex: 0 0 4rem !important; }
+:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(8) { flex: 0 0 2.75rem !important; }
+[class*="st-key-lc_tabla_"] {
+  container-type: inline-size;
+}
+@container (max-width: 50rem) {
+  [class*="st-key-lc_cab_"] {
+    display: none !important;
+  }
+  [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0.4rem 0.75rem !important;
+    align-items: flex-end !important;
+  }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"] {
+    min-width: 0 !important;
+    width: auto !important;
+    flex: 0 0 auto !important;
+  }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(1) { order: 1; align-self: center; flex: 0 0 1.5rem !important; overflow: visible; }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(2) { order: 2; flex: 1 1 calc(100% - 7rem) !important; align-self: center; }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(8) { order: 3; flex: 0 0 auto !important; align-self: center; }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(3) { order: 4; flex: 2 1 8.5rem !important; }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(4) { order: 5; flex: 0 0 auto !important; white-space: nowrap; }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(5) { order: 6; flex: 2 1 6rem !important; }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(6) { order: 7; flex: 3 1 5rem !important; }
+  [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(7) { order: 8; flex: 0 0 auto !important; }
+  /* Rótulos de Cantidad comprada y Total pagado (ocultos en la tabla ancha) */
+  [class*="st-key-lc_row_"] [data-testid="stWidgetLabel"] {
+    display: flex !important;
+  }
+  /* Separación entre artículos */
+  [class*="st-key-lc_row_"] {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.6rem;
+  }
+}
+/* ---------- Transacciones: el filtro "Tipo" del historial muestra todos sus valores (bajan de línea)
+   y la × de cada valor tiene un área táctil mayor ---------- */
+.st-key-fin_trx_tipos [role="group"] {
+  max-height: none !important;
+  height: auto !important;
+  min-height: 40px;
+}
+.st-key-fin_trx_tipos [data-testid="stMultiSelectTagsContainer"] {
+  min-width: 0 !important;  /* sin esto no se achica bajo el chip más ancho y saca los íconos del campo */
+  flex-wrap: wrap !important;
+  overflow: visible !important;
+  height: auto !important;
+  row-gap: 0.3rem;
+  padding-top: 0.15rem;
+  padding-bottom: 0.15rem;
+}
+/* Vacío ("Todos"): texto centrado y la misma altura que los demás filtros */
+.st-key-fin_trx_tipos [data-testid="stMultiSelectTagsContainer"]:not(:has([aria-label^="Remove"])) input {
+  margin-bottom: 0 !important;
+}
+.st-key-fin_trx_tipos [aria-label^="Remove"] {
+  box-sizing: content-box;
+  padding: 0.55rem 0.45rem;
+  margin: -0.55rem -0.45rem -0.55rem -0.2rem;
+}
+/* ---------- Móvil: "Ordenar cuentas" con nombre y flechas en una fila; subcategorías con la × junto al nombre
+   (en Despensa el selector de pasillo baja a su propia línea) ---------- */
+@media (max-width: 640px) {
+  [class*="st-key-fin_ordrow_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    gap: 0.5rem !important;
+  }
+  [class*="st-key-fin_ordrow_"] [data-testid="stColumn"] {
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
+    width: auto !important;
+  }
+  [class*="st-key-fin_ordrow_"] [data-testid="stColumn"]:first-child {
+    flex: 1 1 0 !important;
+  }
+  [class*="st-key-fin_subrow_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+    gap: 0.4rem 0.5rem !important;
+  }
+  [class*="st-key-fin_subrow_"] [data-testid="stColumn"] {
+    min-width: 0 !important;
+    width: auto !important;
+  }
+  [class*="st-key-fin_subrow_"] [data-testid="stColumn"]:first-child {
+    flex: 1 1 calc(100% - 4rem) !important;
+    order: 1;
+  }
+  [class*="st-key-fin_subrow_"] [data-testid="stColumn"]:last-child {
+    flex: 0 0 auto !important;
+    order: 2;
+  }
+  [class*="st-key-fin_subrow_"] [data-testid="stColumn"]:nth-child(2):not(:last-child) {
+    flex: 1 1 100% !important;
+    order: 3;
+  }
+}
+/* ---------- Móvil: filas de solo métricas de a dos por fila (la tercera ocupa el ancho). No aplica a filas
+   que también tienen botones o campos; el ícono de ayuda de una métrica no cuenta como botón. ---------- */
+@media (max-width: 640px) {
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]):not(:has(> [data-testid="stColumn"] :is([data-testid="stButton"], [data-testid="stPopover"], [data-testid="stDownloadButton"], input, textarea, [data-testid="stSelectbox"]))) {
+    flex-wrap: wrap !important;
+    gap: 1rem 0.75rem !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]):not(:has(> [data-testid="stColumn"] :is([data-testid="stButton"], [data-testid="stPopover"], [data-testid="stDownloadButton"], input, textarea, [data-testid="stSelectbox"]))) > [data-testid="stColumn"] {
+    flex: 1 1 calc(50% - 0.375rem) !important;
+    min-width: calc(50% - 0.375rem) !important;
+    width: auto !important;
+  }
+  /* Opciones de botones (st.segmented_control / st.pills): menos relleno para que dos opciones quepan en una línea */
+  [data-testid="stButtonGroup"] button {
+    padding-left: 0.6rem !important;
+    padding-right: 0.6rem !important;
+  }
+}
+/* ---------- Carga de archivos en español: Streamlit no permite cambiar estos textos. Las plantillas de carga
+   masiva solo aceptan XLSX y CSV (views/common.py); si se agrega otro tipo, actualizar el texto. ---------- */
+[data-testid="stFileUploaderDropzone"] button p {
+  font-size: 0 !important;
+}
+[data-testid="stFileUploaderDropzone"] button p::after {
+  content: "Subir archivo";
+  font-size: 0.875rem;
+}
+[data-testid="stFileUploaderDropzoneInstructions"] span {
+  font-size: 0 !important;
+}
+[data-testid="stFileUploaderDropzoneInstructions"] span::after {
+  content: "Hasta 200 MB por archivo · XLSX, CSV";
+  font-size: 0.875rem;
+}
+/* ---------- Montos: sin los botones − / + (nadie sube un monto de $ 100 en $ 100) ----------
+   Los campos de dinero usan step de 100 o más; cantidades, cuotas y tasas usan steps menores y los conservan. */
+[data-testid="stNumberInputContainer"]:has(input[step="100"]) [data-testid^="stNumberInputStep"],
+[data-testid="stNumberInputContainer"]:has(input[step="1000"]) [data-testid^="stNumberInputStep"],
+[data-testid="stNumberInputContainer"]:has(input[step="10000"]) [data-testid^="stNumberInputStep"],
+[data-testid="stNumberInputContainer"]:has(input[step="100000"]) [data-testid^="stNumberInputStep"],
+[data-testid="stNumberInputContainer"]:has(input[step="1000000"]) [data-testid^="stNumberInputStep"] {
+  display: none !important;
+}
+/* ---------- Mis Cuentas: grilla de tarjetas de cuenta ----------
+   Todas las tarjetas van en una sola fila de columnas que se envuelve según el ancho de la grilla
+   (container query): 3 por fila desde 760 px, 2 por debajo y 1 por debajo de 480 px. */
+.st-key-cta_grid {
+  container-type: inline-size;
+}
+.st-key-cta_grid > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 1rem !important;
+}
+.st-key-cta_grid > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 0 0 calc((100% - 2rem) / 3) !important;
+}
+@container (max-width: 760px) {
+  .st-key-cta_grid > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex-basis: calc((100% - 1rem) / 2) !important;
+  }
+}
+@container (max-width: 480px) {
+  .st-key-cta_grid > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex-basis: 100% !important;
+  }
+}
+/* ---------- Mis Cuentas: métricas de la tarjeta de cuenta (Deuda/Cupo, Saldo total/Disponible) ----------
+   Lado a lado mientras cada una tenga al menos 7rem; si la tarjeta es más angosta se apilan, en vez de que
+   Streamlit encoja el valor hasta volverlo ilegible y corte la etiqueta. */
+[class*="st-key-cta_met_"] [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.5rem !important;
+}
+[class*="st-key-cta_met_"] [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 7rem !important;
+}
+/* Botones "Abrir CDT" y "Opciones" de la cuenta: lado a lado si caben (7.5rem cada uno), si no apilados. */
+[class*="st-key-cta_acc_"] [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.5rem !important;
+}
+[class*="st-key-cta_acc_"] [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 7.5rem !important;
+}
+/* ---------- Métricas (todas las vistas): etiqueta y texto inferior pasan a otra línea en vez de "…" ----------
+   El valor sigue en una línea (Streamlit lo encoge para que quepa); solo cred_ind_* le permite partirse. */
+[data-testid="stMetricLabel"] .stMarkdownEllipsis,
+[data-testid="stMetricLabel"] p,
+[data-testid="stMetricDelta"] .stMarkdownEllipsis,
+[data-testid="stMetricDelta"] p {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+}
+/* ---------- Vistas con dos columnas 3:2 (Presupuestos; Categorías y Etiquetas) ----------
+   Lado a lado si caben con 26rem y 20rem (escritorio); si no (tablet, 1024 px), la columna derecha baja debajo. */
+.st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-cat_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 1rem !important;
+}
+.st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-cat_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 3 1 26rem !important;
+}
+.st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-cat_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+  flex: 2 1 20rem !important;
+}
+/* Encabezado "Compras registradas": el interruptor "Ver anuladas" toma el ancho de su texto. */
+.st-key-tcr_hdr [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+}
+.st-key-tcr_hdr [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 10rem !important;
+}
+.st-key-tcr_hdr [data-testid="stColumn"]:nth-child(2) {
+  flex: 0 0 auto !important;
+}
+/* ---------- Préstamos: "Con fecha de pago" pasa a dos líneas en vez de cortarse ---------- */
+[class*="st-key-pre_fila_"] label .stMarkdownEllipsis,
+[class*="st-key-pre_fila_"] label .stMarkdownEllipsis p {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+/* ---------- Créditos (y encabezado de Préstamos y CDT) ----------
+   Encabezado: el botón Editar toma el ancho de su texto. */
+:is([class*="st-key-cred_cab_"], [class*="st-key-prs_cab_"], [class*="st-key-cdt_cab_"]) [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+}
+:is([class*="st-key-cred_cab_"], [class*="st-key-prs_cab_"], [class*="st-key-cdt_cab_"]) [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 0 !important;
+}
+:is([class*="st-key-cred_cab_"], [class*="st-key-prs_cab_"], [class*="st-key-cdt_cab_"]) [data-testid="stColumn"]:nth-child(2) {
+  flex: 0 0 auto !important;
+}
+/* Indicadores: el valor puede ocupar dos líneas ("17 años y 9 meses"). */
+[class*="st-key-cred_ind_"] [data-testid="stMetricValue"] .stMarkdownEllipsis,
+[class*="st-key-cred_ind_"] [data-testid="stMetricValue"] p {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+/* Pagar cuota / Abono a capital / Actualizar extracto: en fila si caben con 13rem, si no bajan. */
+:is([class*="st-key-cred_acc_"], [class*="st-key-cdt_acc_"]) [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.5rem !important;
+}
+:is([class*="st-key-cred_acc_"], [class*="st-key-cdt_acc_"]) [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 13rem !important;
+}
+/* Créditos (cuatro botones): cada uno toma el ancho de su texto y crece; bajan de fila solo si no caben. */
+[class*="st-key-cred_acc_"] [data-testid="stColumn"] {
+  flex: 1 1 auto !important;
+}
+/* ---------- Mis Cuentas: cada bolsillo (barra + Opciones) en una sola fila ----------
+   En todos los anchos: el botón toma el ancho de su texto ("Opciones" nunca se corta) y la barra el
+   resto. Si la tarjeta es tan angosta que la barra quedaría por debajo de 6rem, el botón baja de fila.
+   Igual en Categorías y Etiquetas: cada etiqueta con su botón Eliminar (etq_row_*). */
+[class*="st-key-bol_row_"] [data-testid="stHorizontalBlock"],
+[class*="st-key-etq_row_"] [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  gap: 0.25rem 0.5rem !important;
+}
+[class*="st-key-bol_row_"] [data-testid="stColumn"],
+[class*="st-key-etq_row_"] [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 6rem !important;
+}
+[class*="st-key-bol_row_"] [data-testid="stColumn"]:nth-child(2),
+[class*="st-key-etq_row_"] [data-testid="stColumn"]:nth-child(2) {
+  flex: 0 0 auto !important;
+}
+/* ---------- Transacciones: filtros del historial (Tipo, Periodo, Cuenta, Ver anuladas) ----------
+   En una fila si caben; si no, el interruptor "Ver anuladas" baja a su propia línea con el texto completo. */
+.st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+  flex-wrap: wrap !important;
+  row-gap: 0.5rem !important;
+}
+.st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 2 1 7rem !important;
+}
+.st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) {
+  flex: 3 1 16rem !important;
+}
+.st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(4) {
+  flex: 0 0 auto !important;
+}
+/* Teléfono: tarjeta del historial con menos relleno (la tabla gana ancho) y título en una línea */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-trx_filtros) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-trx_filtros) > [data-testid="stElementContainer"] h4 {
+    font-size: 1.2rem !important;
+    padding: 0 0 0.75rem !important;
+  }
+  .st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    column-gap: 0.6rem !important;
+  }
+}
+/* ---------- Transacciones: "Registro rápido" y "Transferencia" en el teléfono ----------
+   Tipo, las cuentas y Descripción ocupan toda la línea; Categoría | Subcategoría y Monto | Fecha van de a dos. */
+@media (max-width: 640px) {
+  /* (ya no están en una tarjeta sino en su ventana corrediza: solo el espacio entre campos) */
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is(.st-key-fin_mov_fila_1, .st-key-fin_tra_fila_1)) {
+    gap: 0.6rem !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is(.st-key-fin_mov_fila_1, .st-key-fin_tra_fila_1)) > [data-testid="stElementContainer"] h4 {
+    font-size: 1.2rem !important;
+    padding: 0 0 0.5rem !important;
+  }
+  :is([class*="st-key-fin_mov_fila_"], [class*="st-key-fin_tra_fila_"]) [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem !important;
+  }
+  :is([class*="st-key-fin_mov_fila_"], [class*="st-key-fin_tra_fila_"]) [data-testid="stColumn"] {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  [class*="st-key-fin_mov_fila_"] [data-testid="stColumn"]:nth-child(1),
+  .st-key-fin_tra_fila_1 [data-testid="stColumn"],
+  .st-key-fin_tra_fila_2 [data-testid="stColumn"]:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+  /* "Ingreso / Gasto" se entiende sin el rótulo "Tipo"; los lectores de pantalla lo siguen leyendo */
+  .st-key-fin_mov_tipo [data-testid="stWidgetLabel"]:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* En las ventanas corredizas de Tarjetas sobra ancho: las filas "_par2_" van de a dos también en escritorio. */
+[class*="st-key-tcr_drawer_"] [class*="_par2_"]:not(:has(> [data-testid="stLayoutWrapper"])) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem !important;
+}
+/* ---------- Tarjetas: formularios en el teléfono ----------
+   Las filas con "_par2_" en su key ponen dos campos por línea. Sirve para filas de st.columns y para
+   contenedores con los campos uno debajo del otro (que en escritorio siguen así). */
+@media (max-width: 640px) {
+  /* Nueva compra y Pagar van en su ventana corrediza: solo el espacio entre campos. */
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is(.st-key-tcr_compra_par2_valor, .st-key-tcr_pago_par2_monto)) {
+    gap: 0.6rem !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-tcr_hdr) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  .st-key-tcr_hdr h4 {
+    font-size: 1.2rem !important;
+    padding: 0 0 0.5rem !important;
+  }
+  [class*="_par2_"]:not(:has(> [data-testid="stLayoutWrapper"])),
+  [class*="_par2_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem !important;
+  }
+  [class*="_par2_"] [data-testid="stColumn"] {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  /* "Pagar": sin la modalidad "Otro valor" la primera columna va vacía y dejaría un hueco.
+     (st.popover no va dentro de stElementContainer: por eso también se busca "button") */
+  [class*="_par2_"] [data-testid="stColumn"]:not(:has([data-testid="stElementContainer"], button)) {
+    display: none;
+  }
+}
+/* ---------- Recurrentes: formularios en el teléfono (usa también las filas "_par2_" de arriba) ---------- */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-rcr_cab_"]) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [class*="st-key-rcr_cab_"] h4 {
+    font-size: 1.2rem !important;
+    padding: 0 0 0.5rem !important;
+  }
+  .st-key-rcr_cab_pend [data-testid="stColumn"]:not(:has([data-testid="stElementContainer"])) {
+    display: none;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="_rcr_tipo"]),
+  [class*="_rcr_tipo"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    gap: 0.6rem !important;
+  }
+  /* Toda la línea: la cuenta, el nombre de cada pendiente y su monto (si debajo van los botones) */
+  [class*="_par2_clase"] [data-testid="stColumn"]:nth-child(1),
+  [class*="st-key-rcr_pend_par2_"] [data-testid="stColumn"]:nth-child(1),
+  [class*="st-key-rcr_pend_par2_"]:has(button) [data-testid="stColumn"]:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+  /* "Ingreso / Gasto" se entiende sin el rótulo "Tipo"; los lectores de pantalla lo siguen leyendo */
+  [class*="_rcr_tipo"] [data-testid="stColumn"]:nth-child(1) [data-testid="stWidgetLabel"]:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* Tableta: nombre | monto arriba y "Registrar" | "Omitir" debajo, para que no se corten los textos */
+@media (min-width: 641px) and (max-width: 1200px) {
+  [class*="st-key-rcr_pend_par2_"] [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem 1rem !important;
+  }
+  .st-key-rcr_cab_pend [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  :is([class*="st-key-rcr_pend_par2_"], .st-key-rcr_cab_pend) [data-testid="stColumn"] {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+}
+/* ---------- Presupuestos ----------
+   Los st.form ya están dentro de una tarjeta o de un popover: sin marco propio pegado a los campos. */
+.st-key-pre_cols [data-testid="stForm"],
+[data-testid="stPopoverBody"]:has([class*="st-key-pre_del_"]) [data-testid="stForm"] {
+  border: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+/* En el teléfono (usa también las filas "_par2_") */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-pre_par2_periodo),
+  .st-key-pre_cols [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  .st-key-pre_cols h4 {
+    font-size: 1.2rem !important;
+    padding: 0 0 0.5rem !important;
+  }
+  .st-key-pre_cols [data-testid="stForm"] [data-testid="stVerticalBlock"] {
+    gap: 0.6rem !important;
+  }
+  /* "2026" y "Diciembre" se entienden sin rótulo; los lectores de pantalla lo siguen leyendo */
+  .st-key-pre_par2_periodo [data-testid="stWidgetLabel"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .st-key-pre_def_par2_monto {
+    align-items: end !important;
+  }
+  .st-key-pre_def_par2_monto button[data-testid="stBaseButton-primaryFormSubmit"] {
+    width: 100%;
+  }
+  /* Una sola columna con las tarjetas de ambas: las de la derecha ("Por etiqueta") quedan al final. */
+  .st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    gap: 1rem !important;
+  }
+  .st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+  .st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    display: contents !important;
+  }
+  .st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] {
+    width: 100%;
+    flex: none !important;
+  }
+  .st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:has([class*="st-key-pre_ejec_"]) {
+    order: 2;
+  }
+  .st-key-pre_cols > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] {
+    order: 3;
+  }
+  /* Cada rubro: "Editar" a la derecha del nombre, en vez de una línea aparte */
+  [class*="st-key-pre_ejec_"] [data-testid="stHorizontalBlock"] {
+    position: relative;
+  }
+  [class*="st-key-pre_ejec_"] [data-testid="stColumn"]:nth-child(1) [data-testid="stVerticalBlock"] {
+    gap: 0.25rem !important;
+  }
+  [class*="st-key-pre_ejec_"] [data-testid="stColumn"]:nth-child(1) [data-testid="stElementContainer"]:first-child {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding-right: 7rem;
+  }
+  [class*="st-key-pre_ejec_"] [data-testid="stColumn"]:nth-child(2) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 6.5rem !important;
+    min-width: 0 !important;
+    flex: none !important;
+  }
+}
+/* ---------- Categorías y Etiquetas ----------
+   Igual que en Presupuestos, los st.form van sin marco propio. */
+.st-key-cat_cols [data-testid="stForm"],
+[class*="st-key-cat_drawer_"] [data-testid="stForm"] {
+  border: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+/* En las ventanas corredizas sobra ancho: Rubro | Color en una línea también en escritorio. */
+[class*="st-key-cat_drawer_"] [class*="st-key-cat_rubro_"] {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem !important;
+}
+[class*="st-key-cat_drawer_"] [class*="st-key-cat_rubro_"] > [data-testid="stElementContainer"] {
+  width: auto !important;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .st-key-cat_cols [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  .st-key-cat_cols h4 {
+    font-size: 1.2rem !important;
+    padding: 0 0 0.5rem !important;
+  }
+  .st-key-cat_cols [data-testid="stForm"] [data-testid="stVerticalBlock"],
+  .st-key-cat_cols [data-testid="stExpanderDetails"] > [data-testid="stVerticalBlock"],
+  [class*="st-key-cat_drawer_"] [data-testid="stVerticalBlock"] {
+    gap: 0.6rem !important;
+  }
+  /* Rubro | Color y Nueva subcategoría | Agregar: el segundo toma solo el ancho que necesita */
+  [class*="st-key-cat_rubro_"],
+  [class*="st-key-cat_fila_sub_"] [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.6rem !important;
+  }
+  [class*="st-key-cat_rubro_"] > [data-testid="stElementContainer"] {
+    width: auto !important;
+    min-width: 0;
+  }
+  [class*="st-key-cat_fila_sub_"] [data-testid="stColumn"] {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  /* "Ingreso / Gasto" se entiende sin el rótulo "Tipo"; los lectores de pantalla lo siguen leyendo */
+  .st-key-cat_nueva_tipo [data-testid="stWidgetLabel"]:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* ---------- Créditos: formularios ----------
+   "Editar" es un st.form dentro de su ventana corrediza: sin marco propio. En las ventanas sobra ancho:
+   las filas "_par2_" sin columnas (Monto | Fecha del abono, Entidad | Número) van de a dos también en escritorio. */
+[class*="st-key-cred_drawer_"] [class*="_par2_"]:not(:has(> [data-testid="stLayoutWrapper"])) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem !important;
+}
+.st-key-cred_drawer_editar [data-testid="stForm"] {
+  border: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is(.st-key-cred_resumen, [class*="st-key-cred_cab_"])) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [class*="st-key-cred_cab_"] h4 {
+    font-size: 1.2rem !important;
+    padding: 0 !important;
+  }
+  /* Contenedor "_grupo2_": sus filas de st.columns se funden en una sola grilla de dos campos por línea */
+  [class*="_grupo2_"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem !important;
+    align-items: end;
+  }
+  [class*="_grupo2_"] > [data-testid="stLayoutWrapper"],
+  [class*="_grupo2_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    display: contents !important;
+  }
+  [class*="_grupo2_"] [data-testid="stColumn"] {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  /* Toda la línea: el nombre, y el último campo de los grupos impares */
+  [class*="_grupo2_datos"] [data-testid="stColumn"]:first-child,
+  :is([class*="_grupo2_valores"], [class*="_grupo2_curso"]) > [data-testid="stLayoutWrapper"]:last-child [data-testid="stColumn"]:last-child {
+    grid-column: 1 / -1;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="_grupo2_"]),
+  [class*="st-key-cred_drawer_"] [data-testid="stVerticalBlock"] {
+    gap: 0.6rem !important;
+  }
+}
+/* ---------- Préstamos ----------
+   En las ventanas corredizas sobra ancho: las filas "_par2_" sin columnas (Nota | Interés, Fecha | Nota del pago,
+   Saldar todo | Confirmar) van de a dos también en escritorio. */
+[class*="st-key-prs_drawer_"] [class*="_par2_"]:not(:has(> [data-testid="stLayoutWrapper"])) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem !important;
+  align-items: end;
+}
+/* ---------- Préstamos: formularios en el teléfono (usa también las filas "_par2_") ---------- */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is([class*="st-key-prs_resumen_"], [class*="st-key-prs_cab_"])) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [class*="st-key-prs_cab_"] h4 {
+    font-size: 1.2rem !important;
+    padding: 0 !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-pre_fila_"]),
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-pre_fila_"]) > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+  [class*="_sin_tasa"] [data-testid="stHorizontalBlock"],
+  [class*="st-key-prs_drawer_"] [data-testid="stVerticalBlock"] {
+    gap: 0.6rem !important;
+  }
+  /* Monto y fecha en una línea; debajo, "Con fecha de pago" con su fecha al lado */
+  [class*="st-key-pre_fila_"] [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem !important;
+  }
+  [class*="st-key-pre_fila_"] [data-testid="stColumn"] {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  [class*="st-key-pre_fila_"] [data-testid="stColumn"]:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+  [class*="st-key-pre_fila_"] [data-testid="stColumn"]:nth-child(3) > [data-testid="stVerticalBlock"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 0.6rem !important;
+  }
+  /* Apagada no hay fecha al lado: el texto usa toda la línea */
+  [class*="st-key-pre_fila_"] [data-testid="stColumn"]:nth-child(3):not(:has([data-testid="stDateInput"])) > [data-testid="stVerticalBlock"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* ---------- CDT: formularios ----------
+   "Editar" es un st.form dentro de su ventana corrediza: sin marco propio. En las ventanas sobra ancho: las
+   filas "_par2_" sin columnas (Neto | Fecha, Intereses | Fecha, Entidad | Número) van de a dos también en escritorio. */
+[class*="st-key-cdt_drawer_"] [class*="_par2_"]:not(:has(> [data-testid="stLayoutWrapper"])) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem !important;
+  align-items: end;
+}
+.st-key-cdt_drawer_editar [data-testid="stForm"] {
+  border: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+/* En el teléfono (usa también las filas "_par2_" y el grupo "_grupo2_") */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is([class*="st-key-cdt_resumen_"], [class*="st-key-cdt_cab_"], [class*="_grupo2_cdt"])) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [class*="st-key-cdt_cab_"] h4 {
+    font-size: 1.2rem !important;
+    padding: 0 !important;
+  }
+  /* El diálogo ya es una tarjeta: sin marco interno los campos ganan ancho */
+  [role="dialog"] [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="_grupo2_cdt"]) {
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  [class*="st-key-cdt_drawer_"] [data-testid="stVerticalBlock"] {
+    gap: 0.6rem !important;
+  }
+  /* Sin intereses por cobrar el primer botón no existe: su columna vacía dejaría un hueco */
+  [class*="st-key-cdt_acc_"] [data-testid="stColumn"]:not(:has(button)) {
+    display: none;
+  }
+}
+/* ---------- Mis Cuentas: formularios ----------
+   Los st.form de "Opciones" van en una ventana corrediza: sin marco propio. En la cuenta, una línea los separa. */
+:is(.st-key-cta_drawer_opciones, .st-key-cta_drawer_bolsillo) [data-testid="stForm"] {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+.st-key-cta_drawer_opciones :not(:first-child) > [data-testid="stForm"] {
+  border-top: 1px solid var(--border) !important;
+  padding-top: 0.75rem !important;
+}
+/* En el teléfono (usa también las filas "_par2_" y el grupo "_grupo2_") */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is([class*="st-key-cta_resumen_"], [class*="st-key-cta_met_"], [class*="st-key-cta_acc_"], .st-key-cta_nueva_grupo2_cuenta)) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-cta_nueva_grupo2_cuenta) h4 {
+    font-size: 1.2rem !important;
+    padding: 0 0 0.5rem !important;
+  }
+  :is(.st-key-cta_drawer_opciones, .st-key-cta_drawer_bolsillo) [data-testid="stVerticalBlock"] {
+    gap: 0.6rem !important;
+  }
+  :is(.st-key-cta_drawer_opciones, .st-key-cta_drawer_bolsillo) hr {
+    margin: 0.25rem 0 !important;
+  }
+  /* Campo con su botón al lado: el botón se alinea con el campo, no con el rótulo */
+  :is([class*="st-key-cta_conv_par2_"], [class*="st-key-bol_ren_par2_"], [class*="st-key-bol_mov_par2_"]) {
+    align-items: end;
+  }
+  /* Nueva cuenta: nombre y cuota de manejo (fila 4, solo tarjetas) usan toda la línea; sin columnas vacías */
+  .st-key-cta_nueva_grupo2_cuenta > [data-testid="stLayoutWrapper"]:is(:first-child, :nth-child(4)) [data-testid="stColumn"]:first-child {
+    grid-column: 1 / -1;
+  }
+  /* Fila 2 (moneda, saldo inicial y titular): cada campo usa toda la línea para que el texto no se corte */
+  .st-key-cta_nueva_grupo2_cuenta > [data-testid="stLayoutWrapper"]:nth-child(2) [data-testid="stColumn"] {
+    grid-column: 1 / -1;
+  }
+  :is(.st-key-cta_nueva_grupo2_cuenta, .st-key-cta_nueva_disponible) [data-testid="stColumn"]:not(:has([data-testid="stElementContainer"])) {
+    display: none;
+  }
+  /* Ordenar cuentas: criterio y "Aplicar" en una fila */
+  .st-key-fin_orden_auto [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    gap: 0.6rem !important;
+  }
+  .st-key-fin_orden_auto [data-testid="stColumn"] {
+    min-width: 0 !important;
+    width: auto !important;
+    flex: 1 1 0 !important;
+  }
+  .st-key-fin_orden_auto [data-testid="stColumn"]:nth-child(2) {
+    flex: 0 0 auto !important;
+  }
+}
+/* ---------- Planificador: tarjetas de cada día y ventanas corredizas ----------
+   En el teléfono (usa también las filas "_par2_") */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is(.st-key-menu_rango, .st-key-menu_semana, .st-key-menu_conf_par2_botones, [class*="st-key-menu_dia_"])) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [class*="st-key-menu_dia_"] h3,
+  .st-key-menu_semana h4,
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-menu_conf_par2_botones) h4 {
+    font-size: 1.2rem !important;
+    padding: 0 !important;
+  }
+  /* El margen inferior negativo de Streamlit haría que lo de abajo pise los títulos y los rótulos Lu…Do */
+  :is([class*="st-key-menu_dia_"], .st-key-menu_semana, .st-key-menu_cal_grid) [data-testid="stMarkdownContainer"],
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-menu_conf_par2_botones) > [data-testid="stElementContainer"] > [data-testid="stMarkdown"] [data-testid="stMarkdownContainer"] {
+    margin-bottom: 0 !important;
+  }
+  :is(.st-key-menu_drawer_asignar, .st-key-menu_drawer_editar) [data-testid="stForm"] [data-testid="stVerticalBlock"] {
+    gap: 0.6rem !important;
+  }
+  .st-key-menu_cal_grid {
+    gap: 0.3rem !important;
+  }
+  .st-key-menu_cal_nav [data-testid="stColumn"]:nth-child(2) {
+    flex: 4 1 0 !important;
+  }
+  .st-key-menu_cal_pie [data-testid="stColumn"]:nth-child(2) {
+    flex: 0 0 5rem !important;
+  }
+  .st-key-menu_copia [data-testid="stHorizontalBlock"] {
+    gap: 0.6rem !important;
+  }
+  /* Confirmación: "Sí, agregar" en toda la línea y las otras dos opciones debajo */
+  .st-key-menu_conf_par2_botones [data-testid="stColumn"]:nth-child(1) {
+    grid-column: 1 / -1;
+  }
+  /* Grilla de la semana: el momento queda fijo al desplazarla de lado */
+  .ht-semana :is(th:first-child, td.ht-momento) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: var(--pure-white);
+  }
+  /* Con los bordes unidos (collapse) asoma una franja a la izquierda de la columna fija */
+  .ht-semana table {
+    border-collapse: separate !important;
+    border-spacing: 0;
+    border-left: none !important;
+  }
+  .ht-semana :is(th, td) {
+    border-left: none !important;
+    border-top: none !important;
+  }
+}
+/* ---------- Planificador: semana en grilla (días × momentos) ---------- */
+.ht-semana {
+  overflow-x: auto;
+  margin-bottom: 0.5rem;
+}
+.ht-semana table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  min-width: 640px;
+  font-size: 0.8rem;
+}
+.ht-semana th {
+  font-weight: 700;
+  font-size: 0.7rem;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--label-color);
+  padding: 0.35rem 0.25rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+/* Con table-layout: fixed el ancho sale de la primera fila: sin esto "Desayuno" pisa la columna siguiente */
+.ht-semana th:first-child {
+  width: 6.5rem;
+}
+.ht-semana th.ht-hoy {
+  color: var(--slate-charcoal);
+  border-bottom: 2px solid var(--muted-gold);
+}
+.ht-semana td {
+  vertical-align: top;
+  padding: 0.25rem;
+  border-bottom: 1px solid var(--border);
+}
+.ht-semana td.ht-momento {
+  width: 6.5rem;
+  font-weight: 600;
+  color: var(--subtitle-color);
+  white-space: nowrap;
+}
+.ht-semana .ht-comida {
+  border-left: 4px solid var(--muted-gold);
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--slate-charcoal);
+}
+.ht-semana .ht-comida.ht-hecha {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.ht-semana .ht-vacio {
+  color: var(--steel-mist);
+}
+.st-key-art_cab {
+  background-color: var(--pure-white);
+  border-bottom: 1px solid var(--border);
+  padding: 0.25rem 0;
+}
+/* Títulos de columna en gris pequeño; los que ordenan son botones y llevan su flecha al lado. */
+.st-key-art_cab [data-testid="stMarkdownContainer"] p {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--subtitle-color);
+}
+.st-key-art_cab button {
+  gap: 0.25rem;
+}
+.st-key-art_cab button [data-testid="stIconMaterial"] {
+  font-size: 0.95rem;
+  color: var(--steel-mist);
+}
+.ht-card-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: var(--label-color);
+  margin-bottom: 0.75rem;
+}
+.ht-section-title {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--slate-charcoal);
+  margin: 1.25rem 0 0.25rem 0;
+}
+.ht-solo-movil {
+  display: none;
+}
+/* Dashboard en móvil: los gráficos van al final, después de vencimientos, presupuesto y cocina */
+@media (max-width: 640px) {
+  .ht-solo-movil {
+    display: block;
+  }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_graficos) {
+    order: 1;
+  }
+}
+/* Leyenda de los gráficos del Dashboard */
+.ht-leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem 0.9rem;
+  font-size: 0.75rem;
+  color: var(--slate-charcoal);
+}
+.ht-leyenda i {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 2px;
+  margin-right: 0.35rem;
+}
+.ht-list-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+.ht-list-row:last-child {
+  border-bottom: none;
+}
+.ht-list-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Próximos vencimientos: el nombre puede ocupar dos líneas; si con el plazo y el monto al lado quedaría por
+   debajo de 8rem, plazo y monto bajan a su propia línea, alineados a la derecha. */
+.ht-list-row:has(> .ht-list-wrap) {
+  flex-wrap: wrap;
+  row-gap: 0.3rem;
+}
+.ht-list-main.ht-list-wrap {
+  flex: 1 1 8rem;
+  white-space: normal;
+}
+.ht-list-end {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.ht-list-sub {
+  color: var(--subtitle-color);
+  font-size: 0.78rem;
+}
+.ht-list-amount {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ht-amount-in {
+  color: var(--green);
+}
+.ht-amount-out {
+  color: var(--red);
+}
+/* Ícono Material Symbols en HTML en bloque (views.common.icono_html); misma fuente que :material/...: */
+.ht-icon {
+  font-family: 'Material Symbols Rounded';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 1.15em;
+  line-height: 1;
+  display: inline-block;
+  vertical-align: -0.2em;
+  white-space: nowrap;
+  font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+  color: var(--steel-mist);
+  user-select: none;
+}
+.ht-chip {
+  display: inline-block;
+  padding: 0.12rem 0.55rem;
+  border-radius: 10px;  /* como tarjetas, botones, campos y pestañas */
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background-color: var(--input-bg);
+  color: var(--slate-charcoal);
+  border: 1px solid var(--border);
+}
+.ht-chip-gold {
+  background-color: rgba(191, 161, 129, 0.18);
+  border-color: rgba(191, 161, 129, 0.6);
+}
+/* Chips de estado: tinte suave del color semántico, texto en el color pleno (≥ 4.5:1) */
+.ht-chip-alert {
+  background-color: rgba(190, 18, 60, 0.08);
+  border-color: rgba(190, 18, 60, 0.35);
+  color: var(--red);
+}
+.ht-chip-ok {
+  background-color: rgba(21, 128, 61, 0.08);
+  border-color: rgba(21, 128, 61, 0.35);
+  color: var(--green);
+}
+.ht-chip-warn {
+  background-color: rgba(180, 83, 9, 0.08);
+  border-color: rgba(180, 83, 9, 0.35);
+  color: var(--yellow);
+}
+.ht-chip-info {
+  background-color: rgba(3, 105, 161, 0.08);
+  border-color: rgba(3, 105, 161, 0.35);
+  color: var(--blue);
+}
+
+/* ---------- Calendario (views/calendario.py) y su tarjeta en el Dashboard ---------- */
+.ht-cal-mes {
+  text-align: center;
+  font-family: 'Playfair Display', serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+  color: var(--slate-charcoal);
+}
+.ht-cal-cab {
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--subtitle-color);
+}
+/* Flechas y "Hoy" con ancho fijo, el mes ocupa el resto: nunca pasan a otra línea */
+.st-key-cal_nav [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+  gap: 0.5rem !important;
+}
+.st-key-cal_nav [data-testid="stColumn"] {
+  flex: 0 0 2.75rem !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+.st-key-cal_nav [data-testid="stColumn"]:nth-child(2) {
+  flex: 1 1 0 !important;
+}
+.st-key-cal_nav [data-testid="stColumn"]:nth-child(4) {
+  flex: 0 0 4rem !important;
+}
+.st-key-cal_grid {
+  gap: 0.5rem !important;
+}
+.st-key-cal_grid [data-testid="stHorizontalBlock"] {
+  gap: 0.35rem !important;
+}
+.st-key-cal_grid [data-testid="stColumn"] {
+  min-width: 0 !important;
+}
+.st-key-cal_grid [class*="st-key-cal_d_"] {
+  gap: 0.2rem !important;
+  min-height: 4.4rem;
+}
+.st-key-cal_grid [class*="st-key-cal_b_"] button {
+  padding: 0.15rem 0 !important;
+  min-height: 2rem;
+}
+.st-key-cal_grid [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0 !important;
+}
+.ht-cal-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ht-cal-item {
+  font-size: 0.66rem;
+  line-height: 1.3;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border-left: 3px solid;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ht-cal-item.ht-cal-evento {
+  background-color: rgba(3, 105, 161, 0.08);
+  border-left-color: var(--blue);
+  color: var(--blue);
+}
+.ht-cal-item.ht-cal-nota {
+  background-color: rgba(191, 161, 129, 0.18);
+  border-left-color: var(--muted-gold);
+  color: var(--slate-charcoal);
+}
+.ht-cal-mas {
+  font-size: 0.62rem;
+  line-height: 1.3;
+  color: var(--subtitle-color);
+  padding: 1px 0 1px 4px; /* no más alto que un .ht-cal-item: ocupa su línea sin agrandar la semana */
+}
+.ht-cal-puntos {
+  display: none;
+  justify-content: center;
+  gap: 2px;
+  min-height: 5px;
+}
+:is(.ht-cal-puntos, .ht-mini-cal) i {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+i.ht-cal-evento {
+  background-color: var(--blue);
+}
+i.ht-cal-nota {
+  background-color: var(--muted-gold);
+}
+/* Ícono de una nota o evento en las listas (views/calendario.py, _icono_nota): fondo suave de su color */
+.ht-cal-icono {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 5px;
+  vertical-align: -0.3em;
+  line-height: 1;
+}
+.ht-cal-icono .ht-icon {
+  vertical-align: 0;
+}
+/* Agregar y editar van en una ventana corrediza: el st.form sin marco propio */
+[class*="st-key-cal_drawer_"] [data-testid="stForm"] {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+[class*="st-key-cal_acc_"] {
+  gap: 0.5rem !important;
+  margin-top: -0.4rem;
+}
+.ht-mini-cal .ht-cal-mes {
+  margin-bottom: 0.4rem;
+}
+.ht-mini-cal table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin: 0;
+}
+.ht-mini-cal :is(th, td) {
+  border: none !important;
+  background: transparent !important;
+  text-align: center;
+  padding: 0.1rem 0 !important;
+}
+.ht-mini-cal th {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--subtitle-color);
+}
+.ht-mini-cal td {
+  font-size: 0.82rem;
+  color: var(--slate-charcoal);
+  height: 2.3rem;
+  vertical-align: top;
+}
+.ht-mini-cal td span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+}
+.ht-mini-cal td.ht-mini-con span {
+  font-weight: 700;
+}
+.ht-mini-cal td.ht-mini-hoy span {
+  background-color: var(--slate-charcoal);
+  color: var(--pure-white);
+  font-weight: 600;
+}
+.ht-mini-cal td i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: 2px auto 0;
+}
+@media (max-width: 640px) {
+  /* El calendario conserva sus 7 columnas: en cada día solo se ven puntos de color */
+  .st-key-cal_grid [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important;
+    gap: 0.2rem !important;
+  }
+  .st-key-cal_grid [data-testid="stColumn"] {
+    flex: 1 1 0 !important;
+    width: auto !important;
+  }
+  .st-key-cal_grid {
+    gap: 0.3rem !important;
+  }
+  .st-key-cal_nav [data-testid="stHorizontalBlock"] {
+    gap: 0.3rem !important;
+  }
+  .st-key-cal_nav [data-testid="stColumn"] {
+    flex: 0 0 2.5rem !important;
+  }
+  .st-key-cal_nav [data-testid="stColumn"]:nth-child(4) {
+    flex: 0 0 3.5rem !important;
+  }
+  .ht-cal-mes {
+    font-size: 1rem;
+    white-space: nowrap;
+  }
+  .st-key-cal_grid [class*="st-key-cal_d_"] {
+    min-height: 0;
+    gap: 0.15rem !important;
+  }
+  .ht-cal-items {
+    display: none;
+  }
+  .ht-cal-puntos {
+    display: flex;
+  }
+  /* Puntos más grandes en el teléfono (con .st-key-cal_grid para ganarle a la regla general de 5 px) */
+  .st-key-cal_grid .ht-cal-puntos {
+    gap: 3px;
+    min-height: 8px;
+  }
+  .st-key-cal_grid .ht-cal-puntos i {
+    width: 8px;
+    height: 8px;
+  }
+  /* «+N» cuando el día tiene más de tres notas o eventos (views/calendario.py, _celda_html) */
+  .ht-cal-puntos {
+    align-items: center;
+  }
+  .ht-cal-puntos-mas {
+    font-size: 0.6rem;
+    font-weight: 700;
+    line-height: 8px;
+    color: var(--subtitle-color);
+  }
+}
+
+/* Dashboard en el teléfono: tarjetas, filas y KPIs compactos */
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card) {
+    padding: 1rem 0.75rem !important;
+    gap: 0.6rem !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card) > [data-testid="stElementContainer"] [data-testid="stMarkdownContainer"] {
+    margin-bottom: 0 !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card) .ht-card-title {
+    margin-bottom: 0;
+  }
+  .ht-section-title {
+    margin-top: 0.5rem;
+  }
+  .ht-list-row {
+    padding: 0.45rem 0;
+  }
+  /* Vencimientos: plazo encima del monto, a la derecha, para que cada pago ocupe menos alto */
+  .ht-list-row:has(> .ht-list-wrap) {
+    flex-wrap: nowrap;
+  }
+  .ht-list-main.ht-list-wrap {
+    flex: 1 1 0;
+  }
+  .ht-list-end {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.2rem;
+  }
+  :is(.st-key-ini_pre_met, .st-key-ini_desp_met) [data-testid="stHorizontalBlock"] {
+    gap: 0.6rem !important;
+  }
+  /* KPIs: las dos tarjetas de cada fila con la misma altura y la comparación en una línea */
+  .st-key-ini_kpis [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
+  .st-key-ini_kpis [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"],
+  .st-key-ini_kpis [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {
+    height: 100% !important;
+  }
+  .st-key-ini_kpis [data-testid="stMetricDelta"],
+  .st-key-ini_kpis [data-testid="stMetricDelta"] p {
+    font-size: 0.7rem !important;
+  }
+}
+
+/* ---------- Alertas (st.success / st.error / st.warning / st.info) ----------
+   Los colores vienen de .streamlit/config.toml; aquí solo la forma: borde fino y radio de la paleta. */
+[data-testid="stAlert"] [data-testid="stAlertContainer"] {
+  border-radius: 10px;  /* como tarjetas, botones y campos */
+}
+/* Tooltips de ayuda (help=): 10 px como el resto de la app (Streamlit trae 8 px) */
+[data-testid="stTooltipContent"] {
+  border-radius: 10px !important;
+}
+/* Menús desplegables: lista de selectbox / multiselect (8 px en Streamlit) y panel de st.popover (12 px) */
+[data-testid$="VirtualDropdown"], [data-testid="stPopoverBody"] {
+  border-radius: 10px !important;
+}
+/* Tablas (st.dataframe / st.data_editor): marco, lienzo y zona de scroll en 10 px (8 px en Streamlit) */
+[data-testid="stDataFrameResizable"],
+[data-testid="stDataFrame"] .stDataFrameGlideDataEditor,
+[data-testid="stDataFrame"] .dvn-scroller {
+  border-radius: 10px !important;
+}
+/* Calendario de st.date_input (8 px en Streamlit); los días conservan su radio */
+[data-testid="stDateInputCalendar"] {
+  border-radius: 10px !important;
+}
+/* st.pills: esquinas de 10 px en lugar de la píldora redonda de Streamlit */
+[data-testid="stButtonGroup"] button[data-variant="pills"] {
+  border-radius: 10px !important;
+}
+/* st.segmented_control: los botones van pegados, así que solo se redondean los extremos del grupo */
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"]:first-of-type {
+  border-top-left-radius: 10px !important;
+  border-bottom-left-radius: 10px !important;
+}
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"]:last-of-type {
+  border-top-right-radius: 10px !important;
+  border-bottom-right-radius: 10px !important;
+}
+/* Enlaces del contenido en el azul de la paleta */
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] a {
+  color: var(--blue);
+}
+/* Pestañas: píldoras como el ítem activo del menú (dorado lleno, texto --slate-charcoal en negrita, 10 px).
+   Streamlit >= 1.6x usa React Aria: el subrayado activo es .react-aria-SelectionIndicator dentro de cada
+   stTab y la línea base es el ::after del tablist (ya no hay data-baseweb="tab-highlight"); los dos se ocultan. */
+[data-testid="stTabs"] [role="tablist"] {
+  gap: 0.4rem;
+}
+[data-testid="stTabs"] [role="tablist"]::after,
+[data-testid="stTab"] .react-aria-SelectionIndicator {
+  display: none !important;
+}
+[data-testid="stTabs"] [role="tab"] {
+  padding: 0 1rem;
+  border-radius: 10px;
+  transition: background-color 150ms var(--ease-out);
+}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+  background-color: var(--muted-gold);
+}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p {
+  color: var(--slate-charcoal) !important;
+  font-weight: 600;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-testid="stTabs"] [role="tab"]:not([aria-selected="true"]):hover {
+    background-color: rgba(191, 161, 129, 0.16);
+  }
+}
+.ht-date-badge {
+  width: 46px;
+  flex-shrink: 0;
+  text-align: center;
+  border-radius: 8px;
+  background-color: var(--antique-white);
+  border: 1px solid var(--border);
+  padding: 0.2rem 0;
+  line-height: 1.1;
+}
+.ht-date-day {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--slate-charcoal);
+}
+.ht-date-month {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--subtitle-color);
+}
+/* Error boundary (views/common.seccion_segura): aviso en el lugar de la sección que falló */
+.ht-error-card {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid rgba(190, 18, 60, 0.35);
+  border-radius: 10px;
+  background-color: rgba(190, 18, 60, 0.08);
+  color: var(--slate-charcoal);
+  font-size: 0.88rem;
+}
+.ht-error-card .ht-icon { color: var(--red); font-size: 1.25rem; }
+.ht-error-card strong { display: block; color: var(--red); }
+.ht-error-card code { color: var(--slate-charcoal); background: transparent; padding: 0; }
+.ht-empty {
+  color: var(--subtitle-color);
+  font-size: 0.88rem;
+  padding: 0.5rem 0;
+}
+
+/* ---------- Inicio de sesión (views/acceso.py) ----------
+   La tarjeta se ajusta al alto de la ventana para no generar scroll. Las medidas verticales son múltiplos de --u,
+   que vale 1px si hay espacio y baja hasta 0.45px si no. --texto es lo que no se achica (letras), --minimos suma
+   los campos y el botón en su alto mínimo (--campo-min y --boton-min), --medidas y --medidas-min lo que sí se achica en cada caso.
+   Si se agrega o quita algo en la tarjeta, ajustar estos números. */
+.stApp:has(.st-key-acc_login) {
+  --campo-min: 40px;
+  --boton-min: 42px;
+  --texto: 140px;
+  --minimos: calc(2 * var(--campo-min) + var(--boton-min));
+  --medidas: 660;
+  --medidas-min: 490;
+  --aviso: 0px;
+  --u: clamp(0.45px, min((100dvh - var(--texto) - var(--aviso)) / var(--medidas),
+                         (100dvh - var(--texto) - var(--aviso) - var(--minimos)) / var(--medidas-min)), 1px);
+}
+/* Pantallas con título: cuatro campos, título y un enlace más */
+.stApp:has(.ht-login-heading) {
+  --texto: 260px;
+  --minimos: calc(4 * var(--campo-min) + var(--boton-min));
+  --medidas: 828;
+  --medidas-min: 560;
+}
+.stApp:has(.st-key-acc_login [data-testid="stAlert"]) {
+  --aviso: 80px;
+}
+@media (pointer: coarse) {
+  .stApp:has(.st-key-acc_login) {
+    --campo-min: 44px;
+    --boton-min: 44px;
+  }
+}
+/* "¿Olvidaste tu clave?" en su propia línea */
+@media (max-width: 374px) {
+  .stApp:has(.st-key-acc_olvide) {
+    --texto: 185px;
+  }
+}
+.stApp:has(.st-key-acc_login) [data-testid="stHeader"] {
+  background: transparent;
+}
+.stApp:has(.st-key-acc_login) [data-testid="stMainBlockContainer"] {
+  min-height: 100dvh;
+  padding: calc(24 * var(--u)) 1rem;
+  display: flex;
+  flex-direction: column;
+}
+.stApp:has(.st-key-acc_login) [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {
+  justify-content: center;
+}
+[data-testid="stLayoutWrapper"]:has(> .st-key-acc_login) {
+  width: 100%;
+  max-width: 524px;
+  margin: 0 auto;
+}
+.st-key-acc_login {
+  background-color: var(--pure-white);
+  border: var(--card-border);
+  border-radius: 10px;  /* como las tarjetas, botones y campos de la app */
+  box-shadow: 0 12px 40px rgba(30, 41, 59, 0.06);
+  padding: calc(60 * var(--u)) 49px;
+  gap: 0;
+}
+.ht-login-brand {
+  text-align: center;
+  padding-bottom: calc(40 * var(--u) + 16px);  /* 16 compensan el margen inferior del Markdown de Streamlit */
+}
+.ht-login-logo {
+  width: calc(84 * var(--u));
+  height: calc(84 * var(--u));
+  margin: 0 auto calc(18 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: var(--slate-charcoal);
+  border: 2px solid var(--muted-gold);
+  box-shadow: 0 6px 18px rgba(30, 41, 59, 0.14);
+}
+.ht-login-logo img {
+  display: block;
+  width: 70%;
+  height: 70%;
+}
+.stApp .ht-login-title {
+  font-family: 'Playfair Display', serif !important;
+  font-size: clamp(1.5rem, 32 * var(--u), 2rem);
+  font-weight: 700;
+  letter-spacing: 2px;
+  line-height: 1.3;
+  color: var(--slate-charcoal);
+  margin: 0;
+  padding: 0;
+}
+.ht-login-sub {
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 2.4px;
+  text-transform: uppercase;
+  color: var(--slate-light);
+}
+.stApp .ht-login-heading {
+  font-family: 'Playfair Display', serif !important;
+  font-weight: 700;
+  color: var(--slate-charcoal);
+  font-size: 1.35rem;
+  line-height: 1.3;
+  margin: calc(28 * var(--u)) 0 0;
+  padding: 0;
+}
+.ht-login-detail {
+  font-size: 0.92rem;
+  color: var(--subtitle-color);
+  text-wrap: balance;
+  margin-top: 4px;
+}
+.ht-login-brand:has(.ht-login-heading) {
+  padding-bottom: calc(28 * var(--u) + 16px);
+}
+.st-key-acc_avisos:has([data-testid="stAlert"]) {
+  padding-bottom: calc(24 * var(--u));
+}
+.st-key-acc_campos {
+  position: relative;
+  gap: calc(16 * var(--u));
+}
+.st-key-acc_campos [data-testid="stForm"] {
+  border: none !important;
+  box-shadow: none;
+  padding: 0;
+}
+.st-key-acc_campos [data-testid="stForm"] [data-testid="stVerticalBlock"] {
+  gap: calc(24 * var(--u));
+}
+/* Rótulos en texto normal: solo aquí, el resto de la app los lleva en mayúsculas */
+.st-key-acc_campos [data-testid="stTextInput"] [data-testid="stWidgetLabel"] {
+  margin-bottom: calc(6 * var(--u));
+}
+.st-key-acc_campos [data-testid="stTextInput"] [data-testid="stWidgetLabel"] p {
+  font-size: 1rem !important;
+  font-weight: 500 !important;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--slate-charcoal) !important;
+}
+.st-key-acc_campos [data-testid="stTextInputRootElement"] {
+  height: max(var(--campo-min), 53 * var(--u));
+  border-radius: 10px !important;
+}
+.st-key-acc_campos [data-testid="stTextInputRootElement"]:not(:focus-within) {
+  border-color: var(--border) !important;
+}
+.st-key-acc_campos [data-testid="stTextInputRootElement"] input {
+  font-size: 1.05rem;
+  padding: 0 20px;
+}
+.st-key-acc_campos [data-testid="stTextInputRootElement"] input::placeholder {
+  color: var(--steel-mist);
+  opacity: 1;
+}
+.st-key-acc_campos [data-testid="InputInstructions"] {
+  display: none;
+}
+.st-key-acc_campos [data-testid="stCheckbox"] label {
+  min-height: 28px;
+  align-items: center;
+}
+.st-key-acc_campos [data-testid="stCheckbox"] label:not(:has(input:checked)) > span + div {
+  border: 1px solid var(--subtitle-color);
+}
+.st-key-acc_campos [data-testid="stCheckbox"] [data-testid="stWidgetLabel"] p {
+  font-size: 1rem !important;
+  font-weight: 400 !important;
+  color: var(--slate-light) !important;
+}
+.st-key-acc_campos [data-testid="stFormSubmitButton"] button {
+  height: max(var(--boton-min), 56 * var(--u));
+  min-height: 0 !important;
+  margin-top: calc(8 * var(--u));
+  border-radius: 10px !important;
+}
+.st-key-acc_campos [data-testid="stFormSubmitButton"] button p {
+  font-size: 1.1rem;
+}
+[data-testid="stLayoutWrapper"]:has(> .st-key-acc_errores):not(:has([data-testid="stAlert"])) {
+  display: none;
+}
+/* Familias archivadas (pantalla "Sin familia"): bloque secundario dentro de la tarjeta */
+[data-testid="stMain"] .st-key-acc_campos [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-hog_row_arch_"]) {
+  box-shadow: none;
+  padding: 1rem 1.25rem;
+  margin-top: 12px;
+  gap: 0.75rem;
+}
+.st-key-acc_campos h4 {
+  font-size: 1rem !important;
+  padding: 0 0 0.75rem;
+}
+.st-key-acc_campos [class*="st-key-hog_row_arch_"] [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+}
+.st-key-acc_campos [class*="st-key-hog_row_arch_"] [data-testid="stColumn"] {
+  min-width: 0 !important;
+}
+.st-key-acc_campos [class*="st-key-hog_row_arch_"] [data-testid="stColumn"]:last-child {
+  flex: 0 0 7.5rem !important;
+}
+.st-key-acc_volver, .st-key-acc_ayuda_ir {
+  align-self: center;
+  width: auto !important;
+}
+/* A la derecha del checkbox: alto del botón de enviar + su margen (8) + separación (24) */
+.st-key-acc_olvide {
+  position: absolute;
+  right: 0;
+  bottom: calc(max(var(--boton-min), 56 * var(--u)) + 32 * var(--u));
+  width: auto !important;
+}
+.st-key-acc_olvide button, .st-key-acc_volver button, .st-key-acc_ayuda_ir button {
+  height: 28px;
+  min-height: 28px !important;
+  padding: 0;
+}
+.st-key-acc_olvide button p, .st-key-acc_volver button p, .st-key-acc_ayuda_ir button p {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--slate-light);
+}
+@media (hover: hover) and (pointer: fine) {
+  .st-key-acc_olvide button:hover p, .st-key-acc_volver button:hover p, .st-key-acc_ayuda_ir button:hover p {
+    color: var(--slate-charcoal);
+    text-decoration: underline;
+  }
+}
+/* Táctil: 44 px de zona de toque sin mover el texto */
+@media (pointer: coarse) {
+  .st-key-acc_volver button, .st-key-acc_ayuda_ir button {
+    position: relative;
+  }
+  .st-key-acc_olvide button::after, .st-key-acc_volver button::after, .st-key-acc_ayuda_ir button::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+}
+.ht-login-foot {
+  margin-top: calc(35 * var(--u));
+  padding-top: calc(24 * var(--u));
+  border-top: 1px solid var(--border);
+  text-align: center;
+  text-wrap: balance;
+  font-size: 0.92rem;
+  color: var(--subtitle-color);
+}
+/* Ilustración (render_login_brand): en pantallas angostas es el fondo de la página, detrás de la tarjeta;
+   desde 901 px ocupa la mitad izquierda de la tarjeta. isolation deja la capa z-index -1 sobre el fondo de stMain. */
+.stApp:has(.st-key-acc_login) [data-testid="stMain"] {
+  isolation: isolate;
+}
+.st-key-acc_login [data-testid="stElementContainer"]:has(.ht-login-art) {
+  position: static;
+}
+.ht-login-art {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(135deg, var(--pure-white), var(--border));
+}
+.ht-login-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.4;
+}
+@media (min-width: 901px) {
+  [data-testid="stLayoutWrapper"]:has(> .st-key-acc_login) {
+    max-width: 1048px;
+  }
+  .st-key-acc_login {
+    position: relative;
+    padding-left: calc(50% + 49px);
+  }
+  .ht-login-art {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 50%;
+    z-index: auto;
+    border-radius: 10px 0 0 10px;
+    border-right: var(--card-border);
+    overflow: hidden;
+  }
+  .ht-login-art img {
+    object-fit: contain;
+    opacity: 1;
+  }
+}
+@media (max-width: 640px) {
+  .st-key-acc_login {
+    padding: calc(36 * var(--u)) 24px;
+    border-radius: 10px;
+  }
+  .ht-login-brand {
+    padding-bottom: calc(28 * var(--u) + 16px);
+  }
+  .stApp .ht-login-title {
+    font-size: clamp(1.5rem, 27 * var(--u), 1.7rem);
+  }
+  .st-key-acc_campos [data-testid="stCheckbox"] [data-testid="stWidgetLabel"] p,
+  .st-key-acc_olvide button p {
+    font-size: 0.875rem !important;
+  }
+  .ht-login-foot {
+    font-size: 0.8rem;
+  }
+  /* Pantallas con título (formularios largos): marca más compacta para que los campos suban */
+  .ht-login-brand:has(.ht-login-heading) .ht-login-logo {
+    width: calc(64 * var(--u));
+    height: calc(64 * var(--u));
+    margin-bottom: calc(12 * var(--u));
+  }
+  .stApp .ht-login-heading {
+    margin-top: calc(20 * var(--u));
+  }
+}
+/* Teléfonos angostos (320 a 374 px): no cabe junto al checkbox, baja debajo del botón */
+@media (max-width: 374px) {
+  .st-key-acc_olvide {
+    position: static;
+    align-self: center;
+  }
+  [data-testid="stMain"] .st-key-acc_campos [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-hog_row_arch_"]) {
+    padding: 0.85rem;
+  }
+  .st-key-acc_campos [class*="st-key-hog_row_arch_"] [data-testid="stHorizontalBlock"] {
+    gap: 0.5rem;
+  }
+  .st-key-acc_campos [class*="st-key-hog_row_arch_"] [data-testid="stColumn"]:last-child {
+    flex-basis: 6rem !important;
+  }
+}
+
+/* ---------- Respuesta al toque y al clic (revisión de diciembre 2026) ---------- */
+/* Sin el destello gris del navegador al tocar: la respuesta la dan los :active de abajo */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+/* El toque dispara el clic al instante (sin esperar un posible doble toque para zoom) */
+button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
+  touch-action: manipulation;
+}
+/* Transiciones con propiedades concretas en lugar del "all" de Streamlit */
+[data-testid^="stBaseButton-"], [data-testid="stPopover"] > div > button {
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease,
+              transform 140ms var(--ease-out) !important;
+}
+[data-testid="stExpander"] details {
+  transition: border-color 150ms ease !important;
+}
+/* Al presionar, el botón se hunde un poco: confirma que la app recibió el clic */
+[data-testid^="stBaseButton-"]:active:not(:disabled),
+[data-testid="stPopover"] > div > button:active {
+  transform: scale(0.97);
+}
+/* Pantallas táctiles: letra de 16 px en los campos (con menos, iOS amplía la página al tocarlos y no
+   vuelve) y áreas táctiles de al menos 44 px. */
+@media (pointer: coarse) {
+  .stApp input, .stApp textarea, [role="dialog"] input, [role="dialog"] textarea {
+    font-size: 16px !important;
+  }
+  .stApp [data-testid^="stBaseButton-"], [role="dialog"] [data-testid^="stBaseButton-"] {
+    min-height: 44px;
+  }
+  /* Interruptores (st.toggle): la línea entera, con su texto, recibe el toque en 44 px de alto */
+  [data-testid="stCheckbox"] label:has(input[role="switch"]) {
+    min-height: 44px;
+    align-items: center;
+  }
+  /* Botones de solo ícono: también 44 px de ancho (flechas de la vista de la semana del Planificador) */
+  :is(.st-key-menu_sem_ant, .st-key-menu_sem_sig) [data-testid^="stBaseButton-"] {
+    min-width: 44px;
+  }
+  /* El ojo de las contraseñas: ocupa el alto del campo y 44 px de ancho */
+  [data-testid="stTextInputRootElement"] div:has(> button) {
+    align-self: stretch;
+    padding: 0;
+  }
+  [data-testid="stTextInputRootElement"] button {
+    width: 44px;
+    height: 100%;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* El ícono de ayuda "?" se ve igual; solo crece la zona que recibe el toque */
+  [data-testid="stTooltipHoverTarget"] {
+    position: relative;
+  }
+  [data-testid="stTooltipIcon"] [data-testid="stTooltipHoverTarget"]::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+  }
+}
+/* Aviso tras guardar (mostrar_flash en views/common.py): entra con un fundido y baja 4 px, para que se
+   note que algo cambió aunque la vista se redibuje igual. */
+.st-key-ht_flash [data-testid="stAlert"] {
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+@starting-style {
+  .st-key-ht_flash [data-testid="stAlert"] {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+/* Movimiento reducido: sin escalas al presionar ni desplazamientos; los fundidos y colores se mantienen */
+@media (prefers-reduced-motion: reduce) {
+  [data-testid^="stBaseButton-"]:active:not(:disabled),
+  [data-testid="stPopover"] > div > button:active {
+    transform: none;
+  }
+  .st-key-ht_flash [data-testid="stAlert"] {
+    transition: opacity 200ms ease;
+  }
+  html {
+    scroll-behavior: auto !important;
+  }
+}
+"""
+
+
+def _compact(text: str) -> str:
+    """Quita indentación y líneas vacías para que el parser Markdown no lo trate como código."""
+    return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+
+
+# Íconos que le dan color a un botón (ver "Botones" en _RAW_CSS). Un botón sin estos íconos queda neutro.
+ICONOS_ACCION = ("payments", "check_circle", "add", "savings", "flag", "add_shopping_cart", "checklist", "refresh",
+                 "play_arrow")
+ICONOS_ELIMINAR = ("delete", "block", "cancel", "close")
+
+
+def _con_iconos(css: str) -> str:
+    """Cambia %ACCION% y %ELIMINAR% por el selector de sus íconos."""
+    for marca, iconos in (("%ACCION%", ICONOS_ACCION), ("%ELIMINAR%", ICONOS_ELIMINAR)):
+        css = css.replace(marca, ":is(" + ", ".join(f'[aria-label="{i} icon"]' for i in iconos) + ")")
+    return css
+
+
+def _css_colores_calendario() -> str:
+    """Muestra de color delante de cada opción del campo Color del calendario (st.pills, en COLORES_CALENDARIO)."""
+    base = '[class*="st-key-cal_colores_"] [role="radiogroup"] > button'  # no el botón de ayuda del rótulo
+    reglas = [f"{base}::before {{ content: ''; flex: none; width: 0.75rem; height: 0.75rem; border-radius: 50%;"
+              " margin-right: 0.4rem; box-shadow: inset 0 0 0 1px rgba(30, 41, 59, 0.15); }",
+              f"{base} {{ display: inline-flex; align-items: center; }}"]
+    for i, (color, _) in enumerate(COLORES_CALENDARIO, start=1):
+        fondo = color or f"linear-gradient(135deg, {AZUL} 50%, {MUTED_GOLD} 50%)"
+        reglas.append(f"{base}:nth-of-type({i})::before {{ background: {fondo}; }}")
+    return "\n".join(reglas)
+
+
+CLEAN_CSS = _compact(_con_iconos(_RAW_CSS) + "\n" + _css_colores_calendario())
+STYLE_BLOCK = f"<style>\n{CLEAN_CSS}\n</style>"
+
+
+# Duración de abrir/cerrar un st.expander. Streamlit la fija en 500 ms dentro de su JS (Web Animations API
+# sobre la altura del <details>), sin opción ni CSS que la cambie; este script la reemplaza en la página.
+# Se aplica una sola vez por carga (window.__htExpander). Con movimiento reducido, abre sin animación.
+# Revisar al actualizar Streamlit: depende de que el expander anime `height` del <details> con animate().
+EXPANDER_MS = 250
+_EXPANDER_SCRIPT = (
+    "<script>(() => { if (window.__htExpander) return; window.__htExpander = true;"
+    " const animar = Element.prototype.animate;"
+    " Element.prototype.animate = function (frames, opciones) {"
+    "  if (this.tagName === 'DETAILS' && frames && frames.height && opciones && typeof opciones === 'object'"
+    "      && this.closest('[data-testid=\"stExpander\"]')) {"
+    "   const reducido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;"
+    f"   opciones = {{ ...opciones, duration: reducido ? 0 : {EXPANDER_MS} }};"
+    "  }"
+    "  return animar.call(this, frames, opciones);"
+    " };"
+    "})();</script>"
+)
+
+
+def apply_custom_styles() -> None:
+    """Inyecta las fuentes y el CSS global del sistema de diseño. Llamar una vez por ejecución."""
+    if hasattr(st, "html"):
+        # st.html con solo <style> se aplica a la página sin ocupar espacio ni pasar por Markdown.
+        st.html(STYLE_BLOCK)
+        st.html(_EXPANDER_SCRIPT, unsafe_allow_javascript=True)
+    else:
+        st.markdown(STYLE_BLOCK, unsafe_allow_html=True)
+
+
+def cerrar_sidebar_movil(nonce: int) -> None:
+    """Tras elegir una vista: la muestra desde arriba (Streamlit conserva el scroll de la anterior) y, en
+    pantallas angostas donde el sidebar tapa el contenido (hasta 768 px), lo cierra.
+    `nonce` cambia en cada navegación para que el script se vuelva a ejecutar."""
+    # El scroll se lleva arriba cuando la vista terminó de dibujarse (sin ejecución en curso ni elementos
+    # viejos en pantalla); si se hace antes, el navegador conserva la posición al reemplazar el contenido.
+    st.html(
+        f"<script>/* nav {nonce} */"
+        "(() => { const t0 = Date.now(); const arriba = () => {"
+        "  const app = document.querySelector('[data-testid=\"stApp\"]');"
+        "  const listo = app && app.dataset.testScriptState === 'notRunning'"
+        "    && !document.querySelector('[data-stale=\"true\"]');"
+        "  if (!listo && Date.now() - t0 < 5000) { setTimeout(arriba, 100); return; }"
+        "  const m = document.querySelector('[data-testid=\"stMain\"]');"
+        "  if (m) requestAnimationFrame(() => { m.scrollTop = 0; });"
+        "}; arriba(); })();"
+        "if (window.matchMedia('(max-width: 768px)').matches) {"
+        "  const b = document.querySelector('[data-testid=\"stSidebar\"] [data-testid=\"stSidebarCollapseButton\"] button');"
+        "  if (b) b.click();"
+        "}</script>",
+        unsafe_allow_javascript=True,
+    )
+
+
+def _render_html(html: str, sidebar: bool = False) -> None:
+    target = st.sidebar if sidebar else st
+    target.markdown(_compact(html), unsafe_allow_html=True)
+
+
+def render_sidebar_brand(title: str = "HOMETHINKS", subtitle: str = "Control Panel", sidebar: bool = True) -> None:
+    """Marca de la aplicación en la parte superior del sidebar. Con `sidebar=False` se dibuja en el contenedor
+    actual (app.py la pone dentro de `sb_marca`, con el botón que lleva al Dashboard)."""
+    _render_html(
+        f"<div class='ht-brand'>"
+        f"<img class='ht-brand-logo' src='data:image/png;base64,{LOGO_BLANCO}' alt=''>"
+        f"<div><div class='ht-brand-title'>{escape(title)}</div>"
+        f"<div class='ht-brand-sub'>{escape(subtitle)}</div></div>"
+        f"</div>",
+        sidebar=sidebar,
+    )
+
+
+def render_login_brand(titulo: str = "", detalle: str = "", sub: str = "Control Panel") -> None:
+    """Logo y marca en la tarjeta de inicio de sesión. El nombre de la pantalla va en `sub`, o debajo en `titulo`."""
+    pantalla = (f"<div class='ht-login-heading' role='heading' aria-level='2'>{escape(titulo)}</div>"
+                f"<div class='ht-login-detail'>{escape(detalle)}</div>") if titulo else ""
+    _render_html(
+        f"<div class='ht-login-brand'>"
+        f"<div class='ht-login-art'><img src='data:image/jpeg;base64,{LOGIN_ARTE}' alt=''></div>"
+        f"<div class='ht-login-logo'><img src='data:image/png;base64,{LOGO_BLANCO}' alt=''></div>"
+        f"<div class='ht-login-title' role='heading' aria-level='1'>HOMETHINKS</div>"
+        f"<div class='ht-login-sub'>{escape(sub)}</div>"
+        f"{pantalla}"
+        f"</div>"
+    )
+
+
+def render_login_footer(texto: str) -> None:
+    _render_html(f"<div class='ht-login-foot'>{escape(texto)}</div>")
+
+
+def guardar_cookie(nombre: str, valor: str, vence: int) -> None:
+    """Guarda una cookie hasta `vence` (segundos Unix). `valor` no debe llevar comillas ni punto y coma."""
+    st.html(
+        f"<script>document.cookie = '{nombre}={valor}; path=/; SameSite=Strict; expires='"
+        f" + new Date({vence} * 1000).toUTCString() + (location.protocol === 'https:' ? '; Secure' : '');</script>",
+        unsafe_allow_javascript=True,
+    )
+
+
+def borrar_cookie(nombre: str) -> None:
+    st.html(f"<script>document.cookie = '{nombre}=; path=/; SameSite=Strict; max-age=0';</script>",
+            unsafe_allow_javascript=True)
+
+
+def render_sidebar_group(title: str) -> None:
+    """Título de un módulo (grupo de opciones) en la navegación del sidebar."""
+    _render_html(f"<div class='ht-nav-group'>{escape(title)}</div>", sidebar=True)
+
+
+def render_sidebar_profile(
+    initials: str = "AD",
+    user_name: str = "Administrador",
+    role_label: str = "Hogar Principal",
+    activo: bool = False,
+) -> None:
+    """Perfil del usuario activo, al pie del sidebar. Llamar dentro de `with st.sidebar:`. `activo`: Mi Cuenta
+    está abierta."""
+    _render_html(
+        f"<div class='ht-profile{' ht-profile-activo' if activo else ''}'>"
+        f"<div class='ht-avatar'>{escape(initials)}</div>"
+        f"<div><div class='ht-profile-name'>{escape(user_name)}</div>"
+        f"<div class='ht-profile-meta'>{escape(role_label)}</div></div>"
+        f"</div>"
+    )
+
+
+def render_page_header(title: str, subtitle: str) -> None:
+    """Encabezado principal de cada vista: título h2 en Playfair Display y subtítulo."""
+    _render_html(
+        f"<div class='ht-page-header'>"
+        f"<h2 class='ht-page-title'>{escape(title)}</h2>"
+        f"<div class='ht-page-sub'>{escape(subtitle)}</div>"
+        f"</div>"
+    )
+
+
+# ---------- Alias compatibles con la versión anterior (usados en app.py) ----------
+def aplicar_estilos() -> None:
+    apply_custom_styles()
+
+
+def marca_sidebar() -> None:
+    render_sidebar_brand()
+
+
+def perfil_sidebar(nombre: str, usuario: str, familia: str) -> None:
+    iniciales = "".join(p[0] for p in nombre.split()[:2]).upper() or "?"
+    render_sidebar_profile(iniciales, nombre, familia)

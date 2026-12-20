@@ -1,0 +1,16 @@
+# Datos reales: base de datos y respaldos (finanzas, usuarios y hashes de contraseñas)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+backups/
+respaldos/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Configuración local de Claude Code
+.claude/settings.local.json
