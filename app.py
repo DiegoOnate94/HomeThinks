@@ -8,7 +8,7 @@ import streamlit as st
 
 import services as svc
 import styles
-from database import SessionLocal, init_db
+from database import SessionLocal, init_db, revisar_archivo_db
 from views import acceso, calendario, compras, despensa, finanzas, hogar, inicio, menu, presupuestos, recetario, usuarios
 from views.common import (cambiar_familia, cerrar_sesion, familia_id, navegar, plural, seccion_segura,
                           sesion_activa, usuario_id)
@@ -25,6 +25,7 @@ def _arranque() -> bool:
 
 
 _arranque()
+revisar_archivo_db()  # tras publicar una base nueva en la nube, no seguir usando conexiones al archivo anterior
 svc.definir_sesion_activa(sesion_activa)  # services.py exige el rol de esta sesión en cada escritura
 
 # Sin sesión vigente y una familia activa no se dibuja nada más.

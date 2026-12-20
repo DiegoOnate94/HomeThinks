@@ -6,7 +6,7 @@
 ## Arquitectura modular
 
 - `models.py`: Modelos ORM de las 41 tablas del sistema.
-- `database.py`: Engine SQLite (`check_same_thread=False`), `SessionLocal`, `Base` e `init_db()` idempotente.
+- `database.py`: Engine SQLite (`check_same_thread=False`), `SessionLocal`, `Base` e `init_db()` idempotente. `revisar_archivo_db()` (al inicio de cada ejecución de `app.py`) descarta las conexiones si `homethinks.db` fue reemplazado con la app corriendo (un push que llega a Streamlit Community Cloud), porque SQLite no deja escribir en el archivo anterior.
 - `services.py`: Toda la lógica de negocio, validaciones y transacciones recibiendo `db: Session`.
 - `app.py`: Interfaz Streamlit limpia; jamás consulta la BD directamente, solo llama a `services.py`.
 - `styles.py`: CSS global del Sistema de Diseño UI (Paper Card), inyectado en todas las vistas de `app.py`.

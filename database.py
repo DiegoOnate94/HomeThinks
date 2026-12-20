@@ -15,6 +15,23 @@ engine = create_engine(
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
+_archivo_db: tuple[int, int] | None = None
+
+
+def revisar_archivo_db() -> None:
+    """Descarta las conexiones abiertas si el archivo de la base fue reemplazado mientras la app corría (por ejemplo,
+    un `git pull` de Streamlit Community Cloud al publicar). Esas conexiones siguen apuntando al archivo anterior:
+    leen datos viejos y SQLite rechaza escribir («attempt to write a readonly database»). Llamar en cada ejecución."""
+    global _archivo_db
+    try:
+        info = DB_PATH.stat()
+    except FileNotFoundError:
+        return
+    actual = (info.st_dev, info.st_ino)
+    if _archivo_db is not None and actual != _archivo_db:
+        engine.dispose()
+    _archivo_db = actual
+
 
 class Base(DeclarativeBase):
     pass
