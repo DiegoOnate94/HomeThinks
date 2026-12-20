@@ -289,9 +289,22 @@ _clave_sesion_lock = threading.Lock()
 
 
 def _secreto_sesion() -> bytes:
-    """Clave aleatoria de 32 bytes para firmar los tokens; se crea la primera vez que hace falta."""
+    """Clave aleatoria de 32 bytes para firmar los tokens; se crea la primera vez que hace falta.
+
+    Con la variable HOMETHINKS_SECRETO_SESION (64 caracteres hexadecimales) se usa esa en lugar del archivo: en
+    Streamlit Community Cloud el disco se reinicia con la app (al dormirse o reiniciarla), así que la clave del
+    archivo cambiaría y se cerrarían las sesiones recordadas. Allí se pone en Settings › Secrets, que Streamlit
+    expone como variable de entorno."""
     global _clave_sesion
     with _clave_sesion_lock:
+        if _clave_sesion is None and (fija := os.environ.get("HOMETHINKS_SECRETO_SESION", "").strip()):
+            try:
+                clave = bytes.fromhex(fija)
+            except ValueError:
+                clave = b""
+            if len(clave) < 32:
+                raise RuntimeError("HOMETHINKS_SECRETO_SESION debe tener 64 caracteres hexadecimales.")
+            _clave_sesion = clave
         if _clave_sesion is None:
             try:
                 ARCHIVO_CLAVE_SESION.parent.mkdir(parents=True, exist_ok=True)

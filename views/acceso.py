@@ -20,7 +20,8 @@ def _abrir_recordada(db) -> None:
     """Abre la sesión de quien marcó "Mantener sesión" en este navegador, si el token sigue vigente."""
     if st.session_state.get("_olvidar_sesion"):
         return
-    recordado = svc.usuario_de_token(db, st.context.cookies.get(COOKIE_SESION))
+    token = st.context.cookies.get(COOKIE_SESION) or styles.leer_cookie(COOKIE_SESION, "acc_cookie_sesion")
+    recordado = svc.usuario_de_token(db, token)
     if recordado is None:
         return
     usuario, vence = recordado

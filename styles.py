@@ -3727,6 +3727,26 @@ def guardar_cookie(nombre: str, valor: str, vence: int) -> None:
     )
 
 
+# Lee una cookie en el navegador y la devuelve a Python. Hace falta en Streamlit Community Cloud: su proxy quita
+# casi todas las cookies de la conexión, así que st.context.cookies llega vacío aunque el navegador las tenga.
+_LECTOR_COOKIE = st.components.v2.component(
+    "ht_leer_cookie",
+    # Con saltos de línea: Streamlit toma un texto de una sola línea por la ruta de un archivo.
+    js="export default function ({ data, setStateValue }) {\n"
+       "  const par = document.cookie.split('; ').find((c) => c.startsWith(data + '='));\n"
+       "  setStateValue('valor', par ? par.slice(data.length + 1) : '');\n"
+       "}\n",
+)
+
+
+def leer_cookie(nombre: str, key: str) -> str | None:
+    """Valor de la cookie `nombre` leído en el navegador. En la primera ejecución de la sesión devuelve None
+    (el navegador aún no respondió) y Streamlit vuelve a ejecutar la app en cuanto llega; "" = no existe."""
+    resultado = _LECTOR_COOKIE(key=key, data=nombre, default={"valor": None}, height=0,
+                               on_valor_change=lambda: None)
+    return resultado.valor
+
+
 def borrar_cookie(nombre: str) -> None:
     st.html(f"<script>document.cookie = '{nombre}=; path=/; SameSite=Strict; max-age=0';</script>",
             unsafe_allow_javascript=True)
