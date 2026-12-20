@@ -51,9 +51,5 @@ showErrorDetails = "none"
 gatherUsageStats = false
 
 [server]
-# --- HTTPS (configurar_https.py) ---
-sslCertFile = "C:/Users/donat/.homethinks/https/servidor.crt"
-sslKeyFile = "C:/Users/donat/.homethinks/https/servidor.key"
-# --- fin HTTPS ---
 # Carga masiva: una plantilla de Excel pesa unos KB; 10 MB sobra y evita saturar el equipo con archivos enormes.
 maxUploadSize = 10

@@ -38,21 +38,12 @@ familia pueden entrar desde el navegador de su teléfono o computador en la mism
    python -m pip install -r requirements.txt
    ```
 
-4. Elige cómo se sirve la app. `.streamlit/config.toml` trae las rutas de los certificados HTTPS del equipo
-   donde se desarrolla, que en otro equipo no existen. Elige una opción:
+4. (Opcional) Si otros entrarán desde la red, activa HTTPS en ese equipo (ver
+   [HTTPS en la red local](#https-en-la-red-local)). Sin este paso la app funciona con HTTP.
 
-   - **Sin HTTPS (lo más simple):** quita esas rutas.
-
-     ```powershell
-     python configurar_https.py --desactivar
-     ```
-
-   - **Con HTTPS** (recomendado si otros entrarán desde la red): genera tus propios certificados (ver
-     [HTTPS en la red local](#https-en-la-red-local)).
-
-     ```powershell
-     python configurar_https.py
-     ```
+   ```powershell
+   python configurar_https.py
+   ```
 
 ## Ejecutar
 
@@ -91,7 +82,9 @@ código de recuperación en *Mi Cuenta*.
 ## HTTPS en la red local
 
 `configurar_https.py` crea una autoridad certificadora propia del equipo (válida solo para `localhost`, el nombre
-del equipo y las IP privadas) y con ella el certificado del servidor. Los archivos quedan en `~/.homethinks/https`.
+del equipo y las IP privadas) y con ella el certificado del servidor. Los archivos quedan en `~/.homethinks/https`
+y las rutas se anotan en la configuración de Streamlit del usuario (`~/.streamlit/config.toml`), no en la del
+proyecto: así el repositorio sirve igual en otro equipo o en Streamlit Community Cloud.
 
 ```powershell
 python configurar_https.py            # crea los certificados y activa HTTPS

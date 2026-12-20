@@ -1,11 +1,15 @@
 """HTTPS para usar HomeThinks en la red local.
 
 Crea, la primera vez, una autoridad certificadora propia de este equipo y, con ella, el certificado del servidor
-para localhost, el nombre del equipo y sus direcciones en la red. Después activa HTTPS en .streamlit/config.toml.
+para localhost, el nombre del equipo y sus direcciones en la red. Después activa HTTPS en la configuración de
+Streamlit del usuario (~/.streamlit/config.toml), no en la del proyecto: las rutas de los certificados son de
+este equipo, y en otro (o en Streamlit Community Cloud) la app no arrancaría si estuvieran en el repositorio.
+Streamlit combina las dos configuraciones, así que vale para HomeThinks y para cualquier otra app de Streamlit
+que este usuario ejecute.
 
     python configurar_https.py             genera o renueva los certificados (vuelve a ejecutarlo si cambia la IP)
     python configurar_https.py --confiar   además confía en la autoridad en este Windows (usuario actual)
-    python configurar_https.py --desactivar  vuelve a HTTP (quita la sección de HTTPS de config.toml)
+    python configurar_https.py --desactivar  vuelve a HTTP (quita la sección de HTTPS de los config.toml)
 
 Los demás equipos y teléfonos deben instalar el archivo de la autoridad (ca.crt) para que el navegador no
 muestre la advertencia. La autoridad solo puede firmar certificados para nombres locales y direcciones privadas
@@ -30,7 +34,9 @@ from pathlib import Path
 CARPETA = Path(os.environ.get("HOMETHINKS_HTTPS") or Path.home() / ".homethinks" / "https")
 CA_KEY, CA_CRT = CARPETA / "ca.key", CARPETA / "ca.crt"
 SRV_KEY, SRV_CRT = CARPETA / "servidor.key", CARPETA / "servidor.crt"
-CONFIG = Path(__file__).resolve().parent / ".streamlit" / "config.toml"
+# Configuración del usuario, fuera del repositorio. CONFIG_PROYECTO solo se limpia (versiones anteriores del script).
+CONFIG = Path.home() / ".streamlit" / "config.toml"
+CONFIG_PROYECTO = Path(__file__).resolve().parent / ".streamlit" / "config.toml"
 DIAS_CA, DIAS_SERVIDOR = 3650, 397  # 397: el máximo que aceptan iPhone y Mac para un certificado de servidor
 # Lo único que la autoridad puede firmar: nombres locales y rangos privados (RFC 1918) y de loopback.
 REDES_PERMITIDAS = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
@@ -133,12 +139,20 @@ def crear_certificado_servidor(equipo: str, ips: list[str]) -> list[str]:
     return [n.split(":", 1)[1] for n in san]
 
 
-def _escribir_config(activar: bool) -> None:
-    """Pone (o quita) las líneas de HTTPS, entre los comentarios de marca, dentro de la sección [server]."""
-    texto = CONFIG.read_text(encoding="utf-8") if CONFIG.exists() else ""
-    # Quita el bloque anterior (las versiones viejas del script lo escribían con su propio encabezado [server]).
+def _quitar_bloque(texto: str) -> str:
+    # Las versiones viejas del script escribían el bloque con su propio encabezado [server]; el patrón cubre ambos.
     texto = re.sub(rf"\n*{re.escape(INICIO_HTTPS)}.*?{re.escape(FIN_HTTPS)}\n?", "\n", texto, flags=re.S)
-    texto = texto.rstrip("\n") + "\n"
+    return texto.rstrip("\n") + "\n"
+
+
+def _escribir_config(activar: bool) -> None:
+    """Pone (o quita) las líneas de HTTPS, entre los comentarios de marca, dentro de la sección [server] de la
+    configuración del usuario. Quita también el bloque que versiones anteriores dejaban en la del proyecto."""
+    if CONFIG_PROYECTO.exists():
+        previo = CONFIG_PROYECTO.read_text(encoding="utf-8")
+        if INICIO_HTTPS in previo:
+            CONFIG_PROYECTO.write_text(_quitar_bloque(previo), encoding="utf-8")
+    texto = _quitar_bloque(CONFIG.read_text(encoding="utf-8") if CONFIG.exists() else "")
     if activar:
         bloque = (f"{INICIO_HTTPS}\n"
                   f'sslCertFile = "{SRV_CRT.as_posix()}"\n'
