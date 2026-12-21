@@ -4219,7 +4219,6 @@ def crear_cuenta(
     dia_corte=None,
     dia_pago=None,
     entidad: Optional[str] = None,
-    numero: Optional[str] = None,
     es_principal: bool = False,
     moneda_id: int = DEFAULT_MONEDA_ID,
     usuario_id: Optional[int] = None,
@@ -4273,7 +4272,6 @@ def crear_cuenta(
         CuentaNombre=nombre,
         CuentaTipo=tipo,
         CuentaEntidad=_texto(entidad, "Entidad", 100),
-        CuentaNumero=_texto(numero, "Número", 50),
         CuentaSaldoInicial=saldo,
         CuentaSaldoActual=saldo,
         CuentaCupoTotal=total,
@@ -4305,7 +4303,6 @@ def actualizar_cuenta(
     *,
     nombre: Optional[str] = None,
     entidad=...,
-    numero=...,
     cupo_total=None,
     dia_corte=None,
     dia_pago=None,
@@ -4367,8 +4364,6 @@ def actualizar_cuenta(
             cuenta.CuentaPrivada = privada
         if entidad is not ...:
             cuenta.CuentaEntidad = _texto(entidad, "Entidad", 100)
-        if numero is not ...:
-            cuenta.CuentaNumero = _texto(numero, "Número", 50)
         if cupo_total is not None:
             if cuenta.CuentaTipo != "TCR":
                 raise ServiceError("Solo las tarjetas de crédito tienen cupo.")
@@ -4677,7 +4672,6 @@ def compartir_cuenta(db: Session, familia_id: int, cuenta_id: int, familia_desti
         CuentaNombre=nombre,
         CuentaTipo=cuenta.CuentaTipo,
         CuentaEntidad=cuenta.CuentaEntidad,
-        CuentaNumero=cuenta.CuentaNumero,
         CuentaSaldoInicial=cuenta.CuentaSaldoInicial,
         CuentaSaldoActual=cuenta.CuentaSaldoActual,
         CuentaCupoTotal=cuenta.CuentaCupoTotal,

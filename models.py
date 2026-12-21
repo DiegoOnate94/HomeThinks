@@ -240,7 +240,6 @@ class Cuenta(Base):
     CuentaNombre: Mapped[str] = mapped_column(String(100), nullable=False)
     CuentaTipo: Mapped[str] = mapped_column(String(3), nullable=False)  # AHO=Débito/Ahorros, TCR=Tarjeta de crédito
     CuentaEntidad: Mapped[Optional[str]] = mapped_column(String(100))
-    CuentaNumero: Mapped[Optional[str]] = mapped_column(String(50))
     CuentaSaldoInicial: Mapped[Decimal] = mapped_column(MONTO, default=0, nullable=False)
     CuentaSaldoActual: Mapped[Decimal] = mapped_column(MONTO, default=0, nullable=False)  # AHO
     CuentaCupoTotal: Mapped[Optional[Decimal]] = mapped_column(MONTO)  # TCR: cupo aprobado

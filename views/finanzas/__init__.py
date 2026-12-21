@@ -223,8 +223,7 @@ def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict
         es_tcr = c.CuentaTipo == "TCR"
         tipo = ("<b style='letter-spacing:1.2px'>TARJETA DE CRÉDITO</b>" if es_tcr
                 else svc.TIPOS_CUENTA[c.CuentaTipo])
-        detalle = " · ".join(x for x in (svc.codigo_moneda(c), c.CuentaEntidad,
-                                         f"•••• {c.CuentaNumero}" if c.CuentaNumero else None) if x)
+        detalle = " · ".join(x for x in (svc.codigo_moneda(c), c.CuentaEntidad) if x)
         st.markdown(f"**{':material/star: ' if c.CuentaEsPrincipal else ''}{escape(c.CuentaNombre)}**  \n"
                     f"<small>{':material/credit_card:' if es_tcr else ':material/account_balance:'} {tipo}"
                     f"{' · ' + escape(detalle) if detalle else ''}</small>  \n"

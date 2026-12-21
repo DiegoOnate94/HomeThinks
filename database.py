@@ -239,6 +239,7 @@ def _valor_por_defecto(col):
 # una columna que sobre en la BD por otro motivo no se toca.
 COLUMNAS_ELIMINADAS = {
     "Articulo": {"ArticuloCategoria"},  # texto libre sin uso (diciembre 2026)
+    "Cuenta": {"CuentaNumero"},  # últimos 4 dígitos, ya no se piden (diciembre 2026)
 }
 
 
