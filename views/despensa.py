@@ -84,7 +84,6 @@ def vista_previa_articulos(validos: list[dict]) -> list[dict]:
     """Filas de la tabla de vista previa de la carga masiva de artículos."""
     return [{
         "Fila": d["fila"], "Nombre": d["nombre"], "Unidad": d["unidad"], "Pasillo": d["pasillo"] or "—",
-        "Categoría": d["categoria"] or "—",
         "Precio ref.": num(d["precio_referencia"]) if d["precio_referencia"] is not None else None,
         "Stock": num(d["stock"]), "Mínimo": num(d["stock_minimo"]),
         "Inventario": "Sí" if d["maneja_inventario"] else "No", "Unidad compra": d["unidad_compra"] or "—",
