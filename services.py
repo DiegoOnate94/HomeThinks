@@ -1183,7 +1183,6 @@ def crear_articulo(
     nombre: str,
     unidad: str = "und",
     pasillo: Optional[str] = None,
-    categoria: Optional[str] = None,
     precio_referencia=None,
     stock=0,
     stock_minimo=0,
@@ -1201,7 +1200,6 @@ def crear_articulo(
         ArticuloNombre=nombre,
         ArticuloUnidad=_texto(unidad, "Unidad", 20) or "und",
         ArticuloPasillo=_texto(pasillo, "Pasillo", 50),
-        ArticuloCategoria=_texto(categoria, "Categoría", 50),
         ArticuloPrecioReferencia=_dec(precio_referencia, "Precio de referencia", permitir_none=True),
         ArticuloStock=_dec(stock or 0, "Stock"),
         ArticuloStockMinimo=_dec(stock_minimo or 0, "Stock mínimo"),
@@ -1314,18 +1312,6 @@ def listar_pasillos(db: Session, familia_id: int) -> list[str]:
     )
 
 
-def listar_categorias_articulo(db: Session, familia_id: int) -> list[str]:
-    """Categorías distintas de los artículos (p. ej. Semanal / Mensual), usadas para filtrar listas de compras."""
-    return list(
-        db.scalars(
-            select(Articulo.ArticuloCategoria)
-            .where(Articulo.FamiliaId == familia_id, Articulo.ArticuloCategoria.is_not(None))
-            .distinct()
-            .order_by(Articulo.ArticuloCategoria)
-        )
-    )
-
-
 def actualizar_articulo(
     db: Session,
     familia_id: int,
@@ -1337,7 +1323,6 @@ def actualizar_articulo(
     nombre: Optional[str] = None,
     unidad: Optional[str] = None,
     pasillo=...,
-    categoria=...,
     maneja_inventario: Optional[bool] = None,
     unidad_compra=...,
     frecuencia=...,
@@ -1367,8 +1352,6 @@ def actualizar_articulo(
             art.ArticuloUnidad = _texto(unidad, "Unidad", 20) or "und"
         if pasillo is not ...:
             art.ArticuloPasillo = _texto(pasillo, "Pasillo", 50)
-        if categoria is not ...:
-            art.ArticuloCategoria = _texto(categoria, "Categoría", 50)
         if stock is not None:
             art.ArticuloStock = _dec(stock, "Stock")
         if stock_minimo is not None:

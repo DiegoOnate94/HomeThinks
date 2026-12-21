@@ -235,12 +235,20 @@ def _valor_por_defecto(col):
     )
 
 
+# Columnas que se quitaron de los modelos y deben desaparecer de la BD (con sus datos). Solo las de esta lista:
+# una columna que sobre en la BD por otro motivo no se toca.
+COLUMNAS_ELIMINADAS = {
+    "Articulo": {"ArticuloCategoria"},  # texto libre sin uso (diciembre 2026)
+}
+
+
 def _sync_tablas_vacias() -> None:
     """Recrea (vía DDL del ORM/Core) las tablas cuyo esquema quedó desactualizado.
 
     Si la tabla tiene datos, los conserva: lee las filas con las columnas que siguen
     existiendo, recrea la tabla y las reinserta rellenando las columnas nuevas con su
-    valor por defecto. Todo en una sola transacción y sin SQL crudo.
+    valor por defecto. También recrea las que aún tienen una columna de COLUMNAS_ELIMINADAS,
+    que así se pierde. Todo en una sola transacción y sin SQL crudo.
     """
     from sqlalchemy import MetaData, Table, inspect
 
@@ -251,7 +259,7 @@ def _sync_tablas_vacias() -> None:
         if tabla.name not in existentes:
             continue
         cols_bd = {c["name"] for c in insp.get_columns(tabla.name)}
-        if set(tabla.columns.keys()) - cols_bd:
+        if set(tabla.columns.keys()) - cols_bd or COLUMNAS_ELIMINADAS.get(tabla.name, set()) & cols_bd:
             desactualizadas.append((tabla, cols_bd))
 
     if not desactualizadas:
@@ -279,20 +287,6 @@ def _falta_columna(tabla: str, columna: str) -> bool:
     if tabla not in insp.get_table_names():
         return False
     return columna not in {c["name"] for c in insp.get_columns(tabla)}
-
-
-def _backfill_frecuencia(db: Session) -> None:
-    """Migración única: copia la frecuencia que se venía guardando en ArticuloCategoria."""
-    from sqlalchemy import func, update
-    from models import Articulo
-
-    for codigo, nombre in (("S", "semanal"), ("Q", "quincenal"), ("M", "mensual")):
-        db.execute(
-            update(Articulo)
-            .where(Articulo.ArticuloFrecuenciaCompra.is_(None),
-                   func.lower(func.trim(Articulo.ArticuloCategoria)) == nombre)
-            .values(ArticuloFrecuenciaCompra=codigo)
-        )
 
 
 def _backfill_clave_fecha(db: Session) -> None:
@@ -366,7 +360,6 @@ def init_db() -> None:
     import models  # noqa: F401  (registra los modelos en Base.metadata)
 
     nuevo_comestible = _falta_columna("Articulo", "ArticuloComestible")
-    nueva_frecuencia = _falta_columna("Articulo", "ArticuloFrecuenciaCompra")
     nueva_clave_fecha = _falta_columna("Usuario", "UsuarioClaveFecha")
     nuevo_invitado_por = _falta_columna("Usuario", "UsuarioInvitadoPorId")
     nuevos_pasillos = _falta_tabla("PasilloSubCategoria")
@@ -376,8 +369,6 @@ def init_db() -> None:
         try:
             _seed(db)
             _seed_finanzas(db)
-            if nueva_frecuencia:
-                _backfill_frecuencia(db)
             if nuevo_comestible:
                 _backfill_comestible(db)
             if nueva_clave_fecha:

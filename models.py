@@ -751,7 +751,6 @@ class Articulo(Base):
     ImagenId: Mapped[Optional[int]] = mapped_column(ForeignKey("Imagenes.ImagenId"))
     ArticuloNombre: Mapped[str] = mapped_column(String(100), nullable=False)
     ArticuloUnidad: Mapped[str] = mapped_column(String(20), default="und", nullable=False)  # und, g, kg, ml, l...
-    ArticuloCategoria: Mapped[Optional[str]] = mapped_column(String(50))  # Lácteos, Verduras...
     ArticuloPasillo: Mapped[Optional[str]] = mapped_column(String(50))  # ubicación en tienda/despensa
     ArticuloPrecioReferencia: Mapped[Optional[Decimal]] = mapped_column(MONTO)  # precio por ArticuloUnidad
     ArticuloStock: Mapped[Decimal] = mapped_column(MONTO, default=0, nullable=False)
