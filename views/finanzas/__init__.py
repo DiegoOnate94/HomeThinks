@@ -475,35 +475,32 @@ def form_nueva_cuenta(monedas: list, titulares: dict) -> None:
                     key="fin_tipo_cuenta")
     # Grupo "_grupo2_": en el teléfono todas las filas se reparten de a dos campos por línea (ver styles.py).
     with st.container(key="cta_nueva_grupo2_cuenta"):
-        filas = [st.columns(3) for _ in range(2 if tipo == "AHO" else 4)]
+        filas = [st.columns(3) for _ in range(2 if tipo == "AHO" else 3)]
     c = filas[0]
     nombre = c[0].text_input("Nombre", placeholder="Ej: Bancolombia Ahorros" if tipo == "AHO"
                              else "Ej: Visa Oro", key=f"fin_cta_nombre_{n}")
     entidad = c[1].text_input("Entidad (opcional)", key=f"fin_cta_entidad_{n}")
-    numero = c[2].text_input("Últimos 4 dígitos", max_chars=4, placeholder="Opcional", key=f"fin_cta_numero_{n}")
     por_id = {m.MonedaId: m for m in monedas}
+    moneda_id = c[2].selectbox("Moneda", list(por_id), format_func=lambda i: etiqueta_moneda(por_id[i]),
+                               key=f"fin_cta_moneda_{n}")
     saldo = cupo = disponible = corte = pago = manejo = None
     if tipo == "AHO":
         c = filas[1]
-        moneda_id = c[0].selectbox("Moneda", list(por_id), format_func=lambda i: etiqueta_moneda(por_id[i]),
-                                   key=f"fin_cta_moneda_{n}")
-        saldo = c[1].number_input("Saldo inicial", min_value=0.0, step=10000.0, format="%.2f",
+        saldo = c[0].number_input("Saldo inicial", min_value=0.0, step=10000.0, format="%.2f",
                                   key=f"fin_cta_saldo_{n}")
-        col_titular = c[2]
+        col_titular = c[1]
     else:
-        moneda_id = filas[1][0].selectbox("Moneda", list(por_id), format_func=lambda i: etiqueta_moneda(por_id[i]),
-                                          key=f"fin_cta_moneda_{n}")
-        col_titular = filas[1][1]
-        c = filas[2]
+        c = filas[1]
         cupo = c[0].number_input("Cupo total", min_value=0.0, step=100000.0, format="%.0f",
                                  key=f"fin_cta_cupo_{n}")
         corte = c[1].number_input("Día de corte", min_value=1, max_value=31, value=15, step=1,
                                   key=f"fin_cta_corte_{n}")
         pago = c[2].number_input("Día de pago", min_value=1, max_value=31, value=30, step=1,
                                  key=f"fin_cta_pago_{n}")
-        manejo = filas[3][0].number_input(
+        manejo = filas[2][0].number_input(
             "Cuota de manejo mensual", min_value=0.0, step=1000.0, format="%.0f", key=f"fin_cta_manejo_{n}",
             help="Cobro fijo del banco en cada corte; se suma al pago mínimo.")
+        col_titular = filas[2][1]
         sin_deuda = st.checkbox("La tarjeta no tiene deuda (cupo disponible = cupo total)", value=True,
                                 key=f"fin_cta_sin_deuda_{n}")
         if sin_deuda:
@@ -526,7 +523,7 @@ def form_nueva_cuenta(monedas: list, titulares: dict) -> None:
             try:
                 svc.crear_cuenta(db, familia_id(), nombre, tipo, saldo_inicial=saldo, cupo_total=cupo,
                                  cupo_disponible=disponible, dia_corte=corte, dia_pago=pago, entidad=entidad,
-                                 numero=numero, es_principal=principal, usuario_id=usuario_id(),
+                                 es_principal=principal, usuario_id=usuario_id(),
                                  cuota_manejo=manejo, moneda_id=moneda_id, titular_id=titular_id,
                                  privada=privada)
             except svc.ServiceError as e:
