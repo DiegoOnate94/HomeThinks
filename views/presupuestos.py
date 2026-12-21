@@ -42,7 +42,8 @@ def selector_pasillos(db, sub_id, key: str):
 
     propios = [p for p in todos if (s := actual.get(svc.clave_pasillo(p))) is not None and s.SubCategoriaId == sub_id]
     return st.multiselect(":material/signpost: Pasillos que se cargan aquí", todos, default=propios,
-                          format_func=etiqueta, key=key, placeholder="Ninguno", help=AYUDA_PASILLOS)
+                          format_func=etiqueta, key=key, placeholder="Ninguno", help=AYUDA_PASILLOS,
+                          select_all=False)  # «Select all» saldría en inglés y movería todos los pasillos aquí
 
 
 def preparar_periodo(db) -> tuple[int, int]:
