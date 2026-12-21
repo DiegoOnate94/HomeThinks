@@ -17,6 +17,19 @@ AYUDA_COMESTIBLE = ("Solo los artículos comestibles se pueden usar como ingredi
                     "Desmárcalo para aseo, empaques, medicamentos, etc.")
 
 
+AYUDA_PASILLO = (
+    "La sección del supermercado donde encuentras el artículo (ej. Lácteos, Frutas y verduras, Aseo). "
+    "Sirve para:\n\n"
+    "- **Comprar en orden:** en las listas de compras los artículos se agrupan por pasillo, así recorres "
+    "el supermercado sin devolverte.\n"
+    "- **Filtrar:** en esta página y al marcar artículos para comprar puedes ver un solo pasillo.\n"
+    "- **Presupuesto:** con el botón «Pasillos» le asignas a cada pasillo una categoría del presupuesto. "
+    "Al cerrar una compra, lo de cada pasillo se registra como gasto en su categoría (por ejemplo, el aseo "
+    "aparte del mercado).\n\n"
+    "Elige uno de la lista o escribe el nombre de uno nuevo y pulsa Enter."
+)
+
+
 def selector_pasillo(contenedor, pasillos: list[str], actual: str | None = None, key: str | None = None):
     """Lista desplegable de pasillos existentes; también permite escribir uno nuevo."""
     opciones = list(pasillos)
@@ -24,8 +37,7 @@ def selector_pasillo(contenedor, pasillos: list[str], actual: str | None = None,
         opciones.append(actual)
     return contenedor.selectbox(
         "Pasillo", opciones, index=opciones.index(actual) if actual else None, key=key,
-        accept_new_options=True, placeholder="Elige o escribe uno nuevo",
-        help="Elige un pasillo existente o escribe el nombre de uno nuevo y pulsa Enter.")
+        accept_new_options=True, placeholder="Elige o escribe uno nuevo", help=AYUDA_PASILLO)
 
 
 def valor_precio(a) -> float | None:

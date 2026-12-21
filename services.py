@@ -1641,7 +1641,9 @@ HOJA_DATOS_PLANTILLA = "Datos"
 COLUMNAS_PLANTILLA_ARTICULOS = [
     ("nombre", "Nombre", "Obligatorio. Máx. 100 caracteres. Si ya existe un artículo con ese nombre, la fila se omite."),
     ("unidad", "Unidad", "Unidad de stock (und, g, kg, ml, l, lb, paquete…). Vacío = und."),
-    ("pasillo", "Pasillo", "Opcional. Texto libre (ej. Lácteos); si es nuevo, se crea."),
+    ("pasillo", "Pasillo", "Opcional. Sección del supermercado (ej. Lácteos, Aseo); si es nuevo, se crea. Agrupa las "
+                           "listas de compras y, si le asignas una categoría en «Pasillos», reparte el gasto en el "
+                           "presupuesto."),
     ("precio", "PrecioReferencia", "Opcional. Precio por unidad, sin separador de miles (ej. 4500 o 12,5)."),
     ("stock", "Stock", "Opcional. Cantidad en casa. Vacío = 0."),
     ("stock_minimo", "StockMinimo", "Opcional. Cantidad mínima a mantener. Vacío = 0."),
