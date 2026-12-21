@@ -46,11 +46,9 @@ def form_editar_articulo(a, pasillos: list[str]) -> None:
     unidades = UNIDADES if a.ArticuloUnidad in UNIDADES else [a.ArticuloUnidad, *UNIDADES]
     with st.form(f"form_edit_{k}", border=False):
         nombre = st.text_input("Nombre *", value=a.ArticuloNombre)
-        c1, c2 = st.columns(2)
+        c1, c2, c2b = st.columns(3)
         unidad = c1.selectbox("Unidad", unidades, index=unidades.index(a.ArticuloUnidad))
         pasillo = selector_pasillo(c2, pasillos, a.ArticuloPasillo, key=f"pas_edit_{k}") or ""
-        c1b, c2b = st.columns(2)
-        categoria = c1b.text_input("Categoría", value=a.ArticuloCategoria or "")
         frec_actual = a.ArticuloFrecuenciaCompra if a.ArticuloFrecuenciaCompra in svc.FRECUENCIAS else None
         frecuencia = c2b.selectbox("Frecuencia de compra", OPC_FRECUENCIA, format_func=nombre_frecuencia,
                                    index=OPC_FRECUENCIA.index(frec_actual))
@@ -74,7 +72,7 @@ def form_editar_articulo(a, pasillos: list[str]) -> None:
         if st.form_submit_button("Guardar cambios", type="primary"):
             ejecutar(
                 svc.actualizar_articulo, familia_id(), k, nombre=nombre, unidad=unidad,
-                pasillo=pasillo, categoria=categoria, stock=stock, stock_minimo=stock_min,
+                pasillo=pasillo, stock=stock, stock_minimo=stock_min,
                 maneja_inventario=maneja_inv, unidad_compra=unidad_compra, frecuencia=frecuencia,
                 comestible=comestible,
                 precio_referencia=precio_a_guardar(a, precio),
@@ -274,12 +272,10 @@ def form_nuevo_articulo(pasillos: list[str]) -> None:
     """Formulario de la ventana corrediza: pensado para su ancho (750 px), de a dos o tres campos por fila."""
     with st.form("form_articulo", clear_on_submit=True, border=False):
         nombre = st.text_input("Nombre *")
-        c1, c2 = st.columns(2)
+        c1, c2, c3 = st.columns(3)
         unidad = c1.selectbox("Unidad", UNIDADES)
         pasillo = selector_pasillo(c2, pasillos, key="pas_nuevo") or ""
-        c3, c4 = st.columns(2)
-        categoria = c3.text_input("Categoría")
-        frecuencia = c4.selectbox("Frecuencia de compra", OPC_FRECUENCIA, format_func=nombre_frecuencia,
+        frecuencia = c3.selectbox("Frecuencia de compra", OPC_FRECUENCIA, format_func=nombre_frecuencia,
                                   index=OPC_FRECUENCIA.index("S"))
         c5, c6, c7 = st.columns(3)
         precio = c5.number_input("Precio ref. (por unidad)", min_value=0.0, step=100.0)
@@ -297,7 +293,7 @@ def form_nuevo_articulo(pasillos: list[str]) -> None:
         if st.form_submit_button("Guardar artículo", type="primary"):
             ejecutar(
                 svc.crear_articulo, familia_id(), nombre, unidad=unidad, pasillo=pasillo,
-                categoria=categoria, precio_referencia=precio or None, stock=stock,
+                precio_referencia=precio or None, stock=stock,
                 stock_minimo=stock_min, maneja_inventario=maneja_inv, unidad_compra=unidad_compra,
                 frecuencia=frecuencia, comestible=comestible,
                 ok=f"Artículo '{svc.nombre_propio(nombre.strip())}' creado.",
