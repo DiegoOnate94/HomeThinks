@@ -6821,22 +6821,115 @@ def guardar_presupuesto(
         raise ServiceError("La subcategoría no existe en esta familia.")
     if sub.categoria.TipoMovimientoId != TIPO_MOVIMIENTO_GASTO_ID:
         raise ServiceError("Solo se pueden presupuestar subcategorías de gasto.")
+    with _transaccion(db):
+        pres = _fijar_tope(db, sub, anio, mes, importe, moneda_id)
+    return pres
+
+
+def _fijar_tope(db: Session, sub: SubCategoria, anio: int, mes: int, importe: Decimal,
+                moneda_id: int = DEFAULT_MONEDA_ID) -> Presupuesto:
+    """Crea o actualiza el tope del mes de `sub` (dentro de una transacción; no confirma)."""
     fam = sub.categoria.FamiliaId
     pres = db.scalars(
         select(Presupuesto).where(Presupuesto.FamiliaId == fam, Presupuesto.SubCategoriaId == sub.SubCategoriaId,
                                   Presupuesto.PresupuestoAnio == anio, Presupuesto.PresupuestoMes == mes)
     ).first()
-    with _transaccion(db):
-        if pres is None:
-            pres = Presupuesto(FamiliaId=fam, CategoriaId=sub.CategoriaId, SubCategoriaId=sub.SubCategoriaId,
-                               PresupuestoAnio=anio, PresupuestoMes=mes)
-            db.add(pres)
-        pres.CategoriaId = sub.CategoriaId
-        pres.MonedaId = moneda_id
-        pres.PresupuestoMonto = importe
-        pres.PresupuestoEstado = "A"
-        db.flush()
+    if pres is None:
+        pres = Presupuesto(FamiliaId=fam, CategoriaId=sub.CategoriaId, SubCategoriaId=sub.SubCategoriaId,
+                           PresupuestoAnio=anio, PresupuestoMes=mes)
+        db.add(pres)
+    pres.CategoriaId = sub.CategoriaId
+    pres.MonedaId = moneda_id
+    pres.PresupuestoMonto = importe
+    pres.PresupuestoEstado = "A"
+    db.flush()
     return pres
+
+
+def _sub_gasto_activa(sub: SubCategoria) -> SubCategoria:
+    if sub.categoria.TipoMovimientoId != TIPO_MOVIMIENTO_GASTO_ID:
+        raise ServiceError("Solo se pueden presupuestar subcategorías de gasto.")
+    if sub.SubCategoriaEstado != "A" or sub.categoria.CategoriaEstado != "A":
+        raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' está inactiva.")
+    return sub
+
+
+def _categoria_gasto(db: Session, familia_id: int, categoria) -> Categoria:
+    """La categoría de gasto activa con ese id, o con ese nombre (sin distinguir mayúsculas); si es un nombre
+    que no existe, la crea (dentro de una transacción)."""
+    if isinstance(categoria, int):
+        cat = _get_categoria(db, familia_id, categoria)
+        if cat.TipoMovimientoId != TIPO_MOVIMIENTO_GASTO_ID or cat.CategoriaEstado != "A":
+            raise ServiceError(f"'{cat.CategoriaNombre}' no es una categoría de gasto activa.")
+        return cat
+    nombre = _texto(categoria, "Categoría", 100, obligatorio=True)
+    for cat in db.scalars(select(Categoria).where(
+            Categoria.FamiliaId == familia_id, Categoria.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID,
+            Categoria.CategoriaEstado == "A")):
+        if cat.CategoriaNombre.casefold() == nombre.casefold():  # casefold: lower() de SQLite no cambia tildes
+            return cat
+    cat = Categoria(FamiliaId=familia_id, TipoMovimientoId=TIPO_MOVIMIENTO_GASTO_ID, CategoriaNombre=nombre,
+                    CategoriaColor=COLOR_DEFECTO, CategoriaEstado="A")
+    db.add(cat)
+    db.flush()
+    return cat
+
+
+def definir_presupuesto(db: Session, familia_id: int, anio: int, mes: int, monto, *,
+                        subcategoria_id: Optional[int] = None, categoria=None,
+                        subcategoria_nueva: Optional[str] = None,
+                        pasillos: Optional[list[str]] = None) -> Presupuesto:
+    """Tope del mes de una subcategoría de gasto, en una sola transacción.
+
+    - Subcategoría existente: `subcategoria_id`.
+    - Nueva: `subcategoria_nueva` dentro de `categoria` (id de una categoría de gasto, o el nombre de una nueva).
+    - `pasillos`: lista completa de los pasillos de la despensa que se cargan a esta subcategoría (None = no
+      cambiarlos). Un pasillo que estaba en otra subcategoría pasa a esta; los que tenía y no vienen se sueltan.
+    """
+    anio, mes = _mes_valido(anio, mes)
+    importe = _dec(monto, "Monto presupuestado").quantize(_Q4)
+    with _transaccion(db):
+        if subcategoria_id is not None:
+            sub = _sub_gasto_activa(_get_subcategoria(db, familia_id, int(subcategoria_id)))
+        else:
+            cat = _categoria_gasto(db, familia_id, categoria)
+            nombre = _texto(subcategoria_nueva, "Subcategoría", 100, obligatorio=True)
+            if any(s.SubCategoriaNombre.casefold() == nombre.casefold() for s in subcategorias_activas(cat)):
+                raise ServiceError(f"'{cat.CategoriaNombre}' ya tiene la subcategoría '{nombre}'. "
+                                   "Elígela en «Subcategoría existente».")
+            sub = SubCategoria(CategoriaId=cat.CategoriaId, SubCategoriaNombre=nombre, SubCategoriaEstado="A")
+            sub.categoria = cat
+            db.add(sub)
+            db.flush()
+        pres = _fijar_tope(db, sub, anio, mes, importe)
+        if pasillos is not None:
+            _fijar_pasillos(db, familia_id, sub, pasillos)
+    return pres
+
+
+def _fijar_pasillos(db: Session, familia_id: int, sub: SubCategoria, pasillos: list[str]) -> None:
+    """Deja exactamente `pasillos` cargándose a `sub` (dentro de una transacción). Solo pasillos que tienen
+    artículos; los que estaban en otra subcategoría se mueven a esta."""
+    existentes = {clave_pasillo(p): p for p in listar_pasillos(db, familia_id)}
+    elegidos = set()
+    for p in pasillos:
+        clave = clave_pasillo(p)
+        if clave not in existentes:
+            raise ServiceError(f"No hay artículos en el pasillo '{p}'.")
+        elegidos.add(clave)
+    filas = {clave_pasillo(f.PasilloNombre): f for f in db.scalars(
+        select(PasilloSubCategoria).where(PasilloSubCategoria.FamiliaId == familia_id))}
+    for clave in elegidos:
+        fila = filas.get(clave)
+        if fila is None:
+            db.add(PasilloSubCategoria(FamiliaId=familia_id, PasilloNombre=existentes[clave],
+                                       SubCategoriaId=sub.SubCategoriaId))
+        elif fila.SubCategoriaId != sub.SubCategoriaId:
+            fila.SubCategoriaId = sub.SubCategoriaId
+    for clave, fila in filas.items():
+        if fila.SubCategoriaId == sub.SubCategoriaId and clave not in elegidos:
+            db.delete(fila)
+    db.flush()
 
 
 def eliminar_presupuesto(db: Session, familia_id: int, presupuesto_id: int) -> None:

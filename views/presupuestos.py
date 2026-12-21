@@ -7,10 +7,42 @@ import streamlit as st
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (MESES, ajuste_inicio_mes, ejecutar, familia_id, mostrar_flash, moneda, num, porcentaje,
-                          rango_periodo)
+from views.common import (MESES, ajuste_inicio_mes, ejecutar, familia_id, icono_html, mostrar_flash, moneda, num,
+                          porcentaje, rango_periodo)
 
 UMBRAL_ALERTA = 85
+AYUDA_PASILLOS = ("Pasillos de Artículos y Despensa cuyo costo se carga a esta subcategoría al cerrar una lista de "
+                  "compras: así esas compras cuentan en este tope. Cada pasillo va a una sola subcategoría; si "
+                  "eliges uno que estaba en otra, se pasa a esta.")
+
+
+def chip_pasillos(pasillos: list[str]) -> str:
+    """Indicador de que la subcategoría recibe gasto de pasillos de la despensa (vacío si no tiene)."""
+    if not pasillos:
+        return ""
+    return (f" <span class='ht-chip ht-chip-gold' title='Recibe el gasto de estos pasillos al cerrar las compras'>"
+            f"{icono_html('signpost')} {escape(', '.join(pasillos))}</span>")
+
+
+def selector_pasillos(db, sub_id, key: str):
+    """Multiselección de pasillos para la subcategoría `sub_id` (None = nueva). Devuelve None si no hay
+    pasillos (no se cambia nada)."""
+    todos = svc.listar_pasillos(db, familia_id())
+    if not todos:
+        st.caption(":material/signpost: Cuando tus artículos tengan pasillo, aquí podrás cargar su gasto a esta "
+                   "subcategoría.")
+        return None
+    actual = {svc.clave_pasillo(p): sub for p, sub in svc.pasillos_presupuesto(db, familia_id())}
+
+    def etiqueta(p: str) -> str:
+        sub = actual.get(svc.clave_pasillo(p))
+        if sub is None or sub.SubCategoriaId == sub_id:
+            return p
+        return f"{p} (hoy en {sub.categoria.CategoriaNombre} › {sub.SubCategoriaNombre})"
+
+    propios = [p for p in todos if (s := actual.get(svc.clave_pasillo(p))) is not None and s.SubCategoriaId == sub_id]
+    return st.multiselect(":material/signpost: Pasillos que se cargan aquí", todos, default=propios,
+                          format_func=etiqueta, key=key, placeholder="Ninguno", help=AYUDA_PASILLOS)
 
 
 def preparar_periodo(db) -> tuple[int, int]:
@@ -52,7 +84,7 @@ def resumen(ejecucion) -> None:
             st.progress(min(pct / 100, 1.0), text=f"{porcentaje(pct)} del presupuesto total consumido")
 
 
-def fila_ejecucion(e) -> bool:
+def fila_ejecucion(e, pasillos: list[str] = ()) -> bool:
     """Dibuja el rubro; devuelve True si se pulsó "Editar" (la ventana se abre después de la lista)."""
     pct = float(e.porcentaje)
     if pct > 100:
@@ -64,8 +96,8 @@ def fila_ejecucion(e) -> bool:
     with st.container(key=f"pre_ejec_{e.presupuesto_id}"):  # en el teléfono, Editar va junto al nombre
         c = st.columns([4, 1.5], vertical_alignment="center")
     with c[0]:
-        st.markdown(f"{icono} **{escape(e.subcategoria_nombre)}** <small>· {escape(e.categoria_nombre)}</small>",
-                    unsafe_allow_html=True)
+        st.markdown(f"{icono} **{escape(e.subcategoria_nombre)}** <small>· {escape(e.categoria_nombre)}</small>"
+                    + chip_pasillos(list(pasillos)), unsafe_allow_html=True)
         st.progress(min(pct / 100, 1.0),
                     text=f"{moneda(e.ejecutado)} de {moneda(e.presupuesto)} · {porcentaje(pct)} · {estado}")
     return c[1].button(":material/edit: Editar", width="stretch", key=f"pre_edit_{e.presupuesto_id}",
@@ -95,9 +127,10 @@ def _contenido_editar(presupuesto_id: int, anio: int, mes: int) -> None:
         with st.form(f"form_pre_edit_{e.presupuesto_id}", border=False):
             nuevo = st.number_input("Monto presupuestado", min_value=0.0, value=num(e.presupuesto), step=10000.0,
                                     format="%.0f")
+            pasillos = selector_pasillos(db, e.subcategoria_id, key=f"pre_edit_pas_{e.presupuesto_id}")
             if st.form_submit_button("Guardar", type="primary"):
-                ejecutar(svc.guardar_presupuesto, e.subcategoria_id, anio, mes, nuevo, familia_id=familia_id(),
-                         ok=f"Presupuesto de '{e.subcategoria_nombre}' actualizado.")
+                ejecutar(svc.definir_presupuesto, familia_id(), anio, mes, nuevo, subcategoria_id=e.subcategoria_id,
+                         pasillos=pasillos, ok=f"Presupuesto de '{e.subcategoria_nombre}' actualizado.")
         st.caption("Quitarlo deja sus gastos del mes fuera del presupuesto (en «Gasto sin presupuesto»).")
         if st.button(":material/delete: Quitar del presupuesto", key=f"pre_del_{e.presupuesto_id}"):
             ejecutar(svc.eliminar_presupuesto, familia_id(), e.presupuesto_id,
@@ -161,23 +194,42 @@ def gasto_fuera(db, anio: int, mes: int) -> None:
 
 
 def form_presupuesto(db, anio: int, mes: int, ejecucion) -> None:
+    """Tope del mes para una subcategoría existente o nueva (con su categoría, también nueva si se escribe), y los
+    pasillos de la despensa que se le cargan. Sin st.form: los campos cambian según «Existente» / «Nueva»."""
     subs = svc.listar_subcategorias(db, familia_id(), "Gasto")
-    if not subs:
-        st.info("No hay subcategorías de gasto. Créalas en Finanzas › Categorías.")
-        return
     actuales = {e.subcategoria_id: e.presupuesto for e in ejecucion}
     por_id = {s.SubCategoriaId: s for s in subs}
-    with st.form("form_presupuesto", clear_on_submit=True, border=False):
+    modos = {"E": "Subcategoría existente", "N": "Nueva subcategoría"}
+    modo = st.segmented_control("Subcategoría", list(modos), format_func=modos.get, key="pre_def_modo",
+                                default="E" if subs else "N", disabled=not subs) or "E"
+    if not subs:
+        modo = "N"
+    sub_id = categoria = sub_nueva = None
+    if modo == "E":
         sub_id = st.selectbox(
-            "Subcategoría", list(por_id),
+            "Subcategoría", list(por_id), key="pre_def_sub", label_visibility="collapsed",
             format_func=lambda i: f"{por_id[i].categoria.CategoriaNombre} › {por_id[i].SubCategoriaNombre}"
             + (f"  (actual {moneda(actuales[i])})" if i in actuales else ""))
-        with st.container(key="pre_def_par2_monto"):  # en el teléfono, monto y botón en una línea
-            monto = st.number_input("Monto del mes", min_value=0.0, step=10000.0, format="%.0f")
-            guardar = st.form_submit_button("Guardar", type="primary")
-        if guardar:
-            ejecutar(svc.guardar_presupuesto, sub_id, anio, mes, monto, familia_id=familia_id(),
-                     ok=f"Presupuesto de '{por_id[sub_id].SubCategoriaNombre}' guardado.")
+    else:
+        cats = {c.CategoriaNombre: c.CategoriaId for c in svc.listar_categorias(db, familia_id(), "Gasto")}
+        with st.container(key="pre_def_par2_nueva"):  # en el teléfono, Categoría | Subcategoría en una línea
+            c = st.columns(2)
+        elegida = c[0].selectbox("Categoría", list(cats), index=None, accept_new_options=True, key="pre_def_cat",
+                                 placeholder="Elige o escribe una nueva",
+                                 help="Una categoría de gasto existente, o escribe el nombre de una nueva y pulsa "
+                                      "Enter. Agrupa subcategorías en los reportes.")
+        categoria = cats.get(elegida, elegida)
+        sub_nueva = c[1].text_input("Nombre de la subcategoría", key="pre_def_sub_nueva",
+                                    placeholder="Ej: Mercado, Aseo")
+    pasillos = selector_pasillos(db, sub_id, key=f"pre_def_pas_{sub_id or 'nueva'}")
+    with st.container(key="pre_def_par2_monto"):  # en el teléfono, monto y botón en una línea
+        monto = st.number_input("Monto del mes", min_value=0.0, step=10000.0, format="%.0f", key="pre_def_monto")
+        guardar = st.button("Guardar", type="primary", key="pre_def_guardar")
+    if guardar:
+        nombre = por_id[sub_id].SubCategoriaNombre if sub_id else (sub_nueva or "").strip()
+        ejecutar(svc.definir_presupuesto, familia_id(), anio, mes, monto, subcategoria_id=sub_id,
+                 categoria=categoria, subcategoria_nueva=sub_nueva, pasillos=pasillos,
+                 ok=f"Presupuesto de '{nombre}' guardado.")
 
 
 def resumen_etiquetas(ejecucion) -> None:
@@ -223,11 +275,12 @@ def render(db) -> None:
                            "Solo cuentan gastos activos; las transferencias no suman.")
                 etiqueta_actual = object()
                 editar = None
+                pasillos = svc.pasillos_por_subcategoria(db, familia_id())
                 for e in ejecucion:  # ya viene ordenada por etiqueta
                     if e.etiqueta_nombre != etiqueta_actual:
                         etiqueta_actual = e.etiqueta_nombre
                         st.markdown(f"**:material/sell: {escape(etiqueta_actual or 'Sin etiqueta').upper()}**")
-                    if fila_ejecucion(e):
+                    if fila_ejecucion(e, pasillos.get(e.subcategoria_id, [])):
                         editar = e
                 if editar is not None:
                     ventana_editar(editar.presupuesto_id, editar.subcategoria_nombre, anio, mes)
