@@ -10,7 +10,7 @@ Settings › Secrets) para que la app la use.
 """
 import sys
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, select
 
 import database
 import models  # noqa: F401  (registra los modelos en Base.metadata)
@@ -45,12 +45,36 @@ def copiar(url_destino: str) -> dict[str, int]:
     copiadas: dict[str, int] = {}
     with origen.connect() as leer, destino.begin() as escribir:
         for tabla in tablas:
-            filas = [dict(f._mapping) for f in leer.execute(select(tabla))]
+            filas = _padres_primero(tabla, [dict(f._mapping) for f in leer.execute(select(tabla))])
             for i in range(0, len(filas), LOTE):
                 escribir.execute(tabla.insert(), filas[i:i + LOTE])
             copiadas[tabla.name] = len(filas)
         ajustar_secuencias(escribir)
     return copiadas
+
+
+def _padres_primero(tabla, filas: list[dict]) -> list[dict]:
+    """Ordena las filas de una tabla que se apunta a sí misma (los bolsillos a su cuenta, una copia a su original):
+    cada fila va después de la que referencia, porque PostgreSQL revisa la clave foránea al insertar."""
+    propias = [(c.name, fk.column.name) for c in tabla.columns for fk in c.foreign_keys if fk.column.table is tabla]
+    if not propias:
+        return filas
+    ordenadas, pendientes = [], filas
+    listas: dict[str, set] = {ref: set() for _, ref in propias}
+    while pendientes:
+        restan = []
+        for f in pendientes:
+            if all(f[col] is None or f[col] == f[ref] or f[col] in listas[ref] for col, ref in propias):
+                ordenadas.append(f)
+                for ref in listas:
+                    listas[ref].add(f[ref])
+            else:
+                restan.append(f)
+        if len(restan) == len(pendientes):
+            raise SystemExit(f"{tabla.name}: hay {len(restan)} filas que apuntan a registros que no existen o se "
+                             "apuntan entre sí. No se copió nada.")
+        pendientes = restan
+    return ordenadas
 
 
 def main() -> None:

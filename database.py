@@ -28,7 +28,8 @@ def crear_motor(url: str):
     if url.startswith("sqlite"):
         return create_engine(url, connect_args={"check_same_thread": False}, echo=False)
     # pool_pre_ping / pool_recycle: los servidores en la nube cierran las conexiones inactivas.
-    return create_engine(url, pool_pre_ping=True, pool_recycle=300, echo=False)
+    # hide_parameters: un error de la BD no escribe los datos del hogar en los registros de la nube.
+    return create_engine(url, pool_pre_ping=True, pool_recycle=300, hide_parameters=True, echo=False)
 
 
 DATABASE_URL = url_base_datos()
