@@ -585,8 +585,9 @@ def aviso_ocultas(n: int, tarjetas: int = 0) -> None:
                    "de otra persona." + (" Sus tarjetas de crédito no se muestran." if tarjetas else ""))
 
 
-def seccion_cuentas(db) -> None:
-    cuentas = svc.listar_cuentas(db, familia_id())
+def seccion_cuentas(db, todas: list) -> None:
+    """`todas`: las cuentas de la familia, también las tarjetas ocultas (solo para contarlas)."""
+    cuentas = svc.sin_tarjetas_ocultas(db, familia_id(), todas)
     monedas = svc.listar_monedas(db)
     por_moneda: dict[int, list] = {}
     visibles = [x for x in cuentas if svc.saldo_visible(x)]  # sin las privadas de otra persona
@@ -607,14 +608,11 @@ def seccion_cuentas(db) -> None:
             c[1].metric("Cupo disponible en tarjetas", fm(sum(num(x.CuentaCupoDisponible) for x in tcr_g)))
             c[2].metric("Deuda en tarjetas",
                         fm(sum(num(x.CuentaCupoTotal) - num(x.CuentaCupoDisponible) for x in tcr_g)))
-        ocultas = [x for x in svc.listar_cuentas(db, familia_id(), incluir_tarjetas_ocultas=True)
-                   if x.CuentaPadreId is None and not svc.saldo_visible(x)]
+        ocultas = [x for x in todas if x.CuentaPadreId is None and not svc.saldo_visible(x)]
         aviso_ocultas(len(ocultas), sum(1 for x in ocultas if x.CuentaTipo == "TCR"))
     raiz = [c for c in cuentas if c.CuentaPadreId is None]  # los bolsillos se muestran dentro de su cuenta
-    compras_tcr: dict[int, tuple[int, float]] = {}
-    for x in svc.listar_compras_tarjeta(db, familia_id()):
-        n, saldo = compras_tcr.get(x.CuentaId, (0, 0.0))
-        compras_tcr[x.CuentaId] = (n + 1, saldo + num(x.CompraTarjetaSaldo))
+    compras_tcr = {i: (n, num(saldo)) for i, (n, saldo) in svc.resumen_compras_tarjetas(db, familia_id()).items()}
+    miembros = svc.listar_miembros(db, familia_id())
     estados = {}
     for t in (x for x in visibles if x.CuentaTipo == "TCR"):
         try:
@@ -632,7 +630,8 @@ def seccion_cuentas(db) -> None:
             cols = st.columns(len(raiz))
         for col, cuenta in zip(cols, raiz):
             with col:
-                tarjeta_cuenta(db, cuenta, raiz, compras_tcr, svc.opciones_titular(db, familia_id(), cuenta),
+                tarjeta_cuenta(db, cuenta, raiz, compras_tcr,
+                               svc.opciones_titular(db, familia_id(), cuenta, miembros=miembros),
                                estados.get(cuenta.CuentaId), monedas, cdts_por_cuenta.get(cuenta.CuentaId, []))
     else:
         st.info("Aún no tienes cuentas. Crea la primera con «Nueva cuenta», arriba.")
@@ -1270,14 +1269,16 @@ def recalcular_cupo(tarjeta, deuda: float, compras: float, cargos: float) -> Non
                         f"disponible {moneda(disponible)}.")
 
 
-def compras_registradas(db, tarjeta, estado, etiquetas: list[str], subcategorias: list) -> None:
+def compras_registradas(tarjeta, compras: list, estado, etiquetas: list[str], subcategorias: list) -> None:
+    """`compras`: todas las de la tarjeta, también las anuladas."""
     with st.container(border=True):
         # Con key: el interruptor toma el ancho de su texto y baja de fila si no cabe (ver styles.py).
         with st.container(key="tcr_hdr"):
             c = st.columns([3, 1.3], vertical_alignment="center")
         c[0].markdown("#### :material/receipt_long: Compras registradas")
         ver_anuladas = c[1].toggle("Ver anuladas", key="fin_ctc_anuladas")
-        compras = svc.listar_compras_tarjeta(db, familia_id(), tarjeta.CuentaId, incluir_anuladas=ver_anuladas)
+        if not ver_anuladas:
+            compras = [x for x in compras if x.CompraTarjetaEstado == "A"]
         if not compras:
             st.caption("Aún no hay compras registradas en esta tarjeta.")
             return
@@ -1298,11 +1299,10 @@ def compras_registradas(db, tarjeta, estado, etiquetas: list[str], subcategorias
 TARJETA_ELEGIDA = "fin_tar_tarjeta"  # selector de tarjeta de la página (lo lee también el encabezado)
 
 
-def seccion_tarjetas(db) -> None:
+def seccion_tarjetas(db, tarjetas: list, hay_ocultas: bool) -> None:
     """Tarjetas de crédito: estado de cuenta arriba y las compras registradas. "Nueva compra" y "Pagar tarjeta"
     están en el encabezado y abren su ventana corrediza."""
-    tarjetas = svc.listar_cuentas(db, familia_id(), tipo="TCR")
-    if len(svc.listar_cuentas(db, familia_id(), tipo="TCR", incluir_tarjetas_ocultas=True)) > len(tarjetas):
+    if hay_ocultas:
         st.caption(":material/lock: No se muestran las tarjetas de crédito privadas de otra persona.")
     if not tarjetas:
         with st.container(border=True):
@@ -1327,10 +1327,10 @@ def seccion_tarjetas(db) -> None:
             st.warning(f"{e} (en 'Mis Cuentas' › Opciones de la tarjeta).")
         if estado:
             resumen_estado(estado)
-        activas = svc.listar_compras_tarjeta(db, familia_id(), tarjeta.CuentaId, incluir_anuladas=False)
-        avisos_tarjeta(tarjeta, [x for x in activas if x.CompraTarjetaEstado == "A"], estado)
+        compras = svc.listar_compras_tarjeta(db, familia_id(), tarjeta.CuentaId, incluir_anuladas=True)
+        avisos_tarjeta(tarjeta, [x for x in compras if x.CompraTarjetaEstado == "A"], estado)
 
-    compras_registradas(db, tarjeta, estado, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
+    compras_registradas(tarjeta, compras, estado, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
                         svc.listar_subcategorias(db, familia_id(), "Gasto"))
 
 
@@ -1377,9 +1377,8 @@ def _contenido_pagar_tarjeta(tarjeta_id: int) -> None:
         form_pagar_tarjeta(db, t, estado)
 
 
-def encabezado_tarjetas(db) -> None:
+def encabezado_tarjetas(todas: list) -> None:
     """Título a la izquierda y, a la derecha, "Nueva compra" y "Pagar tarjeta" para la tarjeta elegida."""
-    todas = svc.listar_cuentas(db, familia_id(), tipo="TCR")
     restaurar_seleccion(TARJETA_ELEGIDA, [t.CuentaId for t in todas])
     tarjetas = [t for t in todas if svc.saldo_visible(t)]
     por_id = {t.CuentaId: t for t in tarjetas}
@@ -1403,9 +1402,11 @@ def encabezado_tarjetas(db) -> None:
 
 
 def render_tarjetas(db) -> None:
-    encabezado_tarjetas(db)
+    todas = svc.listar_cuentas(db, familia_id(), tipo="TCR", incluir_tarjetas_ocultas=True)
+    tarjetas = svc.sin_tarjetas_ocultas(db, familia_id(), todas)
+    encabezado_tarjetas(tarjetas)
     mostrar_flash()
-    seccion_tarjetas(db)
+    seccion_tarjetas(db, tarjetas, hay_ocultas=len(todas) > len(tarjetas))
 
 
 def panel_etiquetas(db, rubros: set[str] = frozenset()) -> None:
@@ -2001,9 +2002,9 @@ def seccion_transacciones(db) -> None:
 # ---------------------------------------------------------------------------
 # Páginas del módulo Finanzas (cada una es una opción del menú lateral)
 # ---------------------------------------------------------------------------
-def encabezado_cuentas(db) -> None:
+def encabezado_cuentas(cuentas: list) -> None:
     """Título a la izquierda y, a la derecha, "Nueva cuenta" y "Ordenar cuentas", que abren su ventana corrediza."""
-    raiz = [x for x in svc.listar_cuentas(db, familia_id()) if x.CuentaPadreId is None]
+    raiz = [x for x in cuentas if x.CuentaPadreId is None]
     with st.container(key="cta_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
@@ -2021,9 +2022,10 @@ def encabezado_cuentas(db) -> None:
 
 
 def render_cuentas(db) -> None:
-    encabezado_cuentas(db)
+    todas = svc.listar_cuentas(db, familia_id(), incluir_tarjetas_ocultas=True)
+    encabezado_cuentas(svc.sin_tarjetas_ocultas(db, familia_id(), todas))
     mostrar_flash()
-    seccion_cuentas(db)
+    seccion_cuentas(db, todas)
 
 
 

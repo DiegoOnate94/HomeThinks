@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from sqlalchemy import and_, case, event, false, func, inspect as sa_inspect, or_, select, true, update
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
                       sembrar_familia)
 from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, Familia, FamiliaInvitacion, FamiliaMiembro, ListaCompra, ListaCompraDetalle, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
@@ -3904,8 +3904,8 @@ def listar_cuentas(db: Session, familia_id: int, incluir_inactivas: bool = False
     si el titular ya no está en la familia."""
     q = (
         select(Cuenta)
-        .options(selectinload(Cuenta.padre), selectinload(Cuenta.bolsillos), selectinload(Cuenta.moneda),
-                 selectinload(Cuenta.titular))
+        .options(joinedload(Cuenta.padre), selectinload(Cuenta.bolsillos), joinedload(Cuenta.moneda),
+                 joinedload(Cuenta.titular))
         .where(Cuenta.FamiliaId == familia_id)
         .order_by(Cuenta.CuentaOrden, Cuenta.CuentaEsPrincipal.desc(), Cuenta.CuentaTipo,
                   func.lower(Cuenta.CuentaNombre))
@@ -3917,9 +3917,7 @@ def listar_cuentas(db: Session, familia_id: int, incluir_inactivas: bool = False
         q = q.where(Cuenta.CuentaTipo == _tipo_cuenta(tipo))
     cuentas = list(db.scalars(q))
     if not incluir_tarjetas_ocultas:
-        # Si el titular ya no está en la familia, el administrador la sigue viendo para quitarle la privacidad.
-        cuentas = [c for c in cuentas if c.CuentaTipo != "TCR" or saldo_visible(c)
-                   or puede_liberar_cuenta(db, familia_id, c)]
+        cuentas = sin_tarjetas_ocultas(db, familia_id, cuentas)
     ids = {c.CuentaId for c in cuentas}
     hijos: dict[int, list[Cuenta]] = {}
     for c in cuentas:
@@ -3932,6 +3930,14 @@ def listar_cuentas(db: Session, familia_id: int, incluir_inactivas: bool = False
         ordenadas.append(c)
         ordenadas.extend(sorted(hijos.get(c.CuentaId, []), key=lambda b: clave_alfabetica(b.CuentaNombre)))
     return ordenadas
+
+
+def sin_tarjetas_ocultas(db: Session, familia_id: int, cuentas: list[Cuenta]) -> list[Cuenta]:
+    """Quita las tarjetas de crédito privadas de otra persona. Con la lista completa
+    (`incluir_tarjetas_ocultas=True`) evita consultar las cuentas dos veces."""
+    # Si el titular ya no está en la familia, el administrador la sigue viendo para quitarle la privacidad.
+    return [c for c in cuentas if c.CuentaTipo != "TCR" or saldo_visible(c)
+            or puede_liberar_cuenta(db, familia_id, c)]
 
 
 CRITERIOS_ORDEN_CUENTA = {
@@ -4146,10 +4152,13 @@ def liberar_cuenta_privada(db: Session, familia_id: int, cuenta_id: int) -> None
         cuenta.CuentaPrivada = False
 
 
-def opciones_titular(db: Session, familia_id: int, cuenta: Optional[Cuenta] = None) -> dict[Optional[int], str]:
+def opciones_titular(db: Session, familia_id: int, cuenta: Optional[Cuenta] = None, *,
+                     miembros: Optional[list[MiembroVista]] = None) -> dict[Optional[int], str]:
     """{UsuarioId | None: texto} para elegir titular. Incluye al titular actual de `cuenta` aunque ya no sea
-    miembro. Si dos personas se llaman igual, se distinguen por su usuario."""
-    personas = {m.usuario_id: (m.nombre, m.user) for m in listar_miembros(db, familia_id)}
+    miembro. Si dos personas se llaman igual, se distinguen por su usuario. Para varias cuentas, pasar
+    `miembros` (`listar_miembros`) para no consultarlos en cada una."""
+    miembros = listar_miembros(db, familia_id) if miembros is None else miembros
+    personas = {m.usuario_id: (m.nombre, m.user) for m in miembros}
     if cuenta is not None and cuenta.titular is not None:
         personas.setdefault(cuenta.CuentaTitularId, (cuenta.titular.UsuarioNombre, cuenta.titular.UsuarioUser))
     nombres = [nombre for nombre, _ in personas.values()]
@@ -6264,10 +6273,10 @@ def listar_compras_tarjeta(db: Session, familia_id: int, cuenta_id: Optional[int
 
     q = (
         select(CompraTarjeta)
-        .options(selectinload(CompraTarjeta.cuenta),
-                 selectinload(CompraTarjeta.movimiento).selectinload(Movimiento.subcategoria)
-                 .selectinload(SubCategoria.categoria),
-                 selectinload(CompraTarjeta.distribucion).selectinload(CompraTarjetaEtiqueta.etiqueta))
+        .options(joinedload(CompraTarjeta.cuenta),
+                 joinedload(CompraTarjeta.movimiento).joinedload(Movimiento.subcategoria)
+                 .joinedload(SubCategoria.categoria),
+                 selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
         .where(CompraTarjeta.FamiliaId == familia_id)
         .order_by(CompraTarjeta.CompraTarjetaFecha.desc(), CompraTarjeta.CompraTarjetaId.desc())
     )
@@ -6278,6 +6287,17 @@ def listar_compras_tarjeta(db: Session, familia_id: int, cuenta_id: Optional[int
     if solo_con_saldo:
         q = q.where(CompraTarjeta.CompraTarjetaSaldo > 0)
     return list(db.scalars(q))
+
+
+def resumen_compras_tarjetas(db: Session, familia_id: int) -> dict[int, tuple[int, Decimal]]:
+    """{CuentaId: (número de compras activas, saldo pendiente)} de las tarjetas de la familia."""
+    from models import CompraTarjeta
+
+    filas = db.execute(
+        select(CompraTarjeta.CuentaId, func.count(), func.coalesce(func.sum(CompraTarjeta.CompraTarjetaSaldo), 0))
+        .where(CompraTarjeta.FamiliaId == familia_id, CompraTarjeta.CompraTarjetaEstado == "A")
+        .group_by(CompraTarjeta.CuentaId)).all()
+    return {cuenta_id: (int(n), Decimal(str(saldo or 0))) for cuenta_id, n, saldo in filas}
 
 
 # ---------------------------------------------------------------------------
@@ -6322,9 +6342,9 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
         de_compras = select(CompraTarjeta.MovimientoId).where(CompraTarjeta.MovimientoId.is_not(None))
         q = (
             select(Movimiento)
-            .options(selectinload(Movimiento.cuenta).selectinload(Cuenta.moneda),
-                     selectinload(Movimiento.cuenta).selectinload(Cuenta.padre),
-                     selectinload(Movimiento.categoria), selectinload(Movimiento.subcategoria))
+            .options(joinedload(Movimiento.cuenta).joinedload(Cuenta.moneda),
+                     joinedload(Movimiento.cuenta).joinedload(Cuenta.padre),
+                     joinedload(Movimiento.categoria), joinedload(Movimiento.subcategoria))
             .where(Movimiento.FamiliaId == familia_id, Movimiento.MovimientoId.not_in(de_compras), filtro)
             .order_by(Movimiento.MovimientoFecha.desc(), Movimiento.MovimientoId.desc())
             .execution_options(populate_existing=True)
@@ -6342,10 +6362,10 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
     if "T" in tipos:
         q = (
             select(Transferencia)
-            .options(selectinload(Transferencia.cuenta_origen).selectinload(Cuenta.padre),
-                     selectinload(Transferencia.cuenta_origen).selectinload(Cuenta.moneda),
-                     selectinload(Transferencia.cuenta_destino).selectinload(Cuenta.padre),
-                     selectinload(Transferencia.cuenta_destino).selectinload(Cuenta.moneda))
+            .options(joinedload(Transferencia.cuenta_origen).joinedload(Cuenta.padre),
+                     joinedload(Transferencia.cuenta_origen).joinedload(Cuenta.moneda),
+                     joinedload(Transferencia.cuenta_destino).joinedload(Cuenta.padre),
+                     joinedload(Transferencia.cuenta_destino).joinedload(Cuenta.moneda))
             .where(Transferencia.FamiliaId == familia_id)
             .order_by(Transferencia.TransferenciaFecha.desc(), Transferencia.TransferenciaId.desc())
             .execution_options(populate_existing=True)
@@ -6365,10 +6385,10 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
     if "C" in tipos:
         q = (
             select(CompraTarjeta)
-            .options(selectinload(CompraTarjeta.cuenta).selectinload(Cuenta.moneda),
-                     selectinload(CompraTarjeta.movimiento).selectinload(Movimiento.subcategoria)
-                     .selectinload(SubCategoria.categoria),
-                     selectinload(CompraTarjeta.distribucion).selectinload(CompraTarjetaEtiqueta.etiqueta))
+            .options(joinedload(CompraTarjeta.cuenta).joinedload(Cuenta.moneda),
+                     joinedload(CompraTarjeta.movimiento).joinedload(Movimiento.subcategoria)
+                     .joinedload(SubCategoria.categoria),
+                     selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
             .where(CompraTarjeta.FamiliaId == familia_id)
             .order_by(CompraTarjeta.CompraTarjetaFecha.desc(), CompraTarjeta.CompraTarjetaId.desc())
             .execution_options(populate_existing=True)
@@ -6576,7 +6596,7 @@ def estado_cuenta_tarjeta(db: Session, familia_id: int, cuenta_id: int,
             abonos[compra_id] = abonos.get(compra_id, _CERO) + Decimal(ap.PagoTarjetaAplicacionMonto)
     compras = db.scalars(select(CompraTarjeta).where(
         CompraTarjeta.CuentaId == cuenta.CuentaId, CompraTarjeta.CompraTarjetaEstado == "A")
-        .options(selectinload(CompraTarjeta.distribucion).selectinload(CompraTarjetaEtiqueta.etiqueta))
+        .options(selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
         .order_by(CompraTarjeta.CompraTarjetaFecha, CompraTarjeta.CompraTarjetaId))
     lineas = []
     for c in compras:
@@ -9443,8 +9463,7 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
         presupuestos=sorted(ejecucion, key=lambda e: -e.porcentaje),
         vencimientos=_vencimientos(
             db, familia_id, hoy, DIAS_VENCIMIENTOS, creditos=lista_creditos, cdts=lista_cdts, prestamos=prestamos,
-            tarjetas=[c for c in todas if c.CuentaTipo == "TCR"
-                      and (saldo_visible(c) or puede_liberar_cuenta(db, familia_id, c))]),
+            tarjetas=sin_tarjetas_ocultas(db, familia_id, [c for c in todas if c.CuentaTipo == "TCR"])),
         bajo_stock=[v.articulo for v in listar_articulos(db, familia_id, solo_bajo_stock=True)],
         por_comprar=listar_por_comprar(db, familia_id),
         listas_pendientes=listar_listas_compra(db, familia_id, estado="P"),
