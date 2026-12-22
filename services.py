@@ -4053,8 +4053,15 @@ def saldo_visible(cuenta: Cuenta) -> bool:
 
 def _ids_cuentas_ocultas(db: Session, familia_id: int) -> list[int]:
     """Cuentas (y bolsillos) privadas de otra persona, también las inactivas, que conservan su historial."""
-    return [c.CuentaId for c in listar_cuentas(db, familia_id, incluir_inactivas=True, incluir_tarjetas_ocultas=True)
-            if not saldo_visible(c)]
+    # Mismo criterio que `saldo_visible`, con una sola consulta: se usa en casi todas las listas y totales.
+    if _sesion_activa is None:
+        return []
+    sesion = _sesion_activa()
+    filas = db.execute(select(Cuenta.CuentaId, Cuenta.CuentaPadreId, Cuenta.CuentaPrivada, Cuenta.CuentaTitularId)
+                       .where(Cuenta.FamiliaId == familia_id)).all()
+    ocultas = {cuenta_id for cuenta_id, padre_id, privada, titular_id in filas
+               if padre_id is None and privada and (sesion is None or titular_id != sesion[0])}
+    return [cuenta_id for cuenta_id, padre_id, _, _ in filas if (padre_id or cuenta_id) in ocultas]
 
 
 def _filtro_movimientos(db: Session, familia_id: int):
@@ -5589,16 +5596,30 @@ def _rango_mes(db: Session, familia_id: int, anio: int, mes: int) -> tuple[date,
 
 def totales_mes(db: Session, familia_id: int, anio: int, mes: int) -> TotalesMes:
     """Ingresos y gastos activos del mes. Las transferencias entre cuentas propias no cuentan."""
-    inicio, fin = _rango_mes(db, familia_id, anio, mes)
+    return totales_meses(db, familia_id, [(anio, mes)])[0]
+
+
+def totales_meses(db: Session, familia_id: int, meses: list[tuple[int, int]],
+                  dia_inicio: Optional[int] = None) -> list[TotalesMes]:
+    """`totales_mes` de varios meses (año, mes), en el mismo orden y con una sola consulta."""
+    if not meses:
+        return []
+    dia_inicio = dia_inicio or dia_inicio_mes(db, familia_id)
+    periodos = [periodo_mes(a, m, dia_inicio) for a, m in meses]
     filas = db.execute(
-        select(Movimiento.TipoMovimientoId, func.coalesce(func.sum(Movimiento.MovimientoMonto), 0))
+        select(Movimiento.MovimientoFecha, Movimiento.TipoMovimientoId,
+               func.coalesce(func.sum(Movimiento.MovimientoMonto), 0))
         .where(Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
                Movimiento.TransferenciaId.is_(None), _filtro_movimientos(db, familia_id),
-               Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin)
-        .group_by(Movimiento.TipoMovimientoId)
+               Movimiento.MovimientoFecha >= min(p.inicio for p in periodos),
+               Movimiento.MovimientoFecha <= max(p.fin for p in periodos))
+        .group_by(Movimiento.MovimientoFecha, Movimiento.TipoMovimientoId)
     ).all()
-    por_tipo = {t: Decimal(str(v or 0)) for t, v in filas}
-    return TotalesMes(por_tipo.get(TIPO_MOVIMIENTO_INGRESO_ID, _CERO), por_tipo.get(TIPO_MOVIMIENTO_GASTO_ID, _CERO))
+
+    def _total(p: PeriodoMes, tipo: int) -> Decimal:
+        return sum((Decimal(str(v or 0)) for f, t, v in filas if t == tipo and p.inicio <= f <= p.fin), _CERO)
+
+    return [TotalesMes(_total(p, TIPO_MOVIMIENTO_INGRESO_ID), _total(p, TIPO_MOVIMIENTO_GASTO_ID)) for p in periodos]
 
 
 # ---------------------------------------------------------------------------
@@ -9284,8 +9305,6 @@ class ResumenInicio:
     presupuestos: list[EjecucionPresupuesto]
     vencimientos: list[Vencimiento]
     # Cocina
-    menu_hoy: list[MenuDia]
-    menu_manana: list[MenuDia]
     bajo_stock: list[Articulo]
     por_comprar: list[Articulo]
     listas_pendientes: list[ListaCompra]
@@ -9324,9 +9343,10 @@ def gastos_por_categoria_mes(db: Session, familia_id: int, anio: int, mes: int) 
     return sorted(res, key=lambda g: -g.total)
 
 
-def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int) -> list[Vencimiento]:
+def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, creditos: list, tarjetas: list[Cuenta],
+                  cdts: list, prestamos: dict[str, list[Prestamo]]) -> list[Vencimiento]:
     """Compromisos vencidos o que vencen en los próximos `dias`: recurrentes, cuotas de crédito,
-    pagos de tarjeta, pagos de CDT y préstamos."""
+    pagos de tarjeta, pagos de CDT y préstamos. Recibe las listas que `resumen_inicio` ya consultó."""
     limite = hoy + timedelta(days=dias)
     res: list[Vencimiento] = []
 
@@ -9337,13 +9357,13 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int) -> list[Ve
                                Decimal(r.MovimientoRecurrenteMonto),
                                r.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID))
 
-    for c in listar_creditos(db, familia_id):
+    for c in creditos:
         q = proxima_cuota_credito(c)
         if q is not None and q.CreditoCuotaFechaVence <= limite:
             res.append(Vencimiento(q.CreditoCuotaFechaVence, "Crédito",
                                    f"{c.CreditoNombre} · cuota {q.CreditoCuotaNumero}", total_cuota_credito(q), False))
 
-    for t in listar_cuentas(db, familia_id, tipo="TCR"):
+    for t in tarjetas:
         if not (t.CuentaDiaCorte and t.CuentaDiaPago):
             continue
         try:
@@ -9354,13 +9374,13 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int) -> list[Ve
             res.append(Vencimiento(estado.fecha_pago, "Tarjeta", f"{t.CuentaNombre} · pago mínimo",
                                    estado.minimo_pendiente if saldo_visible(t) else None, False))
 
-    for cdt in listar_cdts(db, familia_id):
+    for cdt in cdts:
         p = proximo_pago_cdt(cdt)
         if p is not None and p.CDTPagoFecha <= limite:
             res.append(Vencimiento(p.CDTPagoFecha, "CDT", nombre_cdt(cdt), Decimal(p.CDTPagoMontoNeto), True))
 
-    for tipo in (PRESTAMO_OTORGADO, PRESTAMO_RECIBIDO):
-        for p in listar_prestamos(db, familia_id, tipo=tipo):
+    for tipo, lista in prestamos.items():
+        for p in lista:
             pago = proximo_pago_prestamo(p)
             if pago is not None and pago.fecha <= limite:
                 res.append(Vencimiento(pago.fecha, "Préstamo",
@@ -9382,25 +9402,25 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
     ahorro = [c for c in cuentas if c.CuentaTipo == "AHO"]  # incluye bolsillos (cada uno con su saldo)
     tarjetas = [c for c in cuentas if c.CuentaTipo == "TCR"]
 
-    creditos = resumen_creditos(listar_creditos(db, familia_id))
-    cdt = next((r for r in resumen_cdts(listar_cdts(db, familia_id))
+    lista_creditos, lista_cdts = listar_creditos(db, familia_id), listar_cdts(db, familia_id)
+    prestamos = {tipo: listar_prestamos(db, familia_id, tipo=tipo) for tipo in (PRESTAMO_OTORGADO, PRESTAMO_RECIBIDO)}
+    creditos = resumen_creditos(lista_creditos)
+    cdt = next((r for r in resumen_cdts(lista_cdts)
                 if r.moneda is None or r.moneda.MonedaId == DEFAULT_MONEDA_ID), None)
 
     def _saldo_prestamos(tipo: str) -> Decimal:
-        return sum((Decimal(p.PrestamoSaldo) for p in listar_prestamos(db, familia_id, tipo=tipo)
+        return sum((Decimal(p.PrestamoSaldo) for p in prestamos[tipo]
                     if p.MonedaId == DEFAULT_MONEDA_ID), _CERO)
 
-    periodo = periodo_de_fecha(hoy, dia_inicio_mes(db, familia_id))
+    dia_inicio = dia_inicio_mes(db, familia_id)
+    periodo = periodo_de_fecha(hoy, dia_inicio)
     anio, mes = periodo.anio, periodo.mes
-    tendencia = []
-    for i in range(meses_tendencia - 1, -1, -1):
-        a, m = _mes_desplazado(anio, mes, -i)
-        t = totales_mes(db, familia_id, a, m)
-        tendencia.append(MesTotales(a, m, t.ingresos, t.gastos))
-    a_ant, m_ant = _mes_desplazado(anio, mes, -1)
+    # Una sola consulta para la tendencia, el mes en curso y el anterior.
+    meses = [_mes_desplazado(anio, mes, -i) for i in range(max(meses_tendencia, 2) - 1, -1, -1)]
+    totales = totales_meses(db, familia_id, meses, dia_inicio)
+    tendencia = [MesTotales(a, m, t.ingresos, t.gastos) for (a, m), t in zip(meses, totales)][-meses_tendencia:]
 
     ejecucion = obtener_ejecucion_presupuesto(db, familia_id, anio, mes)
-    menu = listar_menu(db, familia_id, hoy, hoy + timedelta(days=1))
 
     return ResumenInicio(
         hoy=hoy,
@@ -9414,16 +9434,17 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
         por_cobrar_prestamos=_saldo_prestamos(PRESTAMO_OTORGADO),
         por_pagar_prestamos=_saldo_prestamos(PRESTAMO_RECIBIDO),
         periodo=periodo,
-        mes=totales_mes(db, familia_id, anio, mes),
-        mes_anterior=totales_mes(db, familia_id, a_ant, m_ant),
+        mes=totales[-1],
+        mes_anterior=totales[-2],
         tendencia=tendencia,
         gastos_categoria=gastos_por_categoria_mes(db, familia_id, anio, mes),
         presupuesto_total=sum((e.presupuesto for e in ejecucion), _CERO),
         presupuesto_ejecutado=sum((e.ejecutado for e in ejecucion), _CERO),
         presupuestos=sorted(ejecucion, key=lambda e: -e.porcentaje),
-        vencimientos=_vencimientos(db, familia_id, hoy, DIAS_VENCIMIENTOS),
-        menu_hoy=[x for x in menu if x.MenuDiaFecha == hoy],
-        menu_manana=[x for x in menu if x.MenuDiaFecha != hoy],
+        vencimientos=_vencimientos(
+            db, familia_id, hoy, DIAS_VENCIMIENTOS, creditos=lista_creditos, cdts=lista_cdts, prestamos=prestamos,
+            tarjetas=[c for c in todas if c.CuentaTipo == "TCR"
+                      and (saldo_visible(c) or puede_liberar_cuenta(db, familia_id, c))]),
         bajo_stock=[v.articulo for v in listar_articulos(db, familia_id, solo_bajo_stock=True)],
         por_comprar=listar_por_comprar(db, familia_id),
         listas_pendientes=listar_listas_compra(db, familia_id, estado="P"),
