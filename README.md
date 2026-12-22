@@ -107,6 +107,35 @@ equipos, instala a mano `~/.homethinks/https/ca.crt` para que el navegador no mu
   puede combinar dos versiones distintas de la base.
 - Si alguna vez haces público el repositorio, quita antes la base del historial.
 
+### Base de datos en la nube (Streamlit Community Cloud)
+
+En Streamlit Community Cloud el disco es temporal: lo que se escribe en `homethinks.db` se pierde cada vez que la
+app se reinicia, se duerme o se actualiza. Para que allí se guarden los datos, la app usa una base externa cuando
+existe la variable `HOMETHINKS_DB_URL` (sin ella, sigue con `homethinks.db`).
+
+1. Crea una base PostgreSQL gratuita, por ejemplo en [Supabase](https://supabase.com) o [Neon](https://neon.tech),
+   y copia su dirección de conexión (`postgresql://usuario:clave@servidor:5432/basedatos`). En Supabase usa la del
+   **Session pooler** (botón *Connect*): la conexión directa es solo IPv6 y Streamlit Cloud no llega a ella.
+2. En tu equipo, instala el driver y copia tus datos a esa base (solo funciona con la base vacía):
+
+   ```powershell
+   python -m pip install "psycopg[binary]"
+   python copiar_base.py "postgresql://usuario:clave@servidor:5432/basedatos"
+   ```
+
+3. En share.streamlit.io › tu app › **Settings › Secrets**, agrega la dirección (y, si aún no está, la clave de las
+   sesiones de 64 caracteres hexadecimales) y guarda; la app se reinicia sola:
+
+   ```toml
+   HOMETHINKS_DB_URL = "postgresql://usuario:clave@servidor:5432/basedatos"
+   HOMETHINKS_SECRETO_SESION = "..."
+   ```
+
+4. Opcional: para que tu equipo use la misma base (y vea lo mismo que la nube), crea la variable de usuario
+   `HOMETHINKS_DB_URL` con esa dirección y reinicia la app. Desde ese momento `homethinks.db` deja de actualizarse.
+
+La dirección lleva la contraseña de la base: no la subas al repositorio ni la compartas.
+
 ## Estructura
 
 | Archivo | Contenido |

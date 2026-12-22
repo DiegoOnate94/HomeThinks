@@ -4,3 +4,4 @@ pandas
 openpyxl
 defusedxml
 segno>=1.6
+psycopg[binary]>=3.1  # solo con HOMETHINKS_DB_URL apuntando a PostgreSQL

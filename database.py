@@ -1,17 +1,39 @@
 """Configuración del motor SQLAlchemy, sesión y semilla inicial de HomeThinks."""
+import os
 from pathlib import Path
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 DB_PATH = Path(__file__).resolve().parent / "homethinks.db"
-DATABASE_URL = f"sqlite:///{DB_PATH.as_posix()}"
+# Base externa (por ejemplo PostgreSQL en Supabase o Neon): su dirección en la variable HOMETHINKS_DB_URL (en
+# Streamlit Community Cloud, desde Settings › Secrets; ahí el disco es temporal y homethinks.db vuelve a la copia de
+# GitHub en cada reinicio). Sin la variable, la app usa homethinks.db.
+VARIABLE_DB_URL = "HOMETHINKS_DB_URL"
 
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    echo=False,
-)
+
+def url_base_datos(url: str | None = None) -> str:
+    """Dirección de la base para SQLAlchemy. `postgres://` y `postgresql://` (como las dan Supabase y Neon) usan
+    el driver psycopg 3 (`psycopg[binary]` de requirements.txt)."""
+    url = (url if url is not None else os.environ.get(VARIABLE_DB_URL, "")).strip()
+    if not url:
+        return f"sqlite:///{DB_PATH.as_posix()}"
+    for prefijo in ("postgres://", "postgresql://"):
+        if url.startswith(prefijo):
+            return "postgresql+psycopg://" + url[len(prefijo):]
+    return url
+
+
+def crear_motor(url: str):
+    if url.startswith("sqlite"):
+        return create_engine(url, connect_args={"check_same_thread": False}, echo=False)
+    # pool_pre_ping / pool_recycle: los servidores en la nube cierran las conexiones inactivas.
+    return create_engine(url, pool_pre_ping=True, pool_recycle=300, echo=False)
+
+
+DATABASE_URL = url_base_datos()
+ES_SQLITE = DATABASE_URL.startswith("sqlite")
+engine = crear_motor(DATABASE_URL)
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
@@ -23,6 +45,8 @@ def revisar_archivo_db() -> None:
     un `git pull` de Streamlit Community Cloud al publicar). Esas conexiones siguen apuntando al archivo anterior:
     leen datos viejos y SQLite rechaza escribir («attempt to write a readonly database»). Llamar en cada ejecución."""
     global _archivo_db
+    if not ES_SQLITE:
+        return
     try:
         info = DB_PATH.stat()
     except FileNotFoundError:
@@ -356,6 +380,26 @@ def _migrar_pasillos(db: Session) -> None:
             db.add(PasilloSubCategoria(FamiliaId=familia, PasilloNombre=pasillo, SubCategoriaId=sub_id))
 
 
+def ajustar_secuencias(conn) -> None:
+    """Solo PostgreSQL: deja la secuencia de cada id autoincremental en el id más alto de su tabla. Hace falta tras
+    insertar filas con el id escrito (la semilla, copiar_base.py): si no, la próxima fila nueva chocaría con ellas."""
+    from sqlalchemy import func
+
+    if conn.dialect.name != "postgresql":
+        return
+    for tabla in Base.metadata.sorted_tables:
+        pk = list(tabla.primary_key.columns)
+        if len(pk) != 1 or pk[0].autoincrement not in (True, "auto"):
+            continue
+        col = pk[0]
+        secuencia = conn.execute(select(func.pg_get_serial_sequence(f'"{tabla.name}"', col.name))).scalar()
+        if secuencia is None:
+            continue
+        maximo = conn.execute(select(func.max(col))).scalar()
+        # Con la tabla vacía: setval(1, false), así la primera fila nueva recibe el id 1.
+        conn.execute(select(func.setval(secuencia, maximo or 1, maximo is not None)))
+
+
 def init_db() -> None:
     """Crea todas las tablas (si no existen) e inserta los datos semilla."""
     import models  # noqa: F401  (registra los modelos en Base.metadata)
@@ -382,8 +426,11 @@ def init_db() -> None:
         except Exception:
             db.rollback()
             raise
+    if not ES_SQLITE:
+        with engine.begin() as conn:
+            ajustar_secuencias(conn)
 
 
 if __name__ == "__main__":
     init_db()
-    print(f"Base de datos inicializada en {DB_PATH}")
+    print(f"Base de datos inicializada en {DB_PATH if ES_SQLITE else engine.url.render_as_string(hide_password=True)}")
