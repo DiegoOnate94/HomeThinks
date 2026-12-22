@@ -1114,8 +1114,113 @@ div:has(> [role="dialog"] [class*="st-key-cdt_drawer_"]),
 div:has(> [role="dialog"] [class*="st-key-hog_drawer_"]),
 div:has(> [role="dialog"] [class*="st-key-mic_drawer_"]),
 div:has(> [role="dialog"] [class*="st-key-cal_drawer_"]),
-div:has(> [role="dialog"] [class*="st-key-usr_drawer_"]) {
+div:has(> [role="dialog"] [class*="st-key-usr_drawer_"]),
+div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   background-color: var(--pure-white) !important;
+}
+/* ---------- Dashboard, primera fila: menú de los próximos días y calendario con clic ---------- */
+.ht-ini-dia {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: var(--subtitle-color);
+  margin-top: 0.35rem;
+}
+.ht-ini-sin {
+  font-size: 0.85rem;
+  color: var(--steel-mist);
+  padding: 0.15rem 0 0.25rem;
+}
+.st-key-ini_menu {
+  gap: 0.35rem !important;
+}
+.st-key-ini_menu [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0 !important;
+}
+/* Cada comida es un botón: texto a la izquierda, como una fila de lista */
+.st-key-ini_menu button {
+  justify-content: flex-start !important;
+  text-align: left;
+  min-height: 2.4rem;
+}
+.st-key-ini_menu button > div {
+  justify-content: flex-start !important;
+}
+.st-key-ini_menu button p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Comida ya preparada: texto secundario y el ícono en verde */
+[class*="st-key-ini_hecha_"] button {
+  color: var(--subtitle-color) !important;
+  background-color: var(--antique-white) !important;
+  border-color: var(--border) !important;
+}
+[class*="st-key-ini_hecha_"] button [data-testid="stIconMaterial"] {
+  color: var(--green) !important;
+}
+/* Calendario del Dashboard: 7 columnas en todo ancho, un botón redondo por día */
+.st-key-ini_cal_grid {
+  gap: 0.15rem !important;
+}
+.st-key-ini_cal_grid [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+  gap: 0.2rem !important;
+}
+.st-key-ini_cal_grid [data-testid="stColumn"] {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+.st-key-ini_cal_grid [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0 !important;
+}
+[class*="st-key-ini_cd_"] {
+  align-items: center;
+  gap: 0 !important;
+}
+[class*="st-key-ini_cd_"] button {
+  width: 2.3rem !important;
+  height: 2.3rem;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 auto;
+  border-radius: 50% !important;
+  color: var(--slate-charcoal) !important;
+  justify-content: center;
+  position: relative;
+}
+[class*="st-key-ini_cd_"][class*="_hoy"] button {
+  background-color: var(--slate-charcoal) !important;
+  color: var(--pure-white) !important;
+}
+[class*="st-key-ini_cd_"][class*="_hoy"] button p {
+  font-weight: 600;
+}
+:is([class*="st-key-ini_cd_"][class*="_ev"], [class*="st-key-ini_cd_"][class*="_no"]) button p {
+  font-weight: 700;
+}
+/* Punto debajo del número: azul si hay un evento, dorado si solo hay notas */
+:is([class*="st-key-ini_cd_"][class*="_ev"], [class*="st-key-ini_cd_"][class*="_no"]) button::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background-color: var(--muted-gold);
+}
+[class*="st-key-ini_cd_"][class*="_ev"] button::after {
+  background-color: var(--blue);
+}
+@media (hover: hover) and (pointer: fine) {
+  [class*="st-key-ini_cd_"]:not([class*="_hoy"]) button:hover {
+    background-color: rgba(191, 161, 129, 0.18) !important;
+  }
 }
 /* ---------- Artículos y Despensa ----------
    Encabezado (también los del Recetario, el Planificador, las Listas de Compras, Mis Cuentas, Transacciones,

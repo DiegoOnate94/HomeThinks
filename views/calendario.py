@@ -18,6 +18,7 @@ COLOR_TIPO = {"E": styles.AZUL, "N": styles.MUTED_GOLD}
 MAX_EN_CELDA = 2
 MAX_PUNTOS = 3  # puntos por día en el teléfono
 K_DIA, K_MES = "cal_dia", "cal_mes"
+ABRIR_NUEVA = "cal_abrir_nueva"  # el Dashboard lo pone para abrir «Nueva nota o evento» en K_DIA al llegar
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +296,8 @@ def render(db) -> None:
     lectura = solo_lectura(db)
     encabezado(dia, lectura)
     mostrar_flash()
+    if st.session_state.pop(ABRIR_NUEVA, False) and not lectura:
+        ventana_nueva(dia)
 
     ultimo = calendar.monthrange(mes.year, mes.month)[1]
     notas = svc.listar_calendario(db, familia_id(), mes, mes.replace(day=ultimo))
@@ -311,33 +314,3 @@ def render(db) -> None:
         st.caption(f"{MESES[mes.month - 1]}: {plural(eventos, 'evento')} · {plural(len(notas) - eventos, 'nota')}.")
     with der:
         _panel_dia(dia, hoy, notas_dia, lectura)
-
-
-# ---------------------------------------------------------------------------
-# Tarjeta del Dashboard
-# ---------------------------------------------------------------------------
-def mini_calendario_html(mes: date, hoy: date, dias_con: dict[date, list]) -> str:
-    """Mes en HTML (solo lectura): hoy resaltado y un punto por cada día con notas o eventos."""
-    cab = "".join(f"<th>{d[:2]}</th>" for d in DIAS)
-    filas = []
-    for semana in calendar.Calendar(firstweekday=0).monthdatescalendar(mes.year, mes.month):
-        celdas = []
-        for d in semana:
-            if d.month != mes.month:
-                celdas.append("<td></td>")
-                continue
-            clases = []
-            if d == hoy:
-                clases.append("ht-mini-hoy")
-            notas = dias_con.get(d, [])
-            punto = ""
-            if notas:
-                clases.append("ht-mini-con")
-                # El primero en importancia: un evento si lo hay; con su color propio, si tiene.
-                n0 = next((n for n in notas if n.CalendarioNotaTipo == "E"), notas[0])
-                punto = f"<i class='{CLASE_TIPO[n0.CalendarioNotaTipo]}'{_estilo_punto(n0)}></i>"
-            titulo = escape(", ".join(n.CalendarioNotaTitulo for n in notas))
-            celdas.append(f"<td class='{' '.join(clases)}' title='{titulo}'><span>{d.day}</span>{punto}</td>")
-        filas.append(f"<tr>{''.join(celdas)}</tr>")
-    return (f"<div class='ht-mini-cal'><div class='ht-cal-mes'>{MESES[mes.month - 1]} {mes.year}</div>"
-            f"<table><thead><tr>{cab}</tr></thead><tbody>{''.join(filas)}</tbody></table></div>")
