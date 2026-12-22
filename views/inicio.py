@@ -11,9 +11,9 @@ import services as svc
 import styles
 from database import SessionLocal
 from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga, fila_nota_html
-from views.common import (MESES, ajuste_inicio_mes, familia_id, icono_html, moneda, mostrar_flash, navegar, num, plural,
+from views.common import (MESES, ajuste_inicio_mes, color_ui, familia_id, icono_html, moneda, mostrar_flash, navegar, num, plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
-from views.menu import CLAVE_RANGO, desmarcar_comida, preparar_comida
+from views.menu import CLAVE_RANGO, MOMENTOS_GRILLA, desmarcar_comida, preparar_comida
 
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 ICONO_VENCIMIENTO = {"Recurrente": "event_repeat", "Crédito": "request_quote", "Tarjeta": "credit_card",
@@ -340,12 +340,6 @@ def _ir_calendario(d: date, nueva: bool = False) -> None:
     navegar(*IR["calendario"])
 
 
-def _nombre_dia(d: date, hoy: date) -> str:
-    rel = {0: "Hoy", 1: "Mañana"}.get((d - hoy).days)
-    base = f"{DIAS[d.weekday()]} {d.day}"
-    return f"{rel} · {base}" if rel else base
-
-
 @st.dialog("Comida del menú", width="small", icon=":material/restaurant:")
 def _ventana_comida(menu_id: int, fecha: date, momento: str, receta: str, comensales: int, preparado: bool,
                     lectura: bool) -> None:
@@ -386,31 +380,46 @@ def _ventana_dia(d: date, lectura: bool) -> None:
 
 
 def _menu_dias(db, hoy: date, lectura: bool) -> None:
-    """Comidas de hoy y los días siguientes; cada una abre su ventana (preparar o ir al planificador)."""
-    hasta = hoy + timedelta(days=DIAS_MENU - 1)
+    """Hoy y los días siguientes en grilla días × momentos, como la «Vista de la semana» del Planificador
+    (views/menu.py, grilla_semana). Cada comida es un botón que abre su ventana (preparar o ir al planificador)."""
+    dias = [hoy + timedelta(days=i) for i in range(DIAS_MENU)]
     por_dia: dict[date, list] = {}
-    for m in svc.listar_menu(db, familia_id(), hoy, hasta):
+    comidas = svc.listar_menu(db, familia_id(), dias[0], dias[-1])
+    for m in comidas:
         por_dia.setdefault(m.MenuDiaFecha, []).append(m)
+    momentos = MOMENTOS_GRILLA + (["S"] if any(m.MenuMomento == "S" for m in comidas) else [])
+    # Borde izquierdo del color de cada receta, como .ht-comida en la grilla del Planificador.
+    st.html("<style>" + "".join(
+        f"[class*='st-key-ini_{'hecha' if m.MenuDiaPreparado else 'comida'}_{m.MenuDiaId}'] button"
+        f"{{border-left-color:{escape(color_ui(m.receta.RecetaColorUI))} !important}}" for m in comidas) + "</style>")
     elegida = None
+    anchos = [1.35] + [1] * DIAS_MENU
     with st.container(border=True):
         _titulo(f"Menú · próximos {DIAS_MENU} días")
-        with st.container(key="ini_menu"):
-            for i in range(DIAS_MENU):
-                d = hoy + timedelta(days=i)
-                st.markdown(f"<div class='ht-ini-dia'>{escape(_nombre_dia(d, hoy))}</div>", unsafe_allow_html=True)
-                comidas = por_dia.get(d, [])
-                if not comidas:
-                    st.markdown("<div class='ht-ini-sin'>Sin comidas planificadas</div>", unsafe_allow_html=True)
-                for m in comidas:
-                    # task_alt (no check_circle): un botón con check_circle se pinta de dorado, como una acción.
-                    icono = "task_alt" if m.MenuDiaPreparado else ICONO_MOMENTO.get(m.MenuMomento, "restaurant")
-                    clave = f"ini_hecha_{m.MenuDiaId}" if m.MenuDiaPreparado else f"ini_comida_{m.MenuDiaId}"
-                    with st.container(key=clave):
-                        momento = svc.MOMENTOS.get(m.MenuMomento, m.MenuMomento)
-                        if st.button(f":material/{icono}: {momento} · {m.receta.RecetaNombre}", key=f"{clave}_b",
-                                     width="stretch",
-                                     help="Preparada" if m.MenuDiaPreparado else "Pendiente de preparar"):
-                            elegida = m
+        # ini_semana: en el teléfono la grilla se desplaza de lado, con el momento fijo (styles.py).
+        with st.container(key="ini_semana"):
+            cab = st.columns(anchos, gap="small")
+            for col, d in zip(cab[1:], dias):
+                clase = "ht-ini-th ht-hoy" if d == hoy else "ht-ini-th"
+                col.markdown(f"<div class='{clase}'>{DIAS[d.weekday()][:3]} {d.day}</div>", unsafe_allow_html=True)
+            for mo in momentos:
+                cols = st.columns(anchos, gap="small")
+                cols[0].markdown(f"<div class='ht-ini-momento'>{icono_html(ICONO_MOMENTO.get(mo, 'restaurant'))} "
+                                 f"{escape(svc.MOMENTOS.get(mo, mo))}</div>", unsafe_allow_html=True)
+                for col, d in zip(cols[1:], dias):
+                    del_momento = [m for m in por_dia.get(d, []) if m.MenuMomento == mo]
+                    if not del_momento:
+                        col.markdown("<div class='ht-ini-vacio'>—</div>", unsafe_allow_html=True)
+                    for m in del_momento:
+                        clave = f"ini_hecha_{m.MenuDiaId}" if m.MenuDiaPreparado else f"ini_comida_{m.MenuDiaId}"
+                        ayuda = (f"{m.receta.RecetaNombre} · {plural(m.MenuComensales, 'comensal', 'comensales')}"
+                                 + (" · preparada" if m.MenuDiaPreparado else ""))
+                        with col.container(key=clave):
+                            if st.button(m.receta.RecetaNombre, key=f"{clave}_b", type="tertiary", width="stretch",
+                                         help=ayuda):
+                                elegida = m
+        if not comidas:
+            st.caption("No hay comidas planificadas en estos días.")
         st.button(":material/calendar_month: Planificar menú", key="ini_ir_menu", width="stretch",
                   on_click=_ir_menu, args=(hoy,))
     if elegida is not None:
@@ -427,7 +436,7 @@ def _calendario(db, hoy: date, lectura: bool) -> None:
         dias_con.setdefault(n.CalendarioNotaFecha, []).append(n)
     elegido = None
     with st.container(border=True):
-        _titulo(f"Calendario · {MESES[mes.month - 1]} {mes.year}")
+        _titulo(f"{MESES[mes.month - 1]} {mes.year}")
         # ini_cal_grid: 7 columnas también en el teléfono; hoy resaltado y un punto en los días con notas
         # (sufijos _hoy, _ev = con evento, _no = solo notas; ver styles.py).
         with st.container(key="ini_cal_grid"):
@@ -471,7 +480,7 @@ def render(db) -> None:
 
     # Primera fila: menú de los próximos días y calendario (en el teléfono se apilan).
     lectura = solo_lectura(db)
-    c = st.columns(2)
+    c = st.columns([3, 2])
     with c[0], seccion_segura("el menú", db):
         _menu_dias(db, r.hoy, lectura)
     with c[1], seccion_segura("el calendario", db):

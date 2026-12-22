@@ -1119,6 +1119,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   background-color: var(--pure-white) !important;
 }
 /* ---------- Dashboard, primera fila: menú de los próximos días y calendario con clic ---------- */
+/* Subtítulo dentro de las tarjetas de la primera fila («Próximos 14 días») */
 .ht-ini-dia {
   font-size: 0.7rem;
   font-weight: 700;
@@ -1127,39 +1128,91 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   color: var(--subtitle-color);
   margin-top: 0.35rem;
 }
-.ht-ini-sin {
-  font-size: 0.85rem;
-  color: var(--steel-mist);
-  padding: 0.15rem 0 0.25rem;
+/* Menú de los próximos días: grilla días × momentos como .ht-semana del Planificador, con botones */
+.st-key-ini_semana {
+  gap: 0 !important;
+  overflow-x: auto;
 }
-.st-key-ini_menu {
-  gap: 0.35rem !important;
+.st-key-ini_semana [data-testid="stHorizontalBlock"] {
+  flex-wrap: nowrap !important;
+  gap: 0.3rem !important;
+  border-bottom: 1px solid var(--border);
+  padding: 0.25rem 0;
 }
-.st-key-ini_menu [data-testid="stMarkdownContainer"] {
+.st-key-ini_semana [data-testid="stColumn"] {
+  min-width: 0 !important;
+  gap: 0.15rem !important;
+}
+.st-key-ini_semana [data-testid="stColumn"]:first-child {
+  flex: 0 0 5.75rem !important;
+}
+.st-key-ini_semana [data-testid="stMarkdownContainer"] {
   margin-bottom: 0 !important;
 }
-/* Cada comida es un botón: texto a la izquierda, como una fila de lista */
-.st-key-ini_menu button {
-  justify-content: flex-start !important;
-  text-align: left;
-  min-height: 2.4rem;
+.ht-ini-th {
+  font-weight: 700;
+  font-size: 0.7rem;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--label-color);
+  padding: 0.1rem 0;
 }
-.st-key-ini_menu button > div {
-  justify-content: flex-start !important;
+.ht-ini-th.ht-hoy {
+  color: var(--slate-charcoal);
+  border-bottom: 2px solid var(--muted-gold);
 }
-.st-key-ini_menu button p {
+.ht-ini-momento {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--subtitle-color);
+  white-space: nowrap;
+  padding-top: 2px;
+}
+.ht-ini-vacio {
+  font-size: 0.8rem;
+  color: var(--steel-mist);
+  padding: 2px 6px;
+}
+:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button {
+  justify-content: flex-start !important;
+  min-height: 0 !important;
+  padding: 2px 6px !important;
+  border: none !important;
+  border-left: 4px solid var(--muted-gold) !important;
+  border-radius: 4px !important;
+  color: var(--slate-charcoal) !important;
+}
+:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button > div {
+  justify-content: flex-start !important;
+  min-width: 0;
+}
+:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button p {
+  font-size: 0.8rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Comida ya preparada: texto secundario y el ícono en verde */
 [class*="st-key-ini_hecha_"] button {
-  color: var(--subtitle-color) !important;
-  background-color: var(--antique-white) !important;
-  border-color: var(--border) !important;
+  opacity: 0.55;
 }
-[class*="st-key-ini_hecha_"] button [data-testid="stIconMaterial"] {
-  color: var(--green) !important;
+[class*="st-key-ini_hecha_"] button p {
+  text-decoration: line-through;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button:hover {
+    background-color: rgba(191, 161, 129, 0.18) !important;
+  }
+}
+/* Cada día conserva un ancho mínimo (como la grilla del Planificador): si la tarjeta es angosta, la grilla se
+   desplaza de lado y el momento queda fijo */
+.st-key-ini_semana [data-testid="stHorizontalBlock"] {
+  min-width: 31rem;
+}
+.st-key-ini_semana [data-testid="stColumn"]:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background-color: var(--pure-white);
 }
 /* Calendario del Dashboard: 7 columnas en todo ancho, un botón redondo por día */
 .st-key-ini_cal_grid {
@@ -1167,7 +1220,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 }
 .st-key-ini_cal_grid [data-testid="stHorizontalBlock"] {
   flex-wrap: nowrap !important;
-  gap: 0.2rem !important;
+  gap: 0.1rem !important;
 }
 .st-key-ini_cal_grid [data-testid="stColumn"] {
   flex: 1 1 0 !important;
@@ -1177,13 +1230,19 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .st-key-ini_cal_grid [data-testid="stMarkdownContainer"] {
   margin-bottom: 0 !important;
 }
+.st-key-ini_cal_grid .ht-cal-cab {
+  white-space: nowrap;
+  letter-spacing: 0;
+  text-align: center;
+}
 [class*="st-key-ini_cd_"] {
   align-items: center;
   gap: 0 !important;
 }
 [class*="st-key-ini_cd_"] button {
-  width: 2.3rem !important;
-  height: 2.3rem;
+  width: 2.1rem !important;
+  max-width: 100%;
+  height: 2.1rem;
   min-height: 0 !important;
   padding: 0 !important;
   margin: 0 auto;
