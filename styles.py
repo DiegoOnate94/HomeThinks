@@ -69,6 +69,9 @@ _RAW_CSS = """
   --input-bg: #F8F7F4;
   --sidebar-text: #E2E8F0;
   --sidebar-hover: #334155;
+  --marco: 12px;         /* borde azul alrededor de la hoja de contenido (sin él en el inicio de sesión) */
+  --ancho-menu: 272px;
+  --ancho-tira: 72px;    /* menú contraído */
   --label-color: rgba(30, 41, 59, 0.7);  /* 0.7 ≈ 5.3:1 sobre blanco (WCAG AA para texto pequeño) */
   --card-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
   --card-border: 1px solid #E2E8F0;
@@ -302,21 +305,77 @@ button:disabled {
   opacity: 0.5;
 }
 
+/* ---------- Marco y hoja ----------
+   Con sesión iniciada (hay menú lateral) el azul envuelve toda la ventana y el contenido va en una hoja
+   redondeada. El inicio de sesión no tiene menú y conserva su fondo claro. */
+.stApp:has([data-testid="stSidebar"]),
+.stApp:has([data-testid="stSidebar"]) [data-testid="stAppViewContainer"] {
+  background-color: var(--slate-charcoal);
+}
+.stApp:has([data-testid="stSidebar"]) div:has(> [data-testid="stMain"]) {
+  box-sizing: border-box;
+  padding: var(--marco) var(--marco) var(--marco) 0;
+}
+.stApp:has([data-testid="stSidebar"]) [data-testid="stMain"] {
+  border-radius: 20px;
+}
+@media screen {
+  .stApp:has([data-testid="stSidebar"]) [data-testid="stMain"] {
+    height: calc(100dvh - 2 * var(--marco));
+  }
+}
+.stApp:has([data-testid="stSidebar"]) [data-testid="stHeader"] {
+  top: var(--marco);
+  right: var(--marco);
+  left: 0;
+  width: auto;
+  border-radius: 20px 20px 0 0;
+}
+@media (max-width: 768px) {
+  :root {
+    --marco: 8px;
+  }
+  /* Aquí Streamlit pone stMain en absolute, a todo el ancho de la ventana (el menú abierto va encima) */
+  .stApp:has([data-testid="stSidebar"]) div:has(> [data-testid="stMain"]) {
+    padding: 0;
+  }
+  .stApp:has([data-testid="stSidebar"]) [data-testid="stMain"] {
+    inset: var(--marco);
+    width: auto;
+  }
+  .stApp:has([data-testid="stSidebar"]) [data-testid="stHeader"] {
+    left: var(--marco);
+  }
+}
+
 /* ---------- Sidebar ---------- */
 [data-testid="stSidebar"] {
   background-color: var(--slate-charcoal);
+  border: none !important;
+  box-shadow: none !important;
 }
-/* Ancho fijo solo cuando está expandido: al minimizarlo no debe reservar espacio (el contenido ocupa todo). */
 [data-testid="stSidebar"]:not([data-collapsed="true"]) {
-  width: 300px !important;
-  min-width: 300px !important;
-  max-width: 300px !important;
+  width: var(--ancho-menu) !important;
+  min-width: var(--ancho-menu) !important;
+  max-width: var(--ancho-menu) !important;
 }
-[data-testid="stSidebar"][data-collapsed="true"] {
-  width: 0 !important;
-  min-width: 0 !important;
-  max-width: 0 !important;
-  overflow: hidden;
+/* Contraído: en pantallas angostas no ocupa espacio; desde 769 px queda la tira de íconos (ver «Tira») */
+@media (max-width: 768px) {
+  [data-testid="stSidebar"]:not([data-collapsed="true"]) {
+    width: 300px !important;
+    min-width: 300px !important;
+    max-width: 300px !important;
+  }
+  [data-testid="stSidebar"][data-collapsed="true"] {
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    overflow: hidden;
+  }
+}
+/* El ancho es fijo: sin la manija para cambiarlo */
+[data-testid="stSidebarResizeHandle"] {
+  display: none;
 }
 [data-testid="stSidebar"] * {
   color: var(--sidebar-text);
@@ -324,14 +383,19 @@ button:disabled {
 [data-testid="stSidebar"] hr {
   border-color: var(--sidebar-hover);
 }
-[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] svg {
-  color: var(--sidebar-text) !important;
+[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] {
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
 }
 
 /* ---------- Sidebar a toda la altura: marca arriba, menú en medio y perfil abajo ----------
    El panel no se desplaza: solo lo hace el menú (sb_menu en app.py), entre la marca y el pie, así el pie
    nunca tapa las opciones de un grupo abierto. min-height: 0 deja que la columna se encoja al alto de la ventana. */
 [data-testid="stSidebarContent"] {
+  /* No se desplaza: sin espacio reservado a los lados para la barra de scroll */
+  scrollbar-gutter: auto !important;
+  padding: 0 !important;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -341,8 +405,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  /* Margen lateral corto: "Categorías y Etiquetas" en negrita (ítem activo) no cabía en la píldora */
-  padding: 0 0.5rem;
+  padding: 0 14px;
 }
 [data-testid="stSidebarUserContent"] > div {
   flex: 1;
@@ -373,30 +436,30 @@ button:disabled {
 }
 .st-key-sb_pie {
   gap: 0 !important;
-  padding: 0.75rem 0 1.5rem 0;
+  padding: 0.6rem 0 var(--marco) 0;
   border-top: 1px solid var(--sidebar-hover);
   background-color: var(--slate-charcoal);
   pointer-events: auto;
 }
 
 /* ---------- Marca del sidebar ----------
-   Queda fija arriba: al abrir grupos o bajar por el menú solo se mueven las opciones. La franja del botón de
-   cerrar también es fija y no se encoge (flex-shrink); si no, la marca subiría al abrir un grupo. */
+   Arriba del todo. La franja de Streamlit con el botón de cerrar no ocupa espacio: va encima, a la derecha. */
 [data-testid="stSidebarHeader"] {
-  position: sticky;
-  top: 0;
+  position: absolute;
+  top: 1.1rem;
+  right: 0.5rem;
   z-index: 3;
-  flex-shrink: 0;
-  box-sizing: border-box;
-  height: 4.75rem;
-  margin-bottom: 0;
-  padding-bottom: 1rem;
-  background-color: var(--slate-charcoal);
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+[data-testid="stSidebarHeader"] [data-testid="stLogoSpacer"] {
+  display: none;
 }
 [data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_marca) {
-  position: sticky;
-  top: 4.75rem;  /* alto de stSidebarHeader */
-  z-index: 2;
+  flex-shrink: 0;
 }
 /* Todo el bloque de la marca lleva al Dashboard: el botón «Ir al inicio» lo cubre sin verse */
 .st-key-sb_marca {
@@ -430,6 +493,9 @@ button:disabled {
 .ht-brand-logo {
   transition: opacity 0.15s var(--ease-out);
 }
+.st-key-sb_marca [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0;  /* el -1rem de Streamlit montaba la primera opción sobre el separador */
+}
 .st-key-sb_marca:active .ht-brand-logo {
   opacity: 0.75;
 }
@@ -438,24 +504,15 @@ button:disabled {
     opacity: 0.85;
   }
 }
-/* «Inicio» es una opción directa, sin grupo: mismo espacio arriba que los grupos */
 .st-key-sb_inicio {
-  margin-top: 1rem;
-}
-/* Sin seleccionar se ve como el título de un grupo (dorado, en negrita), no como una opción interna */
-.st-key-sb_inicio [data-testid="stRadioOption"]:not(:has(input:checked)):not([data-selected="true"]) p,
-.st-key-sb_inicio [data-testid="stRadioOption"]:not(:has(input:checked)):not([data-selected="true"]) p span[role="img"] {
-  color: var(--muted-gold) !important;
-}
-.st-key-sb_inicio [data-testid="stRadioOption"] p {
-  font-weight: 600 !important;
+  margin-top: 0.75rem;
 }
 .ht-brand {
   background-color: var(--slate-charcoal);
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0 0 1.5rem 0;
+  padding: 1.25rem 0 1rem 0.35rem;
   border-bottom: 1px solid var(--sidebar-hover);
 }
 .ht-brand-logo {
@@ -482,79 +539,113 @@ button:disabled {
   margin-top: 0.35rem;
 }
 
-/* ---------- Navegación: un st.radio por módulo, como menú de enlaces ---------- */
+/* ---------- Navegación: un st.radio por módulo, como menú de enlaces ----------
+   El nombre de cada opción va en negrita de Markdown (strong, _etiqueta_menu en app.py): así el CSS lo separa
+   del ícono y, con el menú contraído, lo muestra como tooltip. */
+/* Título del grupo: un details propio (render_sidebar_group) que abre y cierra los enlaces de su contenedor sin
+   volver a ejecutar la app. El nombre va en strong: con el menú contraído es el tooltip del ícono. */
 .ht-nav-group {
-  font-family: 'Inter', sans-serif;
-  font-size: 0.7rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1.8px;
+  margin-top: 0.35rem;
+}
+.ht-nav-group summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 2.5rem;
+  padding: 0.25rem 0.85rem;
+  border-radius: 10px;
   color: var(--muted-gold) !important;
-  margin: 1.75rem 0 0.5rem 0.25rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+.ht-nav-group summary::-webkit-details-marker {
+  display: none;
+}
+[data-testid="stSidebar"] .ht-nav-group summary strong {
+  color: var(--muted-gold);
+  font-weight: 600;
+}
+.ht-nav-group summary span {
+  flex: none;
+  color: var(--muted-gold) !important;
+  font-family: "Material Symbols Rounded";
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 1;
+}
+.ht-nav-group summary::after {
+  content: "expand_more";
+  margin-left: auto;
+  font-family: "Material Symbols Rounded";
+  font-size: 1.2rem;
+  font-weight: 400;
+  line-height: 1;
+  transition: transform 0.18s var(--ease-out);
+}
+.ht-nav-group[open] summary::after {
+  transform: rotate(180deg);
+}
+.ht-nav-group summary:focus-visible {
+  outline: 2px solid var(--muted-gold);
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ht-nav-group summary:hover {
+    background-color: var(--sidebar-hover);
+  }
+}
+/* Cerrado con la vista actual adentro: el título lleva la marca de la opción activa */
+[class*="st-key-sb_grupo_"]:has(input:checked) .ht-nav-group:not([open]) summary {
+  background-color: rgba(191, 161, 129, 0.14);
+}
+/* Los enlaces van un poco adentro de su título */
+[class*="st-key-sb_grupo_"] [data-testid="stRadio"] {
+  padding: 2px 0 0.25rem 0.75rem;
+}
+/* «Inicio» se ve como los títulos de los grupos */
+[data-testid="stSidebar"] .st-key-sb_inicio [data-testid="stRadioOption"] {
+  min-height: 2.5rem;
+}
+[data-testid="stSidebar"] .st-key-sb_inicio [data-testid="stRadioOption"]:not(:has(input:checked)) p :is(strong, span[role="img"]) {
+  color: var(--muted-gold) !important;
+  font-weight: 600;
+}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(> .ht-nav-group) {
+  margin-bottom: 0;
+}
+[class*="st-key-sb_grupo_"] {
+  gap: 0 !important;
 }
 [data-testid="stSidebar"] [data-testid="stRadio"] {
   margin-top: 0;
 }
-/* Grupo de módulo colapsable (st.expander en el sidebar): sin tarjeta, título del tamaño de las opciones */
-[data-testid="stSidebar"] [data-testid="stExpander"] {
-  margin-top: 1rem;
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] details {
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  border-radius: 0 !important;
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] summary {
-  display: flex;
-  align-items: center;
-  min-height: 2.6rem;
-  padding: 0.35rem 1.25rem;
-  border-radius: 10px;
-  background-color: transparent !important;
-  transition: background-color 0.15s ease;
-}
-@media (hover: hover) and (pointer: fine) {
-  [data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {
-    background-color: var(--sidebar-hover) !important;
-  }
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] summary p {
-  font-family: 'Inter', sans-serif;
-  font-size: 1rem !important;
-  font-weight: 600 !important;
-  color: var(--muted-gold) !important;
-  white-space: nowrap;
-}
-[data-testid="stSidebar"] [data-testid="stExpander"] summary svg {
-  color: var(--muted-gold) !important;
-  fill: var(--muted-gold);
-}
-[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {
-  padding: 0.25rem 0 0 0 !important;
-  border-top: none !important;  /* el borderColor claro del tema se vería como raya sobre el fondo oscuro */
-}
 [data-testid="stSidebar"] [role="radiogroup"] {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: 2px;
   width: 100%;
 }
 [data-testid="stSidebar"] [role="radiogroup"] > div {
   width: 100%;
 }
-/* El contenedor del radio se ajusta al texto por defecto: a todo el ancho para que la píldora
-   del ítem activo ocupe la fila completa, igual que el hover. */
+/* El contenedor del radio se ajusta al texto por defecto: a todo el ancho, para que el fondo del ítem activo
+   ocupe la fila completa, igual que el hover. */
 [data-testid="stSidebar"] [data-testid="stElementContainer"]:has([data-testid="stRadio"]),
 [data-testid="stSidebar"] [data-testid="stRadio"] {
   width: 100% !important;
 }
 [data-testid="stSidebar"] [data-testid="stRadioOption"] {
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 2.6rem;
-  padding: 0.35rem 1.25rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.85rem;
   border-radius: 10px;
   margin: 0;
   cursor: pointer;
@@ -565,45 +656,52 @@ button:disabled {
   display: none !important;
 }
 [data-testid="stSidebar"] [data-testid="stRadioOption"] p {
-  color: var(--sidebar-text);
-  font-family: 'Inter', sans-serif;
-  font-size: 1rem;
-  font-weight: 400;
+  display: flex;
+  align-items: center;
+  font-size: 0.92rem;
   white-space: nowrap;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"] p strong {
+  color: var(--sidebar-text);
+  font-weight: 400;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"] p span[role="img"] {
+  flex: none;
+  font-size: 1.25rem !important;
+  margin-right: 0.7rem;
+  color: var(--steel-mist) !important;
 }
 @media (hover: hover) and (pointer: fine) {
   [data-testid="stSidebar"] [data-testid="stRadioOption"]:hover {
     background-color: var(--sidebar-hover);
   }
-}
-[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked),
-[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] {
-  background-color: var(--muted-gold);
-}
-[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked) p,
-[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p {
-  color: var(--slate-charcoal) !important;
-  font-weight: 600 !important;
-}
-/* Íconos de línea del menú (Material Symbols): tenues en reposo, del color del texto en el ítem activo.
-   En las opciones del radio el ícono es un span[role="img"] dentro del markdown; en el grupo, stExpanderIcon. */
-[data-testid="stSidebar"] [data-testid="stRadioOption"] p span[role="img"] {
-  font-size: 1.15rem !important;
-  margin-right: 0.55rem;
-  vertical-align: -0.2em;
-  color: var(--steel-mist) !important;
-}
-@media (hover: hover) and (pointer: fine) {
   [data-testid="stSidebar"] [data-testid="stRadioOption"]:hover p span[role="img"] {
     color: var(--sidebar-text) !important;
   }
 }
-[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked) p span[role="img"],
-[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p span[role="img"] {
-  color: var(--slate-charcoal) !important;
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-focus-visible] {
+  outline: 2px solid var(--muted-gold);
+  outline-offset: -2px;
 }
-[data-testid="stSidebar"] [data-testid="stExpander"] summary [data-testid="stExpanderIcon"] {
-  font-size: 1.15rem !important;
+/* Opción activa: velo dorado tenue, marca a la izquierda e ícono dorado (sin fondo lleno) */
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked) {
+  background-color: rgba(191, 161, 129, 0.14);
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 25%;
+  bottom: 25%;
+  width: 3px;
+  border-radius: 3px;
+  background-color: var(--muted-gold);
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked) p strong {
+  color: var(--pure-white);
+  font-weight: 600;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:has(input:checked) p span[role="img"] {
   color: var(--muted-gold) !important;
 }
 
@@ -655,20 +753,17 @@ button:disabled {
     background-color: var(--sidebar-hover);
   }
 }
-/* Con Mi Cuenta abierta, el bloque va en dorado, como la opción activa del menú */
+/* Con Mi Cuenta abierta, el bloque se marca como la opción activa del menú */
 .st-key-sb_perfil:has(.ht-profile-activo) {
-  background-color: var(--muted-gold);
+  background-color: rgba(191, 161, 129, 0.14);
 }
-.st-key-sb_perfil:has(.ht-profile-activo) :is(.ht-profile-name, .ht-profile-meta) {
-  color: var(--slate-charcoal) !important;
-}
-.ht-profile-activo .ht-avatar {
+.ht-avatar {
   background-color: var(--slate-charcoal);
   color: var(--pure-white) !important;
 }
 .ht-avatar {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background-color: var(--muted-gold);
   color: var(--slate-charcoal) !important;
@@ -694,8 +789,18 @@ button:disabled {
 
 /* Familia activa y cerrar sesión, debajo del perfil (app.py) */
 .st-key-sb_sesion {
-  margin-top: 0.75rem;
-  gap: 0.75rem !important;
+  margin-top: 0.5rem;
+  gap: 0.6rem !important;
+}
+[data-testid="stSidebar"] .st-key-sb_sesion [data-testid="stWidgetLabel"] {
+  /* El rótulo queda para lectores de pantalla: el nombre de la familia ya se entiende y el menú gana alto */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 [data-testid="stSidebar"] .st-key-sb_sesion label p {
   color: var(--steel-mist) !important;
@@ -714,21 +819,14 @@ button:disabled {
     background-color: var(--sidebar-hover) !important;
   }
 }
+[data-testid="stSidebar"] .st-key-sb_salir strong {
+  font-weight: 500;
+}
 /* Ventana baja (celular acostado): la marca comparte fila con el botón de cerrar, y el nombre con
    Cerrar sesión, para que el logo y el pie sigan fijos y quede espacio para el menú. */
 @media (max-height: 480px) {
   [data-testid="stSidebarHeader"] {
-    height: 3.5rem;
-    margin-bottom: -3.5rem;
-    padding-bottom: 0;
-    background-color: transparent;
-    pointer-events: none;
-  }
-  [data-testid="stSidebarHeader"] > * {
-    pointer-events: auto;
-  }
-  [data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_marca) {
-    top: 0;
+    top: 0.6rem;
   }
   .ht-brand {
     box-sizing: border-box;
@@ -792,6 +890,182 @@ button:disabled {
   }
   .st-key-sb_sesion [data-testid="stSelectbox"] label {
     display: none;
+  }
+}
+
+/* Grupo cerrado: sin sus enlaces, con el menú abierto o contraído */
+[data-testid="stSidebar"] [class*="st-key-sb_grupo_"]:has(.ht-nav-group:not([open])) [data-testid="stElementContainer"]:has([data-testid="stRadio"]) {
+  display: none;
+}
+
+/* ---------- Escritorio: botón del borde y tira de íconos ----------
+   Streamlit solo contrae el panel; el contenido sigue montado y aquí se muestra como una tira. */
+@media (min-width: 769px) {
+  /* El mismo botón redondo, sobre el borde de la hoja, para contraer (‹) y expandir (›) */
+  [data-testid="stSidebarCollapseButton"] button,
+  [data-testid="stExpandSidebarButton"] {
+    position: fixed !important;
+    top: calc(var(--marco) + 3.6rem);
+    left: calc(var(--ancho-menu) - 14px);
+    z-index: 5;
+    box-sizing: border-box;
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 0;
+    min-height: 0 !important;
+    margin: 0;
+    padding: 0 !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border) !important;
+    border-radius: 50% !important;
+    background-color: var(--pure-white) !important;
+    box-shadow: 0 2px 8px rgba(30, 41, 59, 0.18);
+    transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+  }
+  [data-testid="stExpandSidebarButton"] {
+    left: calc(var(--ancho-tira) - 14px);
+  }
+  /* Una sola flecha en vez de la doble de Streamlit */
+  [data-testid="stSidebarCollapseButton"] button > *,
+  [data-testid="stExpandSidebarButton"] > * {
+    display: none !important;
+  }
+  [data-testid="stSidebarCollapseButton"] button::before,
+  [data-testid="stExpandSidebarButton"]::before {
+    content: "chevron_left";
+    font-family: "Material Symbols Rounded";
+    font-size: 1.25rem;
+    line-height: 1;
+    font-weight: 400;
+    color: var(--slate-charcoal);
+  }
+  [data-testid="stExpandSidebarButton"]::before {
+    content: "chevron_right";
+  }
+  [data-testid="stSidebarCollapseButton"] button:focus-visible,
+  [data-testid="stExpandSidebarButton"]:focus-visible {
+    outline: 2px solid var(--muted-gold);
+    outline-offset: 2px;
+  }
+
+  [data-testid="stSidebar"][data-collapsed="true"] {
+    width: var(--ancho-tira) !important;
+    min-width: var(--ancho-tira) !important;
+    max-width: var(--ancho-tira) !important;
+    transform: none !important;
+    visibility: visible !important;
+  }
+  /* El botón de expandir vive en la cabecera de la hoja: por encima de la tira */
+  .stApp:has([data-testid="stSidebar"][data-collapsed="true"]) [data-testid="stHeader"] {
+    z-index: 999992;
+  }
+  [data-collapsed="true"] .ht-brand {
+    justify-content: center;
+    padding: 1.25rem 0 1rem 0;
+  }
+  [data-collapsed="true"] .ht-brand > div {
+    display: none;
+  }
+  [data-collapsed="true"] .ht-brand-logo {
+    width: 40px;
+    height: 40px;
+  }
+  [data-testid="stSidebar"][data-collapsed="true"] [data-testid="stLayoutWrapper"]:has(> .st-key-sb_menu) {
+    scrollbar-width: none;
+    /* Sin barra de scroll: un brillo en el borde de abajo avisa que hay más íconos (la primera capa se mueve con
+       el contenido y lo tapa al llegar al final) */
+    background:
+      linear-gradient(var(--slate-charcoal), var(--slate-charcoal)) bottom / 100% 28px no-repeat local,
+      linear-gradient(transparent, rgba(148, 163, 184, 0.35)) center bottom 1px / calc(100% - 4px) 24px no-repeat scroll;
+  }
+  /* Cada grupo: un divisor, su ícono dorado con una flecha pequeña y, si está abierto, los íconos de sus opciones */
+  [data-collapsed="true"] .ht-nav-group {
+    margin-top: 0.35rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--sidebar-hover);
+  }
+  [data-collapsed="true"] .ht-nav-group summary {
+    min-height: 2.25rem;
+    padding: 0 12px;
+  }
+  [data-collapsed="true"] .ht-nav-group summary::after {
+    position: absolute;
+    right: 0;
+    font-size: 0.8rem;
+  }
+  [data-collapsed="true"] [class*="st-key-sb_grupo_"] [data-testid="stRadio"] {
+    padding: 2px 0 0 0;
+  }
+  [data-testid="stSidebar"][data-collapsed="true"] [data-testid="stRadioOption"] {
+    min-height: 2.1rem;
+    padding: 0 12px;
+  }
+  [data-testid="stSidebar"][data-collapsed="true"] [data-testid="stRadioOption"] p span[role="img"] {
+    margin-right: 0;
+  }
+  /* Tooltip: el mismo nombre de la opción. position: fixed sin top ni left lo deja donde estaría en la fila, pero
+     fuera del recorte del menú con scroll (ningún contenedor de arriba debe llevar transform ni filter). */
+  [data-testid="stSidebar"][data-collapsed="true"] :is([data-testid="stRadioOption"] p strong, .ht-nav-group summary strong, .ht-profile > div:last-child, .st-key-sb_salir strong) {
+    position: fixed;
+    z-index: 10;
+    margin-left: 50px;
+    padding: 0.4rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid var(--sidebar-hover);
+    background-color: var(--slate-charcoal);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+    color: var(--pure-white);
+    font-size: 0.82rem;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s var(--ease-out);
+  }
+  /* data-focus-visible: solo con teclado (tras un clic, el radio sigue en :focus-visible y el tooltip se quedaría) */
+  [data-testid="stSidebar"][data-collapsed="true"] :is([data-testid="stRadioOption"][data-focus-visible], .ht-nav-group summary:focus-visible, .st-key-sb_perfil:has(:focus-visible), .st-key-sb_salir button:focus-visible) :is([data-testid="stRadioOption"] p strong, .ht-nav-group summary strong, .ht-profile > div:last-child, .st-key-sb_salir strong) {
+    opacity: 1;
+  }
+  /* Pie de la tira: foto y cerrar sesión. La familia activa se cambia con el menú abierto. */
+  [data-collapsed="true"] .st-key-sb_pie {
+    display: flex !important;
+    flex-flow: column nowrap !important;
+    align-items: stretch;
+  }
+  [data-collapsed="true"] .st-key-sb_perfil {
+    padding: 2px;
+  }
+  [data-collapsed="true"] .ht-avatar {
+    display: flex;
+  }
+  [data-testid="stSidebar"][data-collapsed="true"] .st-key-sb_sesion > [data-testid="stElementContainer"]:has([data-testid="stSelectbox"]) {
+    display: none;
+  }
+  [data-testid="stSidebar"][data-collapsed="true"] .st-key-sb_salir button {
+    min-height: 2.25rem;
+    padding: 0 11px;
+    justify-content: flex-start;
+    border-color: transparent !important;
+  }
+  [data-collapsed="true"] .st-key-sb_salir p {
+    display: flex;
+    align-items: center;
+  }
+  [data-collapsed="true"] .st-key-sb_salir p span[role="img"] {
+    font-size: 1.25rem !important;
+  }
+}
+@media (min-width: 769px) and (hover: hover) and (pointer: fine) {
+  [data-testid="stSidebar"][data-collapsed="true"] :is([data-testid="stRadioOption"], .ht-nav-group summary, .st-key-sb_perfil, .st-key-sb_salir button):hover :is([data-testid="stRadioOption"] p strong, .ht-nav-group summary strong, .ht-profile > div:last-child, .st-key-sb_salir strong) {
+    opacity: 1;
+  }
+  [data-testid="stSidebarCollapseButton"] button:hover,
+  [data-testid="stExpandSidebarButton"]:hover {
+    background-color: var(--antique-white) !important;
+    border-color: var(--muted-gold) !important;
   }
 }
 
@@ -1464,8 +1738,8 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
    siempre se ve. El height=520 de despensa.py solo es el valor inicial: Streamlit lo pone como
    flex-basis del stLayoutWrapper que envuelve al contenedor, así que el alto se cambia ahí. */
 [data-testid="stLayoutWrapper"]:has(> .st-key-art_scroll) {
-  flex: 0 0 max(18rem, calc(100dvh - 23rem)) !important;
-  height: max(18rem, calc(100dvh - 23rem)) !important;
+  flex: 0 0 max(18rem, calc(100dvh - 23rem - 2 * var(--marco))) !important;
+  height: max(18rem, calc(100dvh - 23rem - 2 * var(--marco))) !important;
 }
 .st-key-art_scroll {
   gap: 0 !important;
@@ -1676,8 +1950,8 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
   /* Tarjetas más altas que las filas: más espacio para la tabla */
   [data-testid="stLayoutWrapper"]:has(> .st-key-art_scroll) {
-    flex-basis: max(18rem, calc(100dvh - 18rem)) !important;
-    height: max(18rem, calc(100dvh - 18rem)) !important;
+    flex-basis: max(18rem, calc(100dvh - 18rem - 2 * var(--marco))) !important;
+    height: max(18rem, calc(100dvh - 18rem - 2 * var(--marco))) !important;
   }
 }
 /* Paginación: Streamlit da al texto un margin-bottom de -16px, que lo deja 8 px más bajo que los
@@ -3254,7 +3528,7 @@ i.ht-cal-nota {
 [data-testid="stMain"] [data-testid="stMarkdownContainer"] a {
   color: var(--blue);
 }
-/* Pestañas: píldoras como el ítem activo del menú (dorado lleno, texto --slate-charcoal en negrita, 10 px).
+/* Pestañas: píldoras (dorado lleno, texto --slate-charcoal en negrita, 10 px).
    Streamlit >= 1.6x usa React Aria: el subrayado activo es .react-aria-SelectionIndicator dentro de cada
    stTab y la línea base es el ::after del tablist (ya no hay data-baseweb="tab-highlight"); los dos se ocultan. */
 [data-testid="stTabs"] [role="tablist"] {
@@ -3871,6 +4145,8 @@ def cerrar_sidebar_movil(nonce: int) -> None:
         "  if (!listo && Date.now() - t0 < 5000) { setTimeout(arriba, 100); return; }"
         "  const m = document.querySelector('[data-testid=\"stMain\"]');"
         "  if (m) requestAnimationFrame(() => { m.scrollTop = 0; });"
+        "  const op = document.querySelector('[data-testid=\"stSidebar\"] [data-testid=\"stRadioOption\"]:has(input:checked)');"
+        "  if (op) op.scrollIntoView({ block: 'nearest' });"
         "}; arriba(); })();"
         "if (window.matchMedia('(max-width: 768px)').matches) {"
         "  const b = document.querySelector('[data-testid=\"stSidebar\"] [data-testid=\"stSidebarCollapseButton\"] button');"
@@ -3951,9 +4227,11 @@ def borrar_cookie(nombre: str) -> None:
             unsafe_allow_javascript=True)
 
 
-def render_sidebar_group(title: str) -> None:
-    """Título de un módulo (grupo de opciones) en la navegación del sidebar."""
-    _render_html(f"<div class='ht-nav-group'>{escape(title)}</div>", sidebar=True)
+def render_sidebar_group(title: str, icono: str) -> None:
+    """Título plegable de un módulo en el menú (solo su ícono con el menú contraído). Va en el mismo contenedor que sus
+    enlaces, que el CSS oculta mientras esté cerrado. `icono`: nombre de Material Symbols."""
+    _render_html(f"<details class='ht-nav-group'><summary><span aria-hidden='true' translate='no'>{escape(icono)}</span>"
+                 f"<strong>{escape(title)}</strong></summary></details>")
 
 
 def render_sidebar_profile(

@@ -65,16 +65,16 @@ _recurrentes_automaticos()
 # "inicio" no es un grupo: se dibuja como una sola opción («Inicio») que abre el Dashboard.
 INICIO = "Dashboard"
 MODULOS = {
-    "inicio": ("Inicio", ":material/home:", {
+    "inicio": ("Inicio", "home", {
         INICIO: inicio.render,
     }),
-    "recetas": ("Recetas", ":material/restaurant:", {
+    "recetas": ("Recetas", "restaurant", {
         "Artículos y Despensa": despensa.render,
         "Recetario": recetario.render,
         "Planificador de Menú": menu.render,
         "Listas de Compras": compras.render,
     }),
-    "finanzas": ("Finanzas", ":material/account_balance_wallet:", {
+    "finanzas": ("Finanzas", "account_balance_wallet", {
         "Mis Cuentas": finanzas.render_cuentas,
         "Transacciones": finanzas.render_transacciones,
         finanzas.OPCION_TARJETAS: finanzas.render_tarjetas,
@@ -82,12 +82,12 @@ MODULOS = {
         "Presupuestos": presupuestos.render,
         "Categorías y Etiquetas": finanzas.render_categorias,
     }),
-    "deudas": ("Deudas y CDT", ":material/trending_up:", {
+    "deudas": ("Deudas y CDT", "trending_up", {
         "Créditos": creditos.render,
         "Préstamos": prestamos.render,
         "CDT": cdt.render,
     }),
-    "hogar": ("Hogar", ":material/cottage:", {
+    "hogar": ("Hogar", "cottage", {
         "Familia y Miembros": hogar.render_familia,
         "Calendario": calendario.render,
     }),
@@ -95,14 +95,13 @@ MODULOS = {
 # Grupo «Administrador»: solo lo ve el administrador de la app (usuario 1).
 with SessionLocal() as db:
     if svc.es_admin_app(db, usuario_id()):
-        MODULOS["admin"] = ("Administrador", ":material/admin_panel_settings:", {
+        MODULOS["admin"] = ("Administrador", "admin_panel_settings", {
             "Usuarios": usuarios.render,
         })
 # No está en los grupos: se abre desde el perfil, al pie del menú (foto y nombre).
 CUENTA = "Mi Cuenta"
 # Íconos de línea (Material Symbols Rounded, incluidos en Streamlit): uno distinto por opción.
 ICONOS = {
-    "Dashboard": "space_dashboard",
     "Artículos y Despensa": "kitchen",
     "Recetario": "menu_book",
     "Planificador de Menú": "calendar_month",
@@ -123,7 +122,8 @@ ICONOS = {
 
 
 def _etiqueta_menu(opcion: str) -> str:
-    return f":material/{ICONOS[opcion]}: {opcion}" if opcion in ICONOS else opcion
+    # La negrita separa el nombre del ícono: con el menú contraído, styles.py lo muestra como tooltip.
+    return f":material/{ICONOS[opcion]}: **{opcion}**"
 
 
 VISTAS = {nombre: fn for _, _, opciones in MODULOS.values() for nombre, fn in opciones.items()}
@@ -162,19 +162,18 @@ with st.sidebar:
     with st.container(key="sb_marca"):
         styles.render_sidebar_brand(sidebar=False)
         st.button("Ir al inicio", key="sb_logo", type="tertiary", on_click=navegar, args=("inicio", INICIO))
-    # «Inicio» es una opción directa que abre el Dashboard. Los demás módulos son grupos colapsables
-    # (st.expander) con el título del mismo tamaño que las opciones; empiezan cerrados.
+    # «Inicio» es una opción directa que abre el Dashboard. Los demás módulos son grupos plegables; empiezan cerrados.
     # sb_menu es la única parte del panel con scroll: queda entre la marca y el pie, que nunca la tapan.
+    # Contraído (botón del borde), styles.py lo deja en una tira de íconos, con los mismos grupos plegables.
     with st.container(key="sb_menu"):
         for _mod, (_titulo, _icono, _ops) in MODULOS.items():
-            if _mod == "inicio":
-                with st.container(key="sb_inicio"):
-                    st.radio(_titulo, list(_ops), key=f"nav_{_mod}", on_change=_elegir_vista, args=(_mod,),
-                             format_func=lambda _: f"{_icono} {_titulo}", label_visibility="collapsed")
-                continue
-            with st.expander(_titulo, icon=_icono, expanded=False):
+            _es_inicio = _mod == "inicio"
+            with st.container(key="sb_inicio" if _es_inicio else f"sb_grupo_{_mod}"):
+                if not _es_inicio:
+                    styles.render_sidebar_group(_titulo, _icono)
                 st.radio(_titulo, list(_ops), key=f"nav_{_mod}", on_change=_elegir_vista, args=(_mod,),
-                         format_func=_etiqueta_menu, label_visibility="collapsed")
+                         format_func=(lambda _: ":material/home: **Inicio**") if _es_inicio else _etiqueta_menu,
+                         label_visibility="collapsed")
     iniciales = "".join(p[0] for p in perfil.usuario_nombre.split()[:2]).upper() or "?"
     with st.container(key="sb_pie"):  # fijo abajo: no se sale de la ventana al abrir grupos
         with st.container(key="sb_perfil"):  # todo el bloque abre Mi Cuenta (el botón lo cubre, invisible)
@@ -188,7 +187,7 @@ with st.sidebar:
                 st.session_state["sb_familia"] = familia.familia_id
                 st.selectbox("Familia activa", list(nombres), format_func=nombres.get, key="sb_familia",
                              on_change=_elegir_familia)
-            st.button(":material/logout: Cerrar sesión", key="sb_salir", on_click=cerrar_sesion, width="stretch")
+            st.button(":material/logout: **Cerrar sesión**", key="sb_salir", on_click=cerrar_sesion, width="stretch")
 
 vista = next((st.session_state[f"nav_{m}"] for m in ("cuenta", *MODULOS) if st.session_state.get(f"nav_{m}") in VISTAS),
              next(iter(VISTAS)))
