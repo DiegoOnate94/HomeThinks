@@ -90,6 +90,7 @@ def _seed(db: Session) -> None:
             )
         )
         db.flush()
+        ajustar_secuencias(db.connection(), [Usuario.__table__])
 
     if db.get(Familia, DEFAULT_FAMILIA_ID) is None:
         db.add(
@@ -102,6 +103,7 @@ def _seed(db: Session) -> None:
             )
         )
         db.flush()
+        ajustar_secuencias(db.connection(), [Familia.__table__])
 
     miembro = db.scalars(
         select(FamiliaMiembro).where(
@@ -140,17 +142,22 @@ def _seed_finanzas(db: Session) -> None:
     ).first() is None:
         db.add(Moneda(MonedaId=DEFAULT_MONEDA_ID, MonedaNombre="Peso Colombiano", MonedaCodigo="COP",
                       MonedaSimbolo="$", MonedaEstado="A"))
-    db.flush()
+        db.flush()
+        ajustar_secuencias(db.connection(), [Moneda.__table__])  # antes de las demás monedas, que no llevan id
     for codigo, nombre, simbolo in MONEDAS_BASE:
         if db.scalars(select(Moneda).where(Moneda.MonedaCodigo == codigo)).first() is None:
             db.add(Moneda(MonedaNombre=nombre, MonedaCodigo=codigo, MonedaSimbolo=simbolo, MonedaEstado="A"))
 
+    tipos_nuevos = False
     for tipo_id, nombre, naturaleza in ((TIPO_MOVIMIENTO_INGRESO_ID, "Ingreso", "I"),
                                         (TIPO_MOVIMIENTO_GASTO_ID, "Gasto", "E")):
         if db.get(TipoMovimiento, tipo_id) is None:
             db.add(TipoMovimiento(TipoMovimientoId=tipo_id, TipoMovimientoNombre=nombre,
                                   TipoMovimientoNaturaleza=naturaleza, TipoMovimientoEstado="A"))
+            tipos_nuevos = True
     db.flush()
+    if tipos_nuevos:
+        ajustar_secuencias(db.connection(), [TipoMovimiento.__table__])
 
     sembrar_familia(db, DEFAULT_FAMILIA_ID, DEFAULT_USUARIO_ID)
     _migrar_tipos_cuenta(db)
@@ -268,23 +275,31 @@ COLUMNAS_ELIMINADAS = {
 }
 
 
-def _sync_tablas_vacias() -> None:
+def _columnas_bd() -> dict[str, set[str]]:
+    """Columnas de cada tabla que existe en la BD. En PostgreSQL es una sola consulta para todas las tablas: allí
+    cada consulta es un viaje por la red, y revisarlas una por una hacía que la app tardara medio minuto en arrancar."""
+    from sqlalchemy import inspect
+
+    with engine.connect() as conn:
+        return {nombre: {c["name"] for c in cols}
+                for (_, nombre), cols in inspect(conn).get_multi_columns().items()}
+
+
+def _sync_tablas_vacias(columnas: dict[str, set[str]]) -> None:
     """Recrea (vía DDL del ORM/Core) las tablas cuyo esquema quedó desactualizado.
 
     Si la tabla tiene datos, los conserva: lee las filas con las columnas que siguen
     existiendo, recrea la tabla y las reinserta rellenando las columnas nuevas con su
     valor por defecto. También recrea las que aún tienen una columna de COLUMNAS_ELIMINADAS,
-    que así se pierde. Todo en una sola transacción y sin SQL crudo.
+    que así se pierde. Todo en una sola transacción y sin SQL crudo. `columnas`: las de `_columnas_bd()`.
     """
-    from sqlalchemy import MetaData, Table, inspect
+    from sqlalchemy import MetaData, Table
 
-    insp = inspect(engine)
-    existentes = set(insp.get_table_names())
     desactualizadas = []
     for tabla in Base.metadata.sorted_tables:
-        if tabla.name not in existentes:
+        cols_bd = columnas.get(tabla.name)
+        if cols_bd is None:
             continue
-        cols_bd = {c["name"] for c in insp.get_columns(tabla.name)}
         if set(tabla.columns.keys()) - cols_bd or COLUMNAS_ELIMINADAS.get(tabla.name, set()) & cols_bd:
             desactualizadas.append((tabla, cols_bd))
 
@@ -303,16 +318,7 @@ def _sync_tablas_vacias() -> None:
             tabla.create(conn)
             if filas:
                 conn.execute(tabla.insert(), [{**f, **rellenos} for f in filas])
-
-
-def _falta_columna(tabla: str, columna: str) -> bool:
-    """True si la tabla existe en la BD pero aún no tiene la columna."""
-    from sqlalchemy import inspect
-
-    insp = inspect(engine)
-    if tabla not in insp.get_table_names():
-        return False
-    return columna not in {c["name"] for c in insp.get_columns(tabla)}
+        ajustar_secuencias(conn, [tabla for tabla, _ in desactualizadas])
 
 
 def _backfill_clave_fecha(db: Session) -> None:
@@ -357,12 +363,6 @@ def _backfill_comestible(db: Session) -> None:
     )
 
 
-def _falta_tabla(tabla: str) -> bool:
-    from sqlalchemy import inspect
-
-    return tabla not in inspect(engine).get_table_names()
-
-
 def _migrar_pasillos(db: Session) -> None:
     """Migración única: pasa los pasillos asociados a subcategorías de categorías "de despensa"
     (`SubCategoriaPasillo`) a la tabla PasilloSubCategoria."""
@@ -381,14 +381,15 @@ def _migrar_pasillos(db: Session) -> None:
             db.add(PasilloSubCategoria(FamiliaId=familia, PasilloNombre=pasillo, SubCategoriaId=sub_id))
 
 
-def ajustar_secuencias(conn) -> None:
+def ajustar_secuencias(conn, tablas=None) -> None:
     """Solo PostgreSQL: deja la secuencia de cada id autoincremental en el id más alto de su tabla. Hace falta tras
-    insertar filas con el id escrito (la semilla, copiar_base.py): si no, la próxima fila nueva chocaría con ellas."""
+    insertar filas con el id escrito (la semilla, copiar_base.py): si no, la próxima fila nueva chocaría con ellas.
+    Son tres consultas por tabla: pasar en `tablas` solo las que recibieron esas filas (None = todas)."""
     from sqlalchemy import func
 
     if conn.dialect.name != "postgresql":
         return
-    for tabla in Base.metadata.sorted_tables:
+    for tabla in Base.metadata.sorted_tables if tablas is None else tablas:
         pk = list(tabla.primary_key.columns)
         if len(pk) != 1 or pk[0].autoincrement not in (True, "auto"):
             continue
@@ -405,12 +406,19 @@ def init_db() -> None:
     """Crea todas las tablas (si no existen) e inserta los datos semilla."""
     import models  # noqa: F401  (registra los modelos en Base.metadata)
 
-    nuevo_comestible = _falta_columna("Articulo", "ArticuloComestible")
-    nueva_clave_fecha = _falta_columna("Usuario", "UsuarioClaveFecha")
-    nuevo_invitado_por = _falta_columna("Usuario", "UsuarioInvitadoPorId")
-    nuevos_pasillos = _falta_tabla("PasilloSubCategoria")
-    _sync_tablas_vacias()
-    Base.metadata.create_all(bind=engine)
+    columnas = _columnas_bd()
+
+    def falta_columna(tabla: str, columna: str) -> bool:
+        return tabla in columnas and columna not in columnas[tabla]
+
+    nuevo_comestible = falta_columna("Articulo", "ArticuloComestible")
+    nueva_clave_fecha = falta_columna("Usuario", "UsuarioClaveFecha")
+    nuevo_invitado_por = falta_columna("Usuario", "UsuarioInvitadoPorId")
+    nuevos_pasillos = "PasilloSubCategoria" not in columnas
+    _sync_tablas_vacias(columnas)
+    faltantes = [t for t in Base.metadata.sorted_tables if t.name not in columnas]
+    if faltantes:
+        Base.metadata.create_all(bind=engine, tables=faltantes)
     with SessionLocal() as db:
         try:
             _seed(db)
@@ -427,9 +435,6 @@ def init_db() -> None:
         except Exception:
             db.rollback()
             raise
-    if not ES_SQLITE:
-        with engine.begin() as conn:
-            ajustar_secuencias(conn)
 
 
 if __name__ == "__main__":
