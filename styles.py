@@ -3356,10 +3356,17 @@ i.ht-cal-nota {
     --boton-min: 44px;
   }
 }
+/* El pie del inicio de sesión ocupa dos líneas */
+@media (max-width: 375.9px) {
+  .stApp:has(.st-key-acc_olvide) {
+    --reserva-pie: 20px;
+  }
+}
 /* "¿Olvidaste tu clave?" en su propia línea */
 @media (max-width: 374px) {
   .stApp:has(.st-key-acc_olvide) {
     --texto: 185px;
+    --reserva-enlace: calc(28px + 16 * var(--u));
   }
 }
 .stApp:has(.st-key-acc_login) [data-testid="stHeader"] {
@@ -3386,6 +3393,18 @@ i.ht-cal-nota {
   box-shadow: 0 12px 40px rgba(30, 41, 59, 0.06);
   padding: calc(60 * var(--u)) 49px;
   gap: 0;
+}
+/* Al cargar, Streamlit dibuja marcadores (stSkeleton) más bajos que los campos y el pie puede faltar: mientras
+   tanto la tarjeta reserva su altura final, para que no crezca ni se mueva. Medida con el inicio de sesión: lo fijo +
+   lo que se achica + título + campos y botón. Las pantallas con título no la usan: "Sin familia" no lleva pie. */
+.st-key-acc_login:is(:has([data-testid="stSkeleton"]), :not(:has(.ht-login-foot))):not(:has(.ht-login-heading)) {
+  min-height: calc(111px + 413 * var(--u) + 1.3 * clamp(1.5rem, 32 * var(--u), 2rem)
+                   + 2 * max(var(--campo-min), 53 * var(--u)) + max(var(--boton-min), 56 * var(--u))
+                   + var(--reserva-enlace, 0px) + var(--reserva-pie, 0px));
+}
+/* Marcadores del alto del checkbox y los enlaces (Streamlit usa 40 px): nunca pasan de la altura final */
+.st-key-acc_login [data-testid="stSkeleton"] {
+  height: 28px !important;
 }
 .ht-login-brand {
   text-align: center;
@@ -3592,6 +3611,13 @@ i.ht-cal-nota {
   z-index: -1;
   pointer-events: none;
   background: linear-gradient(135deg, var(--pure-white), var(--border));
+  transition: opacity 200ms var(--ease-out);
+}
+/* Aparece con un fundido al cargar. Va aquí y no en la imagen, que en el móvil tiene su propia opacidad. */
+@starting-style {
+  .ht-login-art {
+    opacity: 0;
+  }
 }
 .ht-login-art img {
   display: block;
@@ -3626,6 +3652,11 @@ i.ht-cal-nota {
   .st-key-acc_login {
     padding: calc(36 * var(--u)) 24px;
     border-radius: 10px;
+  }
+  .st-key-acc_login:is(:has([data-testid="stSkeleton"]), :not(:has(.ht-login-foot))):not(:has(.ht-login-heading)) {
+    min-height: calc(108px + 353 * var(--u) + 1.3 * clamp(1.5rem, 27 * var(--u), 1.7rem)
+                     + 2 * max(var(--campo-min), 53 * var(--u)) + max(var(--boton-min), 56 * var(--u))
+                     + var(--reserva-enlace, 0px) + var(--reserva-pie, 0px));
   }
   .ht-login-brand {
     padding-bottom: calc(28 * var(--u) + 16px);
