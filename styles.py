@@ -3602,8 +3602,12 @@ i.ht-cal-nota {
 .stApp:has(.st-key-acc_login) [data-testid="stMain"] {
   isolation: isolate;
 }
+/* Sin la atenuación de Streamlit al volver a ejecutar: con opacidad (o su transición) este bloque sería una capa
+   propia y la ilustración taparía por un instante el fondo de la tarjeta. */
 .st-key-acc_login [data-testid="stElementContainer"]:has(.ht-login-art) {
   position: static;
+  opacity: 1 !important;
+  transition: none !important;
 }
 .ht-login-art {
   position: fixed;
