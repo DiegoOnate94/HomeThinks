@@ -4,6 +4,7 @@ from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles
 from database import SessionLocal
@@ -30,7 +31,7 @@ def _clasificacion(rec) -> str:
 
 
 def _cuando(fecha: date) -> str:
-    dias = (fecha - date.today()).days
+    dias = (fecha - reloj.hoy()).days
     return f"hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
 
 
@@ -210,7 +211,7 @@ def campos_recurrente(db, cuentas: list, k: str, rec=None) -> dict:
         c[0].date_input("Fecha de inicio", value=inicio, format="DD/MM/YYYY", disabled=True, key=f"{k}_ini",
                         help="La fecha de inicio no se cambia; edita la frecuencia o el día.")
     else:
-        inicio = c[0].date_input("Fecha de inicio", value=date.today(), format="DD/MM/YYYY", key=f"{k}_ini",
+        inicio = c[0].date_input("Fecha de inicio", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_ini",
                                  help="Primera fecha posible. Las fechas pasadas quedan como pendientes por registrar.")
     dia = None
     if frecuencia in ("M", "A", "Q"):
@@ -229,7 +230,7 @@ def campos_recurrente(db, cuentas: list, k: str, rec=None) -> dict:
     if con_fin:
         fin = st.date_input("Fecha de fin", format="DD/MM/YYYY", key=f"{k}_fin", min_value=inicio,
                             value=(rec.MovimientoRecurrenteFechaFin if rec and rec.MovimientoRecurrenteFechaFin
-                                   else max(inicio, date.today())))
+                                   else max(inicio, reloj.hoy())))
     automatico = st.toggle(
         "Registrar automáticamente", value=bool(rec and rec.MovimientoRecurrenteAutomatico), key=f"{k}_auto",
         help="Al llegar la fecha, se registra solo con el monto fijo la próxima vez que alguien de la familia abra "

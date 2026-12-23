@@ -5,6 +5,7 @@ from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
@@ -290,7 +291,7 @@ def encabezado(dia: date, lectura: bool) -> None:
 # Vista
 # ---------------------------------------------------------------------------
 def render(db) -> None:
-    hoy = date.today()
+    hoy = reloj.hoy()
     dia: date = st.session_state.setdefault(K_DIA, hoy)
     mes: date = st.session_state.setdefault(K_MES, _mes_de(dia))
     lectura = solo_lectura(db)

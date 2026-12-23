@@ -23,6 +23,13 @@
   - `ListaEstado`: `P` = Pendiente, `C` = Comprada.
   - `ArticuloFrecuenciaCompra`: `S` = Semanal (7 días), `Q` = Quincenal (15), `M` = Mensual (30), `NULL` = sin frecuencia.
 
+## Fecha y hora (país de la familia)
+
+- La app usa la hora del país de la familia activa, no la del servidor (Streamlit Community Cloud está en UTC). **Nunca usar `date.today()` ni `datetime.now()` para lo que ve o registra la familia: usar `reloj.hoy()` y `reloj.ahora()`** (`reloj.py`), que devuelven valores sin zona, como se guardan en la BD.
+- El país va en la tabla `FamiliaUbicacion` (`FamiliaId` como PK, `PaisCodigo`, `ZonaHoraria` IANA), aparte de `Familia` porque PostgreSQL no deja recrear una tabla referenciada. Sin fila vale `reloj.ZONA_DEFECTO` (`America/Bogota`). `reloj.PAISES` es la lista de países con sus zonas; el selector (`selector_pais()` de `views/common.py`) ofrece las zonas (`reloj.ZONAS`), con la ciudad si el país tiene varias.
+- Se elige en «Nueva familia» y en «Editar familia» (`svc.actualizar_familia()`, solo administradores). `listar_familias()` trae la zona en la misma consulta (`FamiliaVista.zona`); `acceso.validar()` la anota con `fijar_zona()` y `app.py` registra `zona_activa` con `reloj.definir_zona_activa()`.
+- Siguen con la hora del servidor las marcas internas que solo se comparan entre sí: `...FechaCrea`, `PrestamoCuotaDesde`, `NotificacionFecha` y las vigencias de contraseñas, códigos e invitaciones. Para mostrar una, `reloj.de_servidor(valor)`. Cambiar de país no modifica las fechas ya guardadas.
+
 ## Usuarios y familias
 
 - **Acceso:** `views/acceso.py` (primer uso, login, usuario sin familia) se evalúa en `app.py` antes de dibujar cualquier vista. Contraseñas con scrypt en `UsuarioClave`. Desde la terminal: `python restablecer_clave.py <usuario>`.
@@ -146,7 +153,7 @@
 - **Íconos en las vistas:** sin emojis. En etiquetas de botones, pestañas, expanders, popovers, métricas, Markdown y captions usar `:material/<nombre>:` (para estados, con color: `:red[:material/error:]`, `:orange[:material/warning:]`, `:green[:material/check_circle:]`). En HTML en bloque (`<div>`, tablas) usar `icono_html()` de `views/common.py`. Los selectores, multiselect y tablas (`st.dataframe`) no muestran íconos: ahí va texto plano, y la cuenta principal se marca con `★`. Validar nombres contra `streamlit.material_icon_names.ALL_MATERIAL_ICONS`.
 - **Navegación:** si se renombra una opción del menú en `app.py`, actualizar también `IR` en `views/inicio.py` y `OPCION_TARJETAS` en `views/finanzas/__init__.py`, que navegan por el texto exacto de la opción.
 - **Colores:** el color por defecto es `#BFA181` (`svc.COLOR_DEFECTO`). Para mostrar el color de recetas o categorías usar `color_ui()` de `views/common.py`, que muestra el azul antiguo `#4F8BF9` (`svc.COLOR_DEFECTO_ANTERIOR`) como dorado.
-- **Mes de las finanzas:** puede empezar en un día distinto del 1 (`Familia.FamiliaDiaInicioMes`, se edita con `ajuste_inicio_mes()` en Dashboard y Presupuestos). Nunca calcular el mes en curso con `hoy.year`/`hoy.month`: usar `svc.periodo_de_fecha(hoy, svc.dia_inicio_mes(db, familia_id))`, y `rango_periodo()` de `views/common.py` para mostrar las fechas.
+- **Mes de las finanzas:** puede empezar en un día distinto del 1 (`Familia.FamiliaDiaInicioMes`, se edita con `ajuste_inicio_mes()` en Dashboard y Presupuestos). Nunca calcular el mes en curso con `hoy.year`/`hoy.month`: usar `svc.periodo_de_fecha(reloj.hoy(), svc.dia_inicio_mes(db, familia_id))`, y `rango_periodo()` de `views/common.py` para mostrar las fechas.
 - **Recurrentes automáticos:** con `MovimientoRecurrenteAutomatico`, `_recurrentes_automaticos()` en `app.py` llama a `svc.registrar_recurrentes_automaticos()` una vez al día por sesión y familia, al abrir la app (no hay proceso en segundo plano). Cada ocurrencia va en su transacción; si una falla, ese recurrente queda pendiente para registrarlo a mano. Con rol `L` no se hace nada.
 - **Porcentajes:** usar `porcentaje()` de `views/common.py` (coma decimal: `12,3 %`). No usar `:.1f %` ni `:.1%`.
 - **Botones:** un solo `type="primary"` visible por vista o bloque. Los botones que se repiten (uno por fila o por categoría) van como secundarios.

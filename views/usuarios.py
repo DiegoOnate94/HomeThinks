@@ -5,6 +5,7 @@ from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles  # (Sistema de Diseño Paper Card; el CSS se inyecta desde app.py)
 from database import SessionLocal
@@ -135,7 +136,7 @@ def _solicitudes(solicitudes: list[svc.SolicitudClaveVista]) -> None:
             nota = f"<br><small>«{escape(s.nota)}»</small>" if s.nota else ""
             estado = " " + _chip("Desactivado", "ht-chip-alert") if not s.activo else ""
             # Nombre solo en su línea: en el teléfono el "·" no queda suelto al final de una línea.
-            c[0].markdown(f"**{escape(s.nombre)}**<br><small>{escape(s.user)} · {s.fecha:%d/%m/%Y %H:%M}</small>"
+            c[0].markdown(f"**{escape(s.nombre)}**<br><small>{escape(s.user)} · {reloj.de_servidor(s.fecha):%d/%m/%Y %H:%M}</small>"
                           f"{estado}{nota}", unsafe_allow_html=True)
             with c[1]:
                 if st.button(":material/refresh: Generar", key=f"usr_sol_gen_{s.solicitud_id}", width="stretch",

@@ -1,9 +1,9 @@
 """Vista: Créditos y Obligaciones (préstamos, tasas y tabla de amortización)."""
-from datetime import date
 from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles
 from database import SessionLocal
@@ -58,7 +58,7 @@ def seccion_metricas(creditos: list) -> None:
         c[1].metric("Compromiso mensual", moneda(r.compromiso_mensual),
                     help="Suma de la próxima cuota pendiente (capital + interés + seguro) de cada crédito activo.")
         if r.proximo_vencimiento:
-            dias = (r.proximo_vencimiento - date.today()).days
+            dias = (r.proximo_vencimiento - reloj.hoy()).days
             estado = f"vencida hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
             c[2].metric("Próximo vencimiento", r.proximo_vencimiento.strftime("%d/%m/%Y"),
                         delta=f"{r.proximo_credito} · {estado}", delta_color="off" if dias >= 0 else "inverse")
@@ -93,7 +93,7 @@ def form_nuevo_credito(cuentas: list) -> None:
                              max_value=1000.0 if tipo == "EA" else 25.0, step=0.01, format="%.2f",
                              key=f"{k}_tasa_{tipo}",
                              help="Usa la tasa *cobrada* del extracto (no la pactada si el banco aplica otra).")
-    primera = c[1].date_input("Próxima cuota", value=date.today(), format="DD/MM/YYYY",
+    primera = c[1].date_input("Próxima cuota", value=reloj.hoy(), format="DD/MM/YYYY",
                               key=f"{k}_fecha")
     dia = c[2].number_input("Día de pago", min_value=1, max_value=31, value=primera.day, step=1,
                             key=f"{k}_dia_{primera.isoformat()}")
@@ -165,7 +165,7 @@ def tabla_cuotas(credito) -> None:
         "Saldo": moneda(q.CreditoCuotaSaldo),
         "Estado": ("Pagada (histórica)" if svc.es_cuota_historica(q) else "Pagada")
         if q.CreditoCuotaEstado == "C" else (
-            "Vencida" if q.CreditoCuotaFechaVence < date.today() else "Pendiente"),
+            "Vencida" if q.CreditoCuotaFechaVence < reloj.hoy() else "Pendiente"),
     } for q in sorted(credito.cuotas, key=lambda q: q.CreditoCuotaNumero)]
     solo_pendientes = st.toggle("Ver solo cuotas pendientes", key=f"cre_tabla_pend_{credito.CreditoId}")
     if solo_pendientes:
@@ -216,7 +216,7 @@ def form_pagar(credito, cuentas: list, subcategorias: list) -> None:
                f"Seguro {moneda(cuota.CreditoCuotaSeguro)}. Solo el capital reduce el saldo del crédito.")
     cuenta_id = _selector_cuenta(cuentas, f"{k}_cta", credito.CuentaId)
     sub_id = _selector_subcategoria(subcategorias, f"{k}_sub")
-    fecha = st.date_input("Fecha de pago", value=date.today(), format="DD/MM/YYYY", key=f"{k}_fecha")
+    fecha = st.date_input("Fecha de pago", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
     if st.button("Confirmar pago", type="primary", key=f"{k}_ok"):
         ejecutar(svc.pagar_cuota_credito, familia_id(), credito.CreditoId, cuota.CreditoCuotaNumero, cuenta_id,
                  sub_id, fecha, usuario_id(),
@@ -232,7 +232,7 @@ def form_abono(credito, cuentas: list, subcategorias: list) -> None:
     with st.container(key=f"{k}_par2_monto"):
         monto = st.number_input("Monto", min_value=0.0, max_value=saldo, step=100_000.0, format="%.2f",
                                 key=f"{k}_monto", help=f"Máximo el saldo a capital: {moneda(saldo)}.")
-        fecha = st.date_input("Fecha", value=date.today(), format="DD/MM/YYYY", key=f"{k}_fecha")
+        fecha = st.date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
     origen = st.radio("Origen del dinero", list(ORIGENES_ABONO), format_func=ORIGENES_ABONO.get,
                       key=f"{k}_origen",
                       help="Ej.: 'Pago Subsidio Regional' del extracto es un abono de un tercero.")
@@ -271,7 +271,7 @@ def form_extracto(credito) -> None:
     numero = c[0].number_input("Cuota a cancelar", min_value=1, max_value=svc.MAX_PLAZO_CREDITO,
                                value=proxima.CreditoCuotaNumero if proxima else 1, step=1, key=f"{k}_num")
     fecha = c[1].date_input("Fecha de pago", format="DD/MM/YYYY", key=f"{k}_fecha",
-                            value=proxima.CreditoCuotaFechaVence if proxima else date.today())
+                            value=proxima.CreditoCuotaFechaVence if proxima else reloj.hoy())
     with st.container(key=f"{k}_par2_cuota"):
         c = st.columns(2)
     cuota = c[0].number_input("Valor de cuota", min_value=0.0, value=num(credito.CreditoCuotaValor),

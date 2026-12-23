@@ -5,6 +5,7 @@ from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
@@ -96,7 +97,7 @@ def calendario_multiple(key: str, mes_inicial: date) -> set[date]:
     for col, nombre in zip(cab, DIAS):
         col.markdown(f"<div style='text-align:center;font-size:.75rem;font-weight:700;"
                      f"color:#64748B'>{nombre[:2]}</div>", unsafe_allow_html=True)
-    hoy = date.today()
+    hoy = reloj.hoy()
     for semana in calendar.Calendar(firstweekday=0).monthdatescalendar(mes.year, mes.month):
         cols = st.columns(7)
         for col, d in zip(cols, semana):
@@ -337,7 +338,7 @@ def grilla_semana(desde: date, hasta: date, hoy: date, por_dia: dict) -> str:
 
 @st.dialog("Asignar receta", width="medium", position="right", icon=":material/add:")
 def ventana_asignar(desde: date, hasta: date) -> None:
-    hoy = date.today()
+    hoy = reloj.hoy()
     with st.container(key="menu_drawer_asignar"), SessionLocal() as db:
         por_nombre = {r.RecetaNombre: r for r in svc.listar_recetas(db, familia_id())}
         # El contenedor con key mantiene las 7 columnas del calendario en el móvil (ver styles.py).
@@ -370,7 +371,7 @@ def ventana_asignar(desde: date, hasta: date) -> None:
 @st.dialog("Copiar comidas a otro rango", width="medium", position="right", icon=":material/content_copy:")
 def ventana_copiar(desde: date, hasta: date) -> None:
     with st.container(key="menu_drawer_copiar"), SessionLocal() as db:
-        copiar_rango(db, date.today(), desde, hasta)
+        copiar_rango(db, reloj.hoy(), desde, hasta)
 
 
 @st.dialog("Eliminar comidas de un rango", width="medium", position="right", icon=":material/delete:")
@@ -436,9 +437,9 @@ def mover_rango(dias: int | None) -> None:
     rango = st.session_state.get(CLAVE_RANGO) or ()
     if not isinstance(rango, (tuple, list)):
         rango = (rango,)
-    desde = rango[0] if rango else date.today()
+    desde = rango[0] if rango else reloj.hoy()
     largo = (rango[1] - desde) if len(rango) == 2 else timedelta(days=6)
-    desde = date.today() if dias is None else desde + timedelta(days=dias)
+    desde = reloj.hoy() if dias is None else desde + timedelta(days=dias)
     st.session_state[CLAVE_RANGO] = (desde, desde + largo)
 
 
@@ -446,7 +447,7 @@ def render(db) -> None:
     asignar, copiar, eliminar = encabezado_menu()
     mostrar_flash()
 
-    hoy = date.today()
+    hoy = reloj.hoy()
     # Sin value=: el rango vive en session_state para que las flechas de la vista de la semana lo muevan.
     if CLAVE_RANGO not in st.session_state:
         st.session_state[CLAVE_RANGO] = (hoy, hoy + timedelta(days=6))

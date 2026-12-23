@@ -1,10 +1,11 @@
 """Vista: Listas de Compras."""
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
@@ -807,7 +808,7 @@ def vista_previa_lista(previa, todas: bool, frecuencia: str) -> None:
 
 @st.dialog("Generar lista de compras", width="medium", position="right", icon=":material/add:")
 def ventana_generar() -> None:
-    hoy = date.today()
+    hoy = reloj.hoy()
     with st.container(key="lc_drawer_generar"), SessionLocal() as db:
         marcados = svc.listar_por_comprar(db, familia_id())
         # Tipo de lista = frecuencia de compra del artículo. Fuera de un form para que al cambiarlo se

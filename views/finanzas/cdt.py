@@ -4,6 +4,7 @@ from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles
 from database import SessionLocal
@@ -27,7 +28,7 @@ def _pct(valor) -> str:
 
 
 def _cuando(fecha: date) -> str:
-    dias = (fecha - date.today()).days
+    dias = (fecha - reloj.hoy()).days
     return f"hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
 
 
@@ -101,7 +102,7 @@ def form_nuevo_cdt(db, cuenta) -> None:
     monto = input_monto(c[0], "Monto", cuenta, f"{k}_monto_{cuenta.MonedaId}")
     tasa = c[1].number_input("Tasa (% E.A.)", min_value=0.0, max_value=100.0, step=0.05, format="%.2f",
                              key=f"{k}_tasa", help="Tasa efectiva anual pactada con el banco.")
-    apertura = c[2].date_input("Apertura", value=date.today(), format="DD/MM/YYYY", key=f"{k}_apertura")
+    apertura = c[2].date_input("Apertura", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_apertura")
     c = fila_plazo
     plazo = c[0].number_input("Plazo (días)", min_value=1, max_value=svc.MAX_PLAZO_CDT, value=360, step=30,
                               key=f"{k}_plazo", help="Plazos comunes: 90, 180, 360 o 540 días.")
@@ -159,7 +160,7 @@ def tabla_pagos(cdt) -> None:
         "Retención": _m(p.CDTPagoRetencion, mon),
         "Neto": _m(p.CDTPagoMontoNeto, mon),
         "Estado": "Cobrado" if p.CDTPagoEstado == "C" else (
-            "Por cobrar" if p.CDTPagoFecha <= date.today() else "Pendiente"),
+            "Por cobrar" if p.CDTPagoFecha <= reloj.hoy() else "Pendiente"),
     } for i, p in enumerate(pagos, start=1)], hide_index=True, width="stretch",
         height=min(38 + 35 * len(pagos), 320))
 
@@ -180,7 +181,7 @@ def form_cobrar(cdt, subcategorias: list) -> None:
         neto = input_monto(st, "Neto", cdt.cuenta, f"{k}_neto_{pago.CDTPagoId}",
                            value=num(pago.CDTPagoMontoNeto),
                            help="Interés neto recibido. Ajústalo si el banco pagó un valor distinto al proyectado.")
-        fecha = st.date_input("Fecha de pago", value=min(pago.CDTPagoFecha, date.today()), format="DD/MM/YYYY",
+        fecha = st.date_input("Fecha de pago", value=min(pago.CDTPagoFecha, reloj.hoy()), format="DD/MM/YYYY",
                               key=f"{k}_fecha")
     sub_id = _selector_subcategoria(subcategorias, f"{k}_sub")
     if st.button("Confirmar cobro", type="primary", key=f"{k}_ok"):
@@ -191,7 +192,7 @@ def form_cobrar(cdt, subcategorias: list) -> None:
 def form_liquidar(cdt, subcategorias: list) -> None:
     mon = cdt.moneda
     k = f"cdt_liq_{cdt.CDTId}"
-    vencido = date.today() >= cdt.CDTFechaVencimiento
+    vencido = reloj.hoy() >= cdt.CDTFechaVencimiento
     pendientes = [p for p in svc.pagos_cdt_ordenados(cdt) if p.CDTPagoEstado == "P"]
     ultimo = pendientes[-1] if pendientes else None
     intereses = sum(num(p.CDTPagoMontoNeto) for p in pendientes)
@@ -204,7 +205,7 @@ def form_liquidar(cdt, subcategorias: list) -> None:
         if ultimo is not None:
             neto = input_monto(st, "Neto", cdt.cuenta, f"{k}_neto", value=num(ultimo.CDTPagoMontoNeto),
                                help="Interés neto del último pago. Ajústalo al valor que realmente abonó el banco.")
-        fecha = st.date_input("Fecha", value=max(cdt.CDTFechaVencimiento, date.today()),
+        fecha = st.date_input("Fecha", value=max(cdt.CDTFechaVencimiento, reloj.hoy()),
                               min_value=cdt.CDTFechaVencimiento, format="DD/MM/YYYY", key=f"{k}_fecha")
     sub_id = _selector_subcategoria(subcategorias, f"{k}_sub")
     if st.button("Confirmar liquidación", type="primary", key=f"{k}_ok"):
@@ -221,7 +222,7 @@ def form_cancelar(cdt, subcategorias: list) -> None:
                "(0 si los pierdes por la cancelación).")
     with st.container(key=f"{k}_par2_int"):
         intereses = input_monto(st, "Intereses", cdt.cuenta, f"{k}_int")
-        fecha = st.date_input("Fecha", value=date.today(), min_value=cdt.CDTFechaApertura,
+        fecha = st.date_input("Fecha", value=reloj.hoy(), min_value=cdt.CDTFechaApertura,
                               format="DD/MM/YYYY", key=f"{k}_fecha")
     sub_id = _selector_subcategoria(subcategorias, f"{k}_sub") if intereses > 0 else None
     if st.button(":material/cancel: Confirmar cancelación", type="primary", key=f"{k}_ok"):
@@ -271,13 +272,13 @@ def tarjeta_cdt(cdt) -> str | None:
                     delta=f"{_m(cobrado, mon)} cobrados" if cobrado else None, delta_color="off",
                     help=f"Retención aplicada: {_pct(cdt.CDTRetencionPct or 0)}.")
         c[2].metric("Vencimiento", cdt.CDTFechaVencimiento.strftime("%d/%m/%Y"),
-                    delta=_cuando(cdt.CDTFechaVencimiento), delta_color="off" if date.today() < cdt.CDTFechaVencimiento
+                    delta=_cuando(cdt.CDTFechaVencimiento), delta_color="off" if reloj.hoy() < cdt.CDTFechaVencimiento
                     else "inverse")
-        transcurrido = (date.today() - cdt.CDTFechaApertura).days
+        transcurrido = (reloj.hoy() - cdt.CDTFechaApertura).days
         avance = min(max(transcurrido / cdt.CDTPlazoDias, 0.0), 1.0) if cdt.CDTPlazoDias else 1.0
         st.progress(avance, text=f"Plazo transcurrido: {porcentaje(100 * avance, 0)} (abierto el "
                                  f"{cdt.CDTFechaApertura.strftime('%d/%m/%Y')})")
-        if date.today() >= cdt.CDTFechaVencimiento:
+        if reloj.hoy() >= cdt.CDTFechaVencimiento:
             st.warning(":material/alarm: El CDT ya venció: liquídalo para registrar el capital y los intereses en tu cuenta.")
         with st.expander(":material/table_rows: Calendario de intereses"):
             tabla_pagos(cdt)
@@ -289,7 +290,7 @@ def tarjeta_cdt(cdt) -> str | None:
                 and c[0].button(f":material/payments: Cobrar intereses #{svc.pagos_cdt_ordenados(cdt).index(pago) + 1}",
                                 width="stretch", key=f"cdt_btn_cobrar_{k}")):
             accion = "cobrar"
-        vencido = date.today() >= cdt.CDTFechaVencimiento
+        vencido = reloj.hoy() >= cdt.CDTFechaVencimiento
         if c[1].button(":material/flag: Liquidar al vencimiento", width="stretch", key=f"cdt_btn_liquidar_{k}",
                        disabled=not vencido,
                        help=None if vencido else f"Disponible desde el {cdt.CDTFechaVencimiento.strftime('%d/%m/%Y')}."):

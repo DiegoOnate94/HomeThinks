@@ -9,6 +9,7 @@ from html import escape
 import streamlit as st
 from streamlit.logger import get_logger
 
+import reloj
 import services as svc
 import styles  # noqa: F401  (Sistema de Diseño Paper Card; el CSS se inyecta desde app.py)
 from database import SessionLocal
@@ -80,6 +81,23 @@ def sesion_activa() -> tuple[int, int] | None:
     """(UsuarioId, FamiliaId) de quien usa la app, para que services.py exija su rol al guardar."""
     uid, fid = st.session_state.get("UsuarioId"), st.session_state.get("FamiliaId")
     return None if uid is None or fid is None else (uid, fid)
+
+
+def fijar_zona(zona: str | None) -> None:
+    """Zona horaria de la familia activa. La anota acceso.validar() en cada ejecución; queda en la sesión porque las
+    ventanas (fragmentos) se vuelven a ejecutar solas."""
+    st.session_state["_zona"] = zona
+
+
+def zona_activa() -> str | None:
+    return st.session_state.get("_zona")
+
+
+def selector_pais(zona: str, key: str) -> str:
+    """Campo «País» de una familia; devuelve la zona horaria elegida."""
+    return st.selectbox("País", reloj.ZONAS, index=reloj.ZONAS.index(zona if zona in reloj.ZONAS else reloj.ZONA_DEFECTO),
+                        format_func=reloj.etiqueta_zona, key=key,
+                        help="Define la fecha y la hora que usa la app para esta familia.")
 
 
 def solo_lectura(db) -> bool:
@@ -235,7 +253,7 @@ def ajuste_inicio_mes(db, key: str) -> None:
     with st.popover(":material/edit_calendar: Inicio del mes", help="Elige qué día empieza tu mes de gastos."):
         dia = st.selectbox("El mes empieza el día", range(1, 32), index=actual - 1, key=f"{key}_dia_{actual}",
                            format_func=lambda d: "1 (mes calendario)" if d == 1 else str(d))
-        p = svc.periodo_de_fecha(date.today(), dia)
+        p = svc.periodo_de_fecha(reloj.hoy(), dia)
         st.markdown(f"Mes en curso: **{MESES[p.mes - 1]} {p.anio}** · {rango_periodo(p)}")
         if dia > 28:
             st.caption("En los meses que no tienen ese día, empieza el último día del mes.")
@@ -294,12 +312,13 @@ def form_crear_familia(clave: str, principal: bool = False) -> None:
     with st.form(f"form_{clave}", border=False):
         nombre = st.text_input("Nombre de la familia", max_chars=100, placeholder="Ej: Casa de la playa")
         personal = st.checkbox("Personal (solo yo)", help="No admite más miembros. No se puede cambiar después.")
+        zona = selector_pais(zona_activa() or reloj.ZONA_DEFECTO, f"{clave}_pais")
         if not st.form_submit_button("Crear familia", type="primary" if principal else "secondary",
                                      width="stretch" if principal else "content"):
             return
     with SessionLocal() as db:
         try:
-            familia = svc.crear_familia(db, usuario_id(), nombre, personal)
+            familia = svc.crear_familia(db, usuario_id(), nombre, personal, zona)
         except svc.ServiceError as e:
             st.error(str(e))
             return

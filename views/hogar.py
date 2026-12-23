@@ -8,13 +8,14 @@ from urllib.parse import urlsplit
 import segno
 import streamlit as st
 
+import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.acceso import PARAM_INVITACION
 from views.common import (MESES, cambiar_familia, campos_codigo, campos_nueva_clave, ejecutar, familia_id,
                           familias_archivadas, form_crear_familia,
-                          guardar_seguridad, mostrar_flash, usuario_id)
+                          guardar_seguridad, mostrar_flash, selector_pais, usuario_id)
 
 AYUDA_ROLES = ("Administrador: registra y gestiona personas. Miembro: registra y edita todo. "
                "Solo lectura: consulta, sin guardar cambios.")
@@ -162,10 +163,11 @@ def _invitar(db, familia: svc.FamiliaVista) -> None:
     if pendientes:
         st.markdown("**Invitaciones pendientes**")
     for i in pendientes:
+        vence = reloj.de_servidor(i.vence)
         with st.container(key=f"hog_row_inv_{i.invitacion_id}"):
             c = st.columns([3, 1.6], vertical_alignment="center")
         c[0].markdown(f"{escape(i.para or 'Sin nombre')}<br><small>{svc.ROLES_FAMILIA[i.rol]} · vence el "
-                      f"{i.vence.day} de {MESES[i.vence.month - 1].lower()}</small>", unsafe_allow_html=True)
+                      f"{vence.day} de {MESES[vence.month - 1].lower()}</small>", unsafe_allow_html=True)
         if c[1].button(":material/close: Anular", key=f"hog_inv_anular_{i.invitacion_id}", width="stretch"):
             st.session_state.pop("hog_invitacion", None)  # podría ser la que está en pantalla
             ejecutar(svc.anular_invitacion, usuario_id(), familia.familia_id, i.invitacion_id,
@@ -203,9 +205,12 @@ def _agregar_persona(db, familia: svc.FamiliaVista) -> None:
 def _datos_familia(familia: svc.FamiliaVista) -> None:
     with st.form(f"form_familia_{familia.familia_id}", border=False):
         nombre = st.text_input("Nombre", value=familia.nombre, max_chars=100)
-        if st.form_submit_button("Guardar nombre", type="primary"):
-            ejecutar(svc.renombrar_familia, usuario_id(), familia.familia_id, nombre,
-                     ok="Nombre de la familia actualizado.")
+        zona = selector_pais(familia.zona, f"hog_pais_{familia.familia_id}_{familia.zona}")
+        st.caption(f"Ahora son las {reloj.ahora(familia.zona):%H:%M} del {reloj.ahora(familia.zona):%d/%m/%Y} en "
+                   f"{reloj.etiqueta_zona(familia.zona)}. Al cambiar de país, las fechas ya guardadas no cambian.")
+        if st.form_submit_button("Guardar", type="primary"):
+            ejecutar(svc.actualizar_familia, usuario_id(), familia.familia_id, nombre, zona,
+                     ok="Datos de la familia actualizados.")
     if familia.es_propietario:
         st.divider()
         st.markdown("**Archivar familia**")
@@ -303,7 +308,7 @@ def encabezado(familia: svc.FamiliaVista) -> None:
                                 help="Invítala con un enlace o QR, o crea su usuario")
         if admin:
             editar = st.button(":material/edit: Editar familia", key="hog_btn_editar",
-                               help="Cambiar el nombre o archivar la familia")
+                               help="Cambiar el nombre o el país, o archivar la familia")
         nueva = st.button(":material/add: Nueva familia", key="hog_btn_nueva",
                           type="secondary" if admin and not familia.es_personal else "primary",
                           help="Crea otra familia con sus propias cuentas, despensa y listas")

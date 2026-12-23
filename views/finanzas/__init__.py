@@ -5,6 +5,7 @@ from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
@@ -418,7 +419,7 @@ def form_mover_dinero_bolsillo(padre, bolsillo) -> None:
             origen, destino = (padre, bolsillo) if sentido == hacia else (bolsillo, padre)
             with SessionLocal() as s:
                 try:
-                    svc.registrar_transferencia(s, origen.CuentaId, destino.CuentaId, monto, date.today(),
+                    svc.registrar_transferencia(s, origen.CuentaId, destino.CuentaId, monto, reloj.hoy(),
                                                 usuario_id(), "", familia_id=familia_id())
                 except svc.ServiceError as e:
                     st.error(str(e))
@@ -841,7 +842,7 @@ def form_movimiento(db) -> None:
         cuenta_sel = por_cta[cuenta_id]
         monto = input_monto(c[1], "Monto", cuenta_sel, f"fin_mov_monto_{n}_{cuenta_sel.MonedaId}",
                             help="El movimiento se registra en la moneda de la cuenta elegida.")
-        fecha = c[2].date_input("Fecha", value=date.today(), format="DD/MM/YYYY", key=f"fin_mov_fecha_{n}")
+        fecha = c[2].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_mov_fecha_{n}")
         descripcion = st.text_input("Descripción (opcional)", key=f"fin_mov_desc_{n}", max_chars=250)
         extra = {}
         if por_cta[cuenta_id].CuentaTipo == "TCR":
@@ -891,7 +892,7 @@ def form_transferencia(db) -> None:
         with st.container(key="fin_tra_fila_2"):
             c = st.columns([2, 2, 3])
         monto = input_monto(c[0], "Sale de origen" if cambio else "Monto", origen, f"fin_tra_monto_{n}_{par}")
-        fecha = c[1].date_input("Fecha", value=date.today(), format="DD/MM/YYYY", key=f"fin_tra_fecha_{n}")
+        fecha = c[1].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_tra_fecha_{n}")
         descripcion = c[2].text_input("Descripción (opcional)", max_chars=250, key=f"fin_tra_desc_{n}")
         monto_destino = None
         if cambio:
@@ -1035,7 +1036,7 @@ def editor_reparto(catalogo: list[str], valor: float, key: str,
 
 def fecha_min_compra() -> date:
     """Fecha más antigua permitida para una compra con tarjeta (MAX_CUOTAS meses atrás)."""
-    hoy = date.today()
+    hoy = reloj.hoy()
     total = hoy.year * 12 + hoy.month - 1 - svc.MAX_CUOTAS
     anio, mes = total // 12, total % 12 + 1
     import calendar
@@ -1095,8 +1096,8 @@ def form_nueva_compra(tarjeta, etiquetas: list[str], subcategorias: list) -> Non
     with st.container(key="tcr_compra_par2_valor"):
         c = st.columns(2)
     valor = c[0].number_input("Valor total", min_value=0.0, step=10000.0, format="%.0f", key=f"{k}_valor")
-    fecha = c[1].date_input("Fecha de compra", value=date.today(), format="DD/MM/YYYY", key=f"{k}_fecha",
-                            min_value=fecha_min_compra(), max_value=date.today(),
+    fecha = c[1].date_input("Fecha de compra", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha",
+                            min_value=fecha_min_compra(), max_value=reloj.hoy(),
                             help=f"No puede ser futura ni de hace más de {svc.MAX_CUOTAS} meses.")
     with st.container(key="tcr_compra_par2_cuotas"):
         cuotas = st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
@@ -1198,7 +1199,7 @@ def form_editar_compra(compra, etiquetas: list[str], subcategorias: list) -> Non
                       tipo_defecto="MV" if actual_mv > float(svc.TASA_MV_SOSPECHOSA) else "EA")
     fecha = st.date_input("Fecha de compra", value=compra.CompraTarjetaFecha, format="DD/MM/YYYY",
                           key=f"{p}_fecha", min_value=min(fecha_min_compra(), compra.CompraTarjetaFecha),
-                          max_value=date.today())
+                          max_value=reloj.hoy())
     actual = [(x.etiqueta.EtiquetaNombre, num(x.CompraTarjetaEtiquetaMonto)) for x in compra.distribucion]
     reparto, valido = editor_reparto(etiquetas, num(compra.CompraTarjetaValorTotal), key=f"{p}_rep",
                                      actual=actual)
@@ -1552,7 +1553,7 @@ def form_pagar_tarjeta(db, tarjeta, estado) -> None:
     monto = None
     if modo == "otro":
         monto = input_monto(c[0], "Monto", tarjeta, f"{k}_monto")
-    fecha = c[1].date_input("Fecha", value=date.today(), format="DD/MM/YYYY", key=f"{k}_fecha")
+    fecha = c[1].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
     try:
         importe = num(svc.monto_pago_tarjeta(estado, modo, monto)) if modo != "otro" or monto else 0.0
     except svc.ServiceError:
@@ -1870,7 +1871,7 @@ def historial_transacciones(db) -> None:
         tipos = c[0].multiselect("Tipo", list(TRX_TIPOS), format_func=TRX_TIPOS.get, placeholder="Todos",
                                  key="fin_trx_tipos") or list(TRX_TIPOS)
         dia_inicio = svc.dia_inicio_mes(db, familia_id())
-        en_curso = svc.periodo_de_fecha(date.today(), dia_inicio)
+        en_curso = svc.periodo_de_fecha(reloj.hoy(), dia_inicio)
         n_mes = en_curso.anio * 12 + en_curso.mes - 1
         meses = [((n_mes - i) // 12, (n_mes - i) % 12 + 1)
                  for i in range(24)]

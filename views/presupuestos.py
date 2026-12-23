@@ -1,9 +1,9 @@
 """Vista: Presupuestos (tope mensual por subcategoría de gasto y su ejecución)."""
-from datetime import date
 from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
@@ -48,7 +48,7 @@ def selector_pasillos(db, sub_id, key: str):
 
 def preparar_periodo(db) -> tuple[int, int]:
     """Fija el mes elegido (por defecto, el mes en curso) antes de dibujar el encabezado, que lo usa."""
-    en_curso = svc.periodo_de_fecha(date.today(), svc.dia_inicio_mes(db, familia_id()))
+    en_curso = svc.periodo_de_fecha(reloj.hoy(), svc.dia_inicio_mes(db, familia_id()))
     if st.session_state.pop("_inicio_mes_cambio", False):  # cambió el día de inicio: volver al mes en curso
         st.session_state["pre_anio"], st.session_state["pre_mes"] = en_curso.anio, en_curso.mes
     st.session_state.setdefault("pre_anio", en_curso.anio)
@@ -57,7 +57,7 @@ def preparar_periodo(db) -> tuple[int, int]:
 
 
 def selector_periodo(db) -> tuple[int, int]:
-    hoy = date.today()
+    hoy = reloj.hoy()
     dia = svc.dia_inicio_mes(db, familia_id())
     with st.container(border=True):
         with st.container(key="pre_par2_periodo"):  # en el teléfono, Año | Mes en una línea (styles.py)

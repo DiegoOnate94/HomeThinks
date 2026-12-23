@@ -9,6 +9,7 @@ from html import escape
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles
 from database import SessionLocal
@@ -92,7 +93,7 @@ def _mayuscula(texto: str) -> str:
 
 
 def _cuando(fecha: date) -> str:
-    dias = (fecha - date.today()).days
+    dias = (fecha - reloj.hoy()).days
     return f"hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
 
 
@@ -153,7 +154,7 @@ def seccion_metricas(tipo: str, prestamos: list, t: dict) -> None:
                         delta=f"+ {_m(r.intereses, r.moneda)} en intereses" if r.intereses > 0 else None,
                         delta_color="off", help="Capital ya pagado de los préstamos activos.")
             if r.proximo_vence:
-                vencido = r.proximo_vence < date.today()
+                vencido = r.proximo_vence < reloj.hoy()
                 c[2].metric("Próximo pago acordado", r.proximo_vence.strftime("%d/%m/%Y"),
                             delta=f"{r.proximo_deudor} · {_cuando(r.proximo_vence)}",
                             delta_color="inverse" if vencido else "off")
@@ -179,7 +180,7 @@ def form_nuevo_prestamo(tipo: str, cuentas: list, personas: list[str]) -> None:
     with st.container(key=f"pre_fila_{tipo}"):
         c = st.columns(3)
     monto = _input_valor(c[0], "Monto", cuenta, f"{k}_monto_{cuenta.MonedaId if cuenta else 0}")
-    fecha = c[1].date_input("Fecha", value=date.today(), format="DD/MM/YYYY", key=f"{k}_fecha")
+    fecha = c[1].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
     con_fecha = c[2].toggle("Con fecha de pago", key=f"{k}_confecha")
     vence = None
     if con_fecha:
@@ -313,7 +314,7 @@ def form_pago(prestamo, cuentas: list, subcategorias: list, t: dict) -> None:
         sub_id = _selector_subcategoria(subcategorias, f"{k}_sub", t["sub_interes"])
         st.caption(t["interes_nota"])
     with st.container(key=f"{k}_par2_fecha"):
-        fecha = st.date_input("Fecha del pago", value=date.today(), min_value=prestamo.PrestamoFecha,
+        fecha = st.date_input("Fecha del pago", value=reloj.hoy(), min_value=prestamo.PrestamoFecha,
                               format="DD/MM/YYYY", key=f"{k}_fecha")
         nota = st.text_input("Nota (opcional)", max_chars=250, key=f"{k}_nota")
     with st.container(key=f"{k}_par2_botones"):
@@ -342,7 +343,7 @@ def form_editar(prestamo) -> None:
     vence = cuota = proxima = None
     if st.toggle("Con fecha de pago", value=prestamo.PrestamoFechaVence is not None, key=f"{k}_confecha"):
         vence = st.date_input("Fecha de pago acordada", min_value=prestamo.PrestamoFecha, format="DD/MM/YYYY",
-                              value=prestamo.PrestamoFechaVence or max(date.today(), prestamo.PrestamoFecha),
+                              value=prestamo.PrestamoFechaVence or max(reloj.hoy(), prestamo.PrestamoFecha),
                               key=f"{k}_vence")
     if st.toggle("Se paga una cuota fija cada mes", value=bool(prestamo.PrestamoCuotaValor), key=f"{k}_concuota",
                  help="El mismo valor todos los meses. Si hay tasa de interés, la cuota ya la incluye."):

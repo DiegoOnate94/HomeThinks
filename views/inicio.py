@@ -7,6 +7,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import reloj
 import services as svc
 import styles
 from database import SessionLocal
@@ -112,8 +113,8 @@ def _config_grafico(chart: alt.Chart) -> alt.Chart:
 def _encabezado(db) -> None:
     perfil = svc.obtener_perfil_sesion(db, usuario_id(), familia_id())
     nombre = perfil.usuario_nombre.split()[0] if perfil.usuario_nombre else ""
-    hoy = date.today()
-    styles.render_page_header(f"{_saludo(datetime.now())}, {nombre}".rstrip(", "),
+    hoy = reloj.hoy()
+    styles.render_page_header(f"{_saludo(reloj.ahora())}, {nombre}".rstrip(", "),
                               f"{_fecha_larga(hoy)} · {perfil.familia_nombre}")
 
 

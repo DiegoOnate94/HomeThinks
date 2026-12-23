@@ -93,6 +93,16 @@ class Familia(Base):
     listas_compra: Mapped[List["ListaCompra"]] = relationship(back_populates="familia")
 
 
+class FamiliaUbicacion(Base):
+    """País y zona horaria de la familia (ver reloj.py). Sin fila: reloj.ZONA_DEFECTO. Va aparte de Familia porque
+    PostgreSQL no deja recrear una tabla a la que apuntan otras para agregarle columnas (database.py)."""
+    __tablename__ = "FamiliaUbicacion"
+
+    FamiliaId: Mapped[int] = mapped_column(ForeignKey("Familia.FamiliaId"), primary_key=True, autoincrement=False)
+    PaisCodigo: Mapped[str] = mapped_column(String(2), nullable=False)  # ISO 3166
+    ZonaHoraria: Mapped[str] = mapped_column(String(50), nullable=False)  # IANA, p. ej. America/Bogota
+
+
 class FamiliaMiembro(Base):
     __tablename__ = "FamiliaMiembro"
     __table_args__ = (UniqueConstraint("FamiliaId", "UsuarioMiembroFamiliaId", name="UQ_FamiliaMiembro"),)

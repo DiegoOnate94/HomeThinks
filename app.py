@@ -2,16 +2,16 @@
 
 No consulta la BD directamente: las vistas usan services.py.
 """
-from datetime import date
 
 import streamlit as st
 
+import reloj
 import services as svc
 import styles
 from database import SessionLocal, init_db, revisar_archivo_db
 from views import acceso, calendario, compras, despensa, finanzas, hogar, inicio, menu, presupuestos, recetario, usuarios
 from views.common import (cambiar_familia, cerrar_sesion, familia_id, navegar, plural, seccion_segura,
-                          sesion_activa, usuario_id)
+                          sesion_activa, usuario_id, zona_activa)
 from views.finanzas import cdt, creditos, prestamos, recurrentes
 
 st.set_page_config(page_title="HomeThinks", page_icon=styles.FAVICON, layout="wide")
@@ -26,6 +26,7 @@ def _arranque() -> bool:
 
 _arranque()
 revisar_archivo_db()  # tras publicar una base nueva en la nube, no seguir usando conexiones al archivo anterior
+reloj.definir_zona_activa(zona_activa)  # reloj.hoy() y reloj.ahora() dan la hora de la familia de esta sesión
 svc.definir_sesion_activa(sesion_activa)  # services.py exige el rol de esta sesión en cada escritura
 
 # Sin sesión vigente y una familia activa no se dibuja nada más.
@@ -40,7 +41,7 @@ with SessionLocal() as db:
 def _recurrentes_automaticos() -> None:
     """Registra los recurrentes automáticos vencidos una vez al día por sesión (y al cambiar de familia, que
     vacía st.session_state). Avisa con un toast lo que registró y lo que quedó pendiente."""
-    marca = (familia_id(), date.today())
+    marca = (familia_id(), reloj.hoy())
     if st.session_state.get("_rec_auto") == marca:
         return
     st.session_state["_rec_auto"] = marca

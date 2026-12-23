@@ -26,9 +26,11 @@ from typing import Callable, Iterable, Optional
 
 from sqlalchemy import and_, case, event, false, func, inspect as sa_inspect, or_, select, true, update
 from sqlalchemy.orm import Session, joinedload, selectinload
+
+import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
                       sembrar_familia)
-from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, Familia, FamiliaInvitacion, FamiliaMiembro, ListaCompra, ListaCompraDetalle, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
+from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
                     Movimiento, Notificacion, MovimientoRecurrente, Presupuesto, Receta, RecetaArticulo, SubCategoria, Transferencia,
                     Usuario)
 
@@ -387,7 +389,7 @@ def _vence(desde: Optional[datetime]) -> Optional[date]:
 
 def estado_seguridad(usuario: Usuario, hoy: Optional[date] = None) -> EstadoSeguridad:
     """Qué debe renovar el usuario antes de seguir usando la app."""
-    hoy = hoy or date.today()
+    hoy = hoy or date.today()  # como UsuarioClaveFecha: la hora del servidor
     clave = _vence(usuario.UsuarioClaveFecha)
     codigo = _vence(usuario.UsuarioCodigoFecha) if usuario.UsuarioCodigo else None
     return EstadoSeguridad(clave, codigo, clave is None or hoy >= clave, codigo is None or hoy >= codigo)
@@ -526,6 +528,7 @@ class FamiliaVista:
     rol: str
     es_personal: bool
     es_propietario: bool
+    zona: str = reloj.ZONA_DEFECTO
 
 
 @dataclass(frozen=True)
@@ -585,15 +588,17 @@ def _miembro_editable(db: Session, familia: Familia, usuario_id: int) -> Familia
 
 def listar_familias(db: Session, usuario_id: int, *, archivadas: bool = False) -> list[FamiliaVista]:
     """Familias a las que pertenece el usuario. Con `archivadas`, solo las archivadas de las que es propietario."""
-    q = (select(Familia, FamiliaMiembro.RolFamilia)
+    q = (select(Familia, FamiliaMiembro.RolFamilia, FamiliaUbicacion.ZonaHoraria)
          .join(FamiliaMiembro, FamiliaMiembro.FamiliaId == Familia.FamiliaId)
+         .outerjoin(FamiliaUbicacion, FamiliaUbicacion.FamiliaId == Familia.FamiliaId)
          .where(FamiliaMiembro.UsuarioMiembroFamiliaId == usuario_id, FamiliaMiembro.FamiliaMiembroEstado == "A",
                 Familia.FamiliaEstado == ("I" if archivadas else "A"))
          .order_by(Familia.FamiliaId))
     if archivadas:
         q = q.where(Familia.UsuarioId == usuario_id)
-    return [FamiliaVista(f.FamiliaId, f.FamiliaNombre, rol, f.FamiliaEsPersonal, f.UsuarioId == usuario_id)
-            for f, rol in db.execute(q).all()]
+    return [FamiliaVista(f.FamiliaId, f.FamiliaNombre, rol, f.FamiliaEsPersonal, f.UsuarioId == usuario_id,
+                         zona or reloj.ZONA_DEFECTO)
+            for f, rol, zona in db.execute(q).all()]
 
 
 def listar_miembros(db: Session, familia_id: int) -> list[MiembroVista]:
@@ -617,9 +622,21 @@ def _validar_nombre_familia(db: Session, propietario_id: int, nombre: str, exclu
     return nombre
 
 
-def crear_familia(db: Session, usuario_id: int, nombre: str, personal: bool = False) -> Familia:
+def _fijar_zona(db: Session, familia_id: int, zona: str) -> None:
+    pais = reloj.pais_de_zona(zona)
+    if pais is None:
+        raise ServiceError("Elige un país de la lista.")
+    ubicacion = db.get(FamiliaUbicacion, familia_id)
+    if ubicacion is None:
+        db.add(FamiliaUbicacion(FamiliaId=familia_id, PaisCodigo=pais, ZonaHoraria=zona))
+    else:
+        ubicacion.PaisCodigo, ubicacion.ZonaHoraria = pais, zona
+
+
+def crear_familia(db: Session, usuario_id: int, nombre: str, personal: bool = False,
+                  zona: str = reloj.ZONA_DEFECTO) -> Familia:
     """Crea la familia con el usuario como propietario y administrador, la cuenta principal en $ 0 y la
-    categoría de alimentación. Una familia personal no admite más miembros."""
+    categoría de alimentación. Una familia personal no admite más miembros. `zona`: una de `reloj.ZONAS`."""
     with _transaccion(db, exigir_rol=False):
         _usuario_activo(db, usuario_id)
         familia = Familia(UsuarioId=usuario_id, FamiliaNombre=_validar_nombre_familia(db, usuario_id, nombre),
@@ -628,14 +645,17 @@ def crear_familia(db: Session, usuario_id: int, nombre: str, personal: bool = Fa
         db.flush()
         db.add(FamiliaMiembro(FamiliaId=familia.FamiliaId, UsuarioMiembroFamiliaId=usuario_id, RolFamilia=ROL_ADMIN,
                               FamiliaMiembroEstado="A"))
+        _fijar_zona(db, familia.FamiliaId, zona)
         sembrar_familia(db, familia.FamiliaId, usuario_id)
     return familia
 
 
-def renombrar_familia(db: Session, actor_id: int, familia_id: int, nombre: str) -> None:
+def actualizar_familia(db: Session, actor_id: int, familia_id: int, nombre: str, zona: str) -> None:
+    """Cambia el nombre y el país (`zona`: una de `reloj.ZONAS`). Las fechas ya guardadas no cambian."""
     with _transaccion(db, exigir_rol=False):
         familia = _exigir_admin(db, actor_id, familia_id)
         familia.FamiliaNombre = _validar_nombre_familia(db, familia.UsuarioId, nombre, familia_id)
+        _fijar_zona(db, familia_id, zona)
 
 
 def archivar_familia(db: Session, actor_id: int, familia_id: int) -> None:
@@ -2487,7 +2507,7 @@ def preparar_menu_dia(db: Session, menu_dia_id: int, familia_id: Optional[int] =
                 resultado.append(DescuentoStock(art.ArticuloId, art.ArticuloNombre, necesaria, None, None, False))
             menu.descuentos.append(MenuDiaDescuento(ArticuloId=art.ArticuloId, MenuDiaDescuentoCantidad=descontado))
         menu.MenuDiaPreparado = True
-        menu.MenuDiaFechaPreparado = datetime.now()
+        menu.MenuDiaFechaPreparado = reloj.ahora()
     return resultado
 
 
@@ -2746,7 +2766,7 @@ def generar_lista_compra(
     lista = ListaCompra(
         FamiliaId=familia_id,
         ListaCompraNombre=_texto(nombre, "Nombre", 100) or f"{prefijo} {ini} - {fin}"[:100],
-        ListaCompraFecha=date.today(),
+        ListaCompraFecha=reloj.hoy(),
         ListaCompraFechaDesde=d,
         ListaCompraFechaHasta=h,
         ListaCompraFrecuencia=frecuencia,
@@ -2944,8 +2964,8 @@ def agregar_item_lista(
     if lista_id is None:
         lista = ListaCompra(
             FamiliaId=familia_id,
-            ListaCompraNombre=f"Compras {date.today().strftime('%d/%m/%Y')}",
-            ListaCompraFecha=date.today(),
+            ListaCompraNombre=f"Compras {reloj.hoy().strftime('%d/%m/%Y')}",
+            ListaCompraFecha=reloj.hoy(),
             ListaEstado="P",
             ListaCompraTotal=_CERO,
             ListaCompraUsuCrea=usuario_id,
@@ -2999,8 +3019,8 @@ def agregar_marcados_a_lista(db: Session, familia_id: int, lista_id: Optional[in
     if not marcados:
         raise ServiceError("No hay artículos marcados para comprar.")
     if lista_id is None:
-        lista = ListaCompra(FamiliaId=familia_id, ListaCompraNombre=f"Compras {date.today().strftime('%d/%m/%Y')}",
-                            ListaCompraFecha=date.today(), ListaEstado="P", ListaCompraTotal=_CERO,
+        lista = ListaCompra(FamiliaId=familia_id, ListaCompraNombre=f"Compras {reloj.hoy().strftime('%d/%m/%Y')}",
+                            ListaCompraFecha=reloj.hoy(), ListaEstado="P", ListaCompraTotal=_CERO,
                             ListaCompraUsuCrea=usuario_id)
         db.add(lista)
     else:
@@ -3676,7 +3696,7 @@ def finalizar_lista_compra(
             _recalcular_recetas(db, recetas)
         lista.ListaEstado = "C"
         lista.ListaCompraCostoReal = costo
-        lista.ListaCompraFechaCompra = datetime.now()
+        lista.ListaCompraFechaCompra = reloj.ahora()
         if cuenta_id is not None and costo > 0:
             reparto = _reparto_para(db, lista, costo, subcategoria_id, repartir_por_pasillo)
             _asentar_reparto(db, lista, cuenta_id, reparto, lista.ListaCompraFechaCompra.date(), usuario_id,
@@ -3694,7 +3714,7 @@ class ResultadoCompra:
 def _separar_compra_parcial(db: Session, lista: ListaCompra, comprados: list, usuario_id: Optional[int]) -> ListaCompra:
     """Mueve los detalles comprados a una lista nueva (pendiente hasta que se cierre en la misma transacción) con
     los criterios de la original, y recalcula el estimado de ambas. Debe llamarse dentro de una transacción."""
-    sufijo = f" · compra parcial {date.today().strftime('%d/%m')}"
+    sufijo = f" · compra parcial {reloj.hoy().strftime('%d/%m')}"
     nueva = ListaCompra(
         FamiliaId=lista.FamiliaId, ListaCompraNombre=lista.ListaCompraNombre[:100 - len(sufijo)] + sufijo,
         ListaCompraFecha=lista.ListaCompraFecha, ListaCompraFechaDesde=lista.ListaCompraFechaDesde,
@@ -4100,7 +4120,7 @@ def recurrentes_visibles(db: Session, familia_id: int) -> list[MovimientoRecurre
     recs = listar_recurrentes(db, familia_id)
     if all(saldo_visible(r.cuenta) for r in recs):
         return recs
-    periodo = periodo_de_fecha(date.today(), dia_inicio_mes(db, familia_id))
+    periodo = periodo_de_fecha(reloj.hoy(), dia_inicio_mes(db, familia_id))
     subs = set(db.scalars(select(Presupuesto.SubCategoriaId).where(
         Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoEstado == "A",
         Presupuesto.PresupuestoAnio == periodo.anio, Presupuesto.PresupuestoMes == periodo.mes)))
@@ -5230,7 +5250,7 @@ def registrar_movimiento(
         TipoMovimientoId=tipo_id,
         CategoriaId=categoria_id,
         SubCategoriaId=subcategoria_id,
-        MovimientoFecha=_fecha(fecha) if fecha else date.today(),
+        MovimientoFecha=_fecha(fecha) if fecha else reloj.hoy(),
         MovimientoMonto=importe,
         MovimientoDescripcion=_texto(descripcion, "Descripción", 250),
         MovimientoEstado="A",
@@ -5429,7 +5449,7 @@ def asentar_gasto_lista(db: Session, familia_id: int, lista_id: int, cuenta_id: 
     costo = Decimal(lista.ListaCompraCostoReal or 0)
     if costo <= 0:
         raise ServiceError("La compra no tiene costo real registrado.")
-    fecha = lista.ListaCompraFechaCompra.date() if lista.ListaCompraFechaCompra else date.today()
+    fecha = lista.ListaCompraFechaCompra.date() if lista.ListaCompraFechaCompra else reloj.hoy()
     reparto = _reparto_para(db, lista, costo, subcategoria_id, repartir_por_pasillo)
     with _transaccion(db):
         movs = _asentar_reparto(db, lista, cuenta_id, reparto, fecha, usuario_id, tarjeta)
@@ -5712,7 +5732,7 @@ def registrar_transferencia(
         FamiliaId=familia_id,
         CuentaOrigenId=origen.CuentaId,
         CuentaDestinoId=destino.CuentaId,
-        TransferenciaFecha=_fecha(fecha) if fecha else date.today(),
+        TransferenciaFecha=_fecha(fecha) if fecha else reloj.hoy(),
         TransferenciaMonto=importe,
         TransferenciaMontoDestino=importe_destino if cambio else None,
         TransferenciaTRM=tasa,
@@ -5863,8 +5883,8 @@ def tasa_mv_a_ea(mv) -> Decimal:
 
 def _fecha_compra(valor) -> date:
     """Fecha de compra válida: no futura ni anterior al plazo máximo de cuotas (MAX_CUOTAS meses)."""
-    fecha = _fecha(valor) if valor else date.today()
-    hoy = date.today()
+    fecha = _fecha(valor) if valor else reloj.hoy()
+    hoy = reloj.hoy()
     if fecha > hoy:
         raise ServiceError(f"La fecha de compra ({fecha.strftime('%d/%m/%Y')}) no puede ser futura.")
     limite = _corte_desplazado(hoy, hoy.day, -MAX_CUOTAS)
@@ -6470,7 +6490,7 @@ def periodo_tarjeta(cuenta: Cuenta, hoy: Optional[date] = None) -> tuple[date, d
     inicio de la ventana (límite de pago del corte anterior) cuentan para este estado de cuenta."""
     if not (cuenta.CuentaDiaCorte and cuenta.CuentaDiaPago):
         raise ServiceError(f"Configura el día de corte y el día de pago de '{cuenta.CuentaNombre}'.")
-    hoy = hoy or date.today()
+    hoy = hoy or reloj.hoy()
     dc, dp = int(cuenta.CuentaDiaCorte), int(cuenta.CuentaDiaPago)
     ultimo = _fecha_dia(hoy.year, hoy.month, dc)
     if ultimo > hoy:
@@ -6633,7 +6653,7 @@ def registrar_cargos_tarjeta(db: Session, familia_id: int, cuenta_id: int, *, us
     estado = estado_cuenta_tarjeta(db, familia_id, cuenta_id, hoy)
     if estado.cargos_registrados:
         return []
-    fecha = min(estado.corte, hoy or date.today())
+    fecha = min(estado.corte, hoy or reloj.hoy())
     movs = []
     with (_transaccion(db) if confirmar else nullcontext()):
         for monto, texto in ((estado.intereses, "Intereses"), (estado.cuota_manejo, "Cuota de manejo")):
@@ -7328,7 +7348,7 @@ def crear_credito(
         seguro = sum(desglose, _CERO)
     else:
         seguro = _dec(seguro_mensual or 0, "Seguro mensual").quantize(_Q2)
-    primera = _fecha(fecha_proxima_cuota) if fecha_proxima_cuota else date.today()
+    primera = _fecha(fecha_proxima_cuota) if fecha_proxima_cuota else reloj.hoy()
     dia = _dia_mes(dia_pago if dia_pago is not None else primera.day, "Día de pago")
     cuenta_id = c.CuentaId if (c := _cuenta_credito(db, familia_id, cuenta_id)) else None
     meses_restantes = plazo - previas
@@ -7776,7 +7796,7 @@ def pagar_cuota_credito(db: Session, familia_id: int, credito_id: int, cuota_num
     if proxima is not cuota:
         raise ServiceError(f"Primero paga la cuota #{proxima.CreditoCuotaNumero}: las cuotas se pagan en orden.")
     total = total_cuota_credito(cuota)
-    fecha = _fecha(fecha_pago) if fecha_pago else date.today()
+    fecha = _fecha(fecha_pago) if fecha_pago else reloj.hoy()
     with _transaccion(db):
         mov = registrar_movimiento(
             db, familia_id, cuenta_id, "Gasto", total, fecha, subcategoria_id=subcategoria_id,
@@ -8022,7 +8042,7 @@ def crear_cdt(
     entidad = _texto(entidad, "Entidad", 100, obligatorio=True)
     numero = _texto(numero, "Número", 50)
     cuenta = _cuenta_cdt(db, familia_id, cuenta_id)
-    apertura = _fecha(fecha_apertura) if fecha_apertura else date.today()
+    apertura = _fecha(fecha_apertura) if fecha_apertura else reloj.hoy()
     pagos = calcular_pagos_cdt(monto, tasa_ea, apertura, plazo_dias, periodicidad, retencion_pct)
     capital = _dec(monto, "Monto invertido", estricto=True).quantize(_Q4)
     if descontar_de_cuenta and capital > Decimal(cuenta.CuentaSaldoActual or 0):
@@ -8120,7 +8140,7 @@ def liquidar_cdt(db: Session, familia_id: int, cdt_id: int, fecha=None, monto_ne
     cdt = _get_cdt(db, familia_id, cdt_id)
     if cdt.CDTEstado != "A":
         raise ServiceError(f"El CDT {nombre_cdt(cdt)} no está activo.")
-    fecha = _fecha(fecha) if fecha else date.today()
+    fecha = _fecha(fecha) if fecha else reloj.hoy()
     if fecha < cdt.CDTFechaVencimiento:
         raise ServiceError(f"El CDT vence el {cdt.CDTFechaVencimiento.strftime('%d/%m/%Y')}: para retirarlo antes "
                            "usa 'Cancelar anticipadamente'.")
@@ -8150,7 +8170,7 @@ def cancelar_cdt(db: Session, familia_id: int, cdt_id: int, fecha=None, interese
     cdt = _get_cdt(db, familia_id, cdt_id)
     if cdt.CDTEstado != "A":
         raise ServiceError(f"El CDT {nombre_cdt(cdt)} no está activo.")
-    fecha = _fecha(fecha) if fecha else date.today()
+    fecha = _fecha(fecha) if fecha else reloj.hoy()
     if fecha < cdt.CDTFechaApertura:
         raise ServiceError("La fecha de cancelación no puede ser anterior a la apertura.")
     intereses = _dec(intereses_netos or 0, "Intereses reconocidos").quantize(_Q4)
@@ -8353,7 +8373,7 @@ def _datos_recurrente(db: Session, familia_id: int, cuenta_id, tipo, monto, desc
     categoria_id = _validar_clasificacion(db, familia_id, tipo_id, categoria_id, subcategoria_id)
     if frecuencia not in FRECUENCIAS_RECURRENTE:
         raise ServiceError("Frecuencia inválida: use D (diaria), S (semanal), Q (quincenal), M (mensual) o A (anual).")
-    inicio = _fecha(fecha_inicio) if fecha_inicio else date.today()
+    inicio = _fecha(fecha_inicio) if fecha_inicio else reloj.hoy()
     fin = _fecha(fecha_fin) if fecha_fin else None
     if fin is not None and fin < inicio:
         raise ServiceError("La fecha de fin no puede ser anterior a la de inicio.")
@@ -8444,7 +8464,7 @@ class OcurrenciaPendiente:
 def pendientes_recurrentes(recurrentes: Iterable, hasta: Optional[date] = None) -> list[OcurrenciaPendiente]:
     """Ocurrencias vencidas (fecha <= `hasta`, por defecto hoy) de los recurrentes activos, por fecha.
     Si un recurrente lleva tiempo sin registrarse aparecen todas sus fechas atrasadas (hasta un tope)."""
-    hasta = hasta or date.today()
+    hasta = hasta or reloj.hoy()
     res = []
     for rec in recurrentes:
         if rec.MovimientoRecurrenteEstado != "A" or rec.MovimientoRecurrenteProximaFecha is None:
@@ -8461,7 +8481,7 @@ def pendientes_recurrentes(recurrentes: Iterable, hasta: Optional[date] = None) 
 
 def proximas_recurrentes(recurrentes: Iterable, dias: int = 30, desde: Optional[date] = None) -> list[OcurrenciaPendiente]:
     """Ocurrencias futuras (después de `desde`, por defecto hoy) dentro de los próximos `dias`."""
-    desde = desde or date.today()
+    desde = desde or reloj.hoy()
     hasta = desde + timedelta(days=dias)
     res = []
     for rec in recurrentes:
@@ -8590,7 +8610,7 @@ def reanudar_recurrente(db: Session, familia_id: int, recurrente_id: int, hoy: O
     rec = _get_recurrente(db, familia_id, recurrente_id)
     if rec.MovimientoRecurrenteEstado != "P":
         raise ServiceError("El recurrente no está pausado.")
-    hoy = hoy or date.today()
+    hoy = hoy or reloj.hoy()
     with _transaccion(db):
         rec.MovimientoRecurrenteEstado = "A"
         if rec.MovimientoRecurrenteProximaFecha is not None and rec.MovimientoRecurrenteProximaFecha < hoy:
@@ -8844,7 +8864,7 @@ def crear_prestamo(
         _exigir_gestion_cuenta(cuenta)  # un préstamo de una cuenta privada solo lo ve su titular
     if descontar_de_cuenta and cuenta is None:
         raise ServiceError(f"Elige la cuenta {'a donde llegó' if recibido else 'de donde salió'} el dinero.")
-    fecha = _fecha(fecha) if fecha else date.today()
+    fecha = _fecha(fecha) if fecha else reloj.hoy()
     vence = _fecha(fecha_vence) if fecha_vence else None
     if vence is not None and vence < fecha:
         raise ServiceError("La fecha de pago acordada no puede ser anterior a la fecha del préstamo.")
@@ -8942,7 +8962,7 @@ def registrar_abono_prestamo(db: Session, familia_id: int, prestamo_id: int, cap
     if recibido and cuenta is not None and cap + inte > Decimal(cuenta.CuentaSaldoActual or 0):
         raise ServiceError(f"Saldo insuficiente en '{nombre_cuenta(cuenta)}': disponible "
                            f"{_fmt_saldo(cuenta, cuenta.CuentaSaldoActual)}.")
-    fecha = _fecha(fecha) if fecha else date.today()
+    fecha = _fecha(fecha) if fecha else reloj.hoy()
     if fecha < prestamo.PrestamoFecha:
         raise ServiceError("La fecha del pago no puede ser anterior a la fecha del préstamo.")
     abono = PrestamoAbono(
@@ -9097,7 +9117,7 @@ def cuotas_restantes_prestamo(saldo, tasa_mensual, cuota) -> Optional[int]:
 
 def cuotas_atrasadas_prestamo(prestamo, hoy: Optional[date] = None) -> int:
     """Cuotas fijas cuya fecha ya pasó sin pagarse completas (máximo, las que faltan para saldar)."""
-    hoy, proxima = hoy or date.today(), proxima_cuota_prestamo(prestamo)
+    hoy, proxima = hoy or reloj.hoy(), proxima_cuota_prestamo(prestamo)
     if proxima is None or proxima.fecha >= hoy:
         return 0
     dia = prestamo.PrestamoCuotaFecha.day
@@ -9110,7 +9130,7 @@ def cuotas_atrasadas_prestamo(prestamo, hoy: Optional[date] = None) -> int:
 
 def siguiente_mes(fecha: date, hoy: Optional[date] = None) -> date:
     """Primera fecha mensual después de `fecha` (mismo día del mes) que no haya pasado."""
-    hoy, n = hoy or date.today(), 1
+    hoy, n = hoy or reloj.hoy(), 1
     while _corte_desplazado(fecha, fecha.day, n) < hoy:
         n += 1
     return _corte_desplazado(fecha, fecha.day, n)
@@ -9119,7 +9139,7 @@ def siguiente_mes(fecha: date, hoy: Optional[date] = None) -> date:
 def prestamo_vencido(prestamo, hoy: Optional[date] = None) -> bool:
     """Tiene una cuota fija atrasada o ya pasó la fecha de pago acordada."""
     pago = proximo_pago_prestamo(prestamo)
-    return pago is not None and pago.fecha < (hoy or date.today())
+    return pago is not None and pago.fecha < (hoy or reloj.hoy())
 
 
 @dataclass
@@ -9223,7 +9243,7 @@ def listar_calendario(db: Session, familia_id: int, desde, hasta) -> list[Calend
 def proximas_notas_calendario(db: Session, familia_id: int, hoy: Optional[date] = None,
                               dias: int = DIAS_PROXIMOS_CALENDARIO) -> list[CalendarioNota]:
     """Lo anotado desde hoy hasta dentro de `dias` días (Dashboard)."""
-    hoy = hoy or date.today()
+    hoy = hoy or reloj.hoy()
     return listar_calendario(db, familia_id, hoy, hoy + timedelta(days=dias))
 
 
@@ -9416,7 +9436,7 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
                    meses_tendencia: int = 6) -> ResumenInicio:
     """Datos de la pantalla principal (Dashboard). Los saldos de cuentas, CDT y préstamos solo suman la
     moneda por defecto (no se mezclan monedas)."""
-    hoy = hoy or date.today()
+    hoy = hoy or reloj.hoy()
     todas = listar_cuentas(db, familia_id, incluir_tarjetas_ocultas=True)  # para contar las ocultas
     cuentas = [c for c in todas if c.MonedaId == DEFAULT_MONEDA_ID and saldo_visible(c)]
     ahorro = [c for c in cuentas if c.CuentaTipo == "AHO"]  # incluye bolsillos (cada uno con su saldo)

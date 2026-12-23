@@ -9,7 +9,7 @@ import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import (abrir_sesion, cambiar_familia, campos_codigo, campos_nueva_clave, cerrar_sesion,
-                          familias_archivadas, flash, form_crear_familia, mostrar_flash)
+                          familias_archivadas, flash, fijar_zona, form_crear_familia, mostrar_flash)
 
 
 COOKIE_SESION = "ht_sesion"
@@ -72,6 +72,8 @@ def validar(db) -> list[svc.FamiliaVista]:
             st.session_state["_flash"] = aviso
         elif actual is not None:
             flash("Ya no tienes acceso a la familia que estabas usando.", "warning")
+    activa = next((f for f in familias if f.familia_id == st.session_state.get("FamiliaId")), None)
+    fijar_zona(activa.zona if activa else None)
     return familias
 
 
