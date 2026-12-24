@@ -1461,7 +1461,7 @@ div:has(> [role="dialog"] [class*="st-key-usr_drawer_"]),
 div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   background-color: var(--pure-white) !important;
 }
-/* ---------- Dashboard, primera fila: menú de los próximos días y calendario con clic ---------- */
+/* ---------- Dashboard, primera fila: menú de varios días y calendario con clic ---------- */
 /* Subtítulo dentro de las tarjetas de la primera fila («Próximos 14 días») */
 .ht-ini-dia {
   font-size: 0.7rem;
@@ -1471,7 +1471,22 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   color: var(--subtitle-color);
   margin-top: 0.35rem;
 }
-/* Menú de los próximos días: grilla días × momentos como .ht-semana del Planificador, con botones */
+/* Encabezado del menú: título a la izquierda y las flechas para cambiar de día a la derecha */
+.st-key-ini_menu_cab {
+  flex-wrap: nowrap !important;
+}
+.st-key-ini_menu_cab [data-testid="stMarkdownContainer"],
+.st-key-ini_menu_cab .ht-card-title {
+  margin-bottom: 0 !important;
+}
+.st-key-ini_menu_nav {
+  flex-wrap: nowrap !important;
+}
+.st-key-ini_menu_nav button {
+  min-height: 2.1rem;
+  padding: 0.15rem 0.6rem;
+}
+/* Menú de varios días: grilla días × momentos como .ht-semana del Planificador, con botones */
 .st-key-ini_semana {
   gap: 0 !important;
   overflow-x: auto;
@@ -1503,6 +1518,10 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .ht-ini-th.ht-hoy {
   color: var(--slate-charcoal);
   border-bottom: 2px solid var(--muted-gold);
+}
+.ht-ini-th.ht-con-mes {
+  letter-spacing: 0.2px;
+  white-space: nowrap;
 }
 .ht-ini-momento {
   font-size: 0.8rem;
@@ -3514,14 +3533,14 @@ i.ht-cal-nota {
 
 /* Dashboard en el teléfono: tarjetas, filas y KPIs compactos */
 @media (max-width: 640px) {
-  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card) {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card, > [data-testid="stLayoutWrapper"] > .st-key-ini_menu_cab) {
     padding: 1rem 0.75rem !important;
     gap: 0.6rem !important;
   }
-  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card) > [data-testid="stElementContainer"] [data-testid="stMarkdownContainer"] {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card, > [data-testid="stLayoutWrapper"] > .st-key-ini_menu_cab) > [data-testid="stElementContainer"] [data-testid="stMarkdownContainer"] {
     margin-bottom: 0 !important;
   }
-  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card) .ht-card-title {
+  [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card, > [data-testid="stLayoutWrapper"] > .st-key-ini_menu_cab) .ht-card-title {
     margin-bottom: 0;
   }
   .ht-section-title {
@@ -4082,7 +4101,7 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     align-items: center;
   }
   /* Botones de solo ícono: también 44 px de ancho (flechas de la vista de la semana del Planificador) */
-  :is(.st-key-menu_sem_ant, .st-key-menu_sem_sig) [data-testid^="stBaseButton-"] {
+  :is(.st-key-menu_sem_ant, .st-key-menu_sem_sig, .st-key-ini_menu_ant, .st-key-ini_menu_sig) [data-testid^="stBaseButton-"] {
     min-width: 44px;
   }
   /* El ojo de las contraseñas: ocupa el alto del campo y 44 px de ancho */
