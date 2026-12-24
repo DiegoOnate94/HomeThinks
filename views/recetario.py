@@ -8,7 +8,8 @@ import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import (plural, color_ui, icono_html, ejecutar, etiqueta_articulo, familia_id, moneda, mostrar_flash, num,
-                          panel_carga_masiva, usuario_id)
+                          nombre_frecuencia, panel_carga_masiva, usuario_id)
+from views.despensa import OPC_FRECUENCIA, UNIDADES, selector_pasillo
 
 
 def vista_previa_recetas(validos: list[dict]) -> list[dict]:
@@ -63,7 +64,7 @@ def ejecutar_en_dialogo(fn, *args, ok: str, **kwargs) -> None:
     st.rerun(scope="fragment")
 
 
-def gestor_ingredientes(r, opciones_art: dict) -> None:
+def gestor_ingredientes(r, opciones_art: dict, pasillos: list[str]) -> None:
     """Ingredientes editables dentro del popup de la receta: guardar no cierra la ventana."""
     rid = r.RecetaId
     ingredientes = sorted(r.ingredientes, key=lambda i: svc.clave_alfabetica(i.articulo.ArticuloNombre))
@@ -109,7 +110,8 @@ def gestor_ingredientes(r, opciones_art: dict) -> None:
     disponibles = {n: i for n, i in opciones_art.items() if i not in usados}
     st.markdown("**:material/add: Agregar ingrediente**")
     if not disponibles:
-        st.caption("No hay más artículos comestibles disponibles. Créalos en 'Artículos y Despensa'.")
+        st.caption("No hay más artículos comestibles disponibles.")
+        form_articulo_ingrediente(rid, pasillos)
         return
     with st.form(f"form_ing_{rid}", clear_on_submit=True, border=False):
         c = st.columns([3, 2, 3, 2], vertical_alignment="bottom")
@@ -122,10 +124,53 @@ def gestor_ingredientes(r, opciones_art: dict) -> None:
                 st.rerun(scope="fragment")
             ejecutar_en_dialogo(svc.agregar_ingrediente, familia_id(), rid, disponibles[art_nombre], cantidad,
                                 nota=nota, ok=f"'{art_nombre}' agregado.")
+    form_articulo_ingrediente(rid, pasillos)
     st.caption("Solo aparecen los artículos marcados como :material/restaurant: comestibles. "
                "Indica la cantidad que usa la receta en la unidad del artículo (ej. 200 g de arroz). "
                "Los artículos :material/shopping_cart: de compra manual no se descuentan del inventario ni entran en la lista "
                "generada: los agregas tú a la lista de compras cuando se acaban.")
+
+
+def form_articulo_ingrediente(rid: int, pasillos: list[str]) -> None:
+    """Crea un artículo que aún no existe y lo agrega a la receta, sin salir de la ventana."""
+    # El número va en las claves: al guardar cambia y los campos quedan vacíos; con un error se conservan.
+    k_num = f"_ing_nuevo_n_{rid}"
+    n = st.session_state.get(k_num, 0)
+    with st.expander("¿No está en la lista? Crear un artículo"):
+        with st.form(f"form_ing_nuevo_{rid}_{n}", border=False):
+            c = st.columns([3, 2, 2])
+            nombre = c[0].text_input("Nombre *", key=f"ing_nuevo_nombre_{rid}_{n}")
+            unidad = c[1].selectbox("Unidad", UNIDADES, key=f"ing_nuevo_unidad_{rid}_{n}")
+            cantidad = c[2].number_input("Cantidad *", min_value=0.0, step=1.0, format="%.2f",
+                                         key=f"ing_nuevo_cant_{rid}_{n}",
+                                         help="Cantidad que usa la receta, en la unidad del artículo.")
+            c = st.columns([3, 2, 2])
+            pasillo = selector_pasillo(c[0], pasillos, key=f"ing_nuevo_pasillo_{rid}_{n}")
+            frecuencia = c[1].selectbox("Frecuencia", OPC_FRECUENCIA, format_func=nombre_frecuencia,
+                                        index=OPC_FRECUENCIA.index("S"), key=f"ing_nuevo_frec_{rid}_{n}",
+                                        help="Cada cuánto se compra.")
+            precio = c[2].number_input("Precio ref.", min_value=0.0, step=100.0, key=f"ing_nuevo_precio_{rid}_{n}",
+                                       help="Precio por unidad del artículo. En 0 queda sin precio.")
+            nota = st.text_input("Nota", placeholder="Opcional", key=f"ing_nuevo_nota_{rid}_{n}")
+            maneja_inv = st.checkbox(
+                "Maneja inventario", value=True, key=f"ing_nuevo_inv_{rid}_{n}",
+                help="Se descuenta al preparar comidas. Desmárcalo para artículos que compras por bolsa o paquete "
+                     "y agregas a mano a la lista de compras cuando se acaban (ej. arroz).")
+            crear = st.form_submit_button(":material/add: Crear y añadir")
+        if crear:
+            with SessionLocal() as db:
+                try:
+                    svc.crear_articulo_ingrediente(
+                        db, familia_id(), rid, nombre, cantidad, nota=nota, unidad=unidad, pasillo=pasillo,
+                        precio_referencia=precio or None, maneja_inventario=maneja_inv, frecuencia=frecuencia)
+                except svc.ServiceError as e:
+                    st.error(str(e))  # junto al formulario, que conserva lo escrito
+                    return
+            st.session_state[k_num] = n + 1
+            st.session_state[MSG_DIALOGO] = (
+                "success", f"Artículo '{svc.nombre_propio(nombre)}' creado y agregado a la receta.")
+            st.rerun(scope="fragment")
+        st.caption("Queda guardado en Artículos y Despensa, donde puedes completar su stock y los demás datos.")
 
 
 # Ventanas corredizas (como en Artículos y Despensa): st.dialog con position="right" es un panel a todo el alto
@@ -171,7 +216,7 @@ def _contenido_dialogo_receta(receta_id: int) -> None:
         st.markdown(f"#### :material/grocery: Ingredientes ({len(r.ingredientes)}) · "
                     + (f"{moneda(costo)} estimado" if costo > 0 else "Sin precio"))
         with st.container(key="rec_ing"):  # styles.py mide su ancho para compactar las filas
-            gestor_ingredientes(r, opciones_art)
+            gestor_ingredientes(r, opciones_art, svc.listar_pasillos(db, familia_id()))
 
     st.divider()
     if st.button("Listo", width="stretch", key=f"dlg_listo_{receta_id}"):

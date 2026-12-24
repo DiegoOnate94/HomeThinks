@@ -1633,6 +1633,23 @@ def agregar_ingrediente(
     return ing
 
 
+def crear_articulo_ingrediente(
+    db: Session,
+    familia_id: int,
+    receta_id: int,
+    nombre: str,
+    cantidad,
+    nota: Optional[str] = None,
+    **datos,
+) -> RecetaArticulo:
+    """Crea un artículo comestible y lo agrega a la receta en una sola transacción: si algo falla (por ejemplo,
+    la cantidad), tampoco queda creado el artículo. `datos`: los demás campos de `crear_articulo`."""
+    with _transaccion(db):
+        art = crear_articulo(db, familia_id, nombre, comestible=True, confirmar=False, **datos)
+        return agregar_ingrediente(db, familia_id, receta_id, art.ArticuloId, cantidad, nota=nota,
+                                   confirmar=False)
+
+
 def actualizar_ingrediente(
     db: Session,
     familia_id: int,

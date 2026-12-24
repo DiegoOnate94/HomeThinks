@@ -82,6 +82,10 @@
 - `anular_movimiento` y `anular_compra_tarjeta` confirman su propia transacción; para usarlos dentro de otra, llamar a `_anular_movimiento(db, mov)` y `_anular_compra_tarjeta(db, compra)`, que no confirman.
 - `finalizar_lista_compra` devuelve `ResultadoCompra` (`abastecidos`, `lista_id` = la que quedó comprada, `pendientes`). Tras una compra parcial, `cerrar_compra()` en `views/compras.py` agrega la lista nueva a `lc_lista__ids` para que el selector de listas (`ir_a_nuevas`) no salte a ella y siga en la pendiente.
 
+## Artículo nuevo desde una receta
+
+- En «Editar receta», «¿No está en la lista? Crear un artículo» (`form_articulo_ingrediente()` en `views/recetario.py`) llama a `svc.crear_articulo_ingrediente()`: crea el artículo (siempre comestible) y lo agrega a la receta en una sola transacción. Un error se muestra junto al formulario y conserva lo escrito.
+
 ## Pasillos y categorías del presupuesto
 
 - Cada pasillo (`Articulo.ArticuloPasillo`) se asocia a una subcategoría de gasto en la tabla `PasilloSubCategoria` (`FamiliaId`, `PasilloNombre`, `SubCategoriaId`): un pasillo tiene una sola, varias pueden compartirla. Se elige en Artículos y Despensa › botón «Pasillos» (`ventana_pasillos()` en `views/despensa.py`, ventana `art_drawer_pasillos`), que guarda con `svc.asignar_subcategorias_pasillos()`. Categorías muestra bajo cada subcategoría sus pasillos (`pasillos_por_subcategoria`) y avisa de los pasillos sin categoría.
