@@ -4320,10 +4320,10 @@ def bolsillos_activos(cuenta: Cuenta) -> list[Cuenta]:
                   key=lambda b: clave_alfabetica(b.CuentaNombre))
 
 
-def saldo_total_cuenta(cuenta: Cuenta) -> Decimal:
-    """Saldo libre de la cuenta más el de sus bolsillos activos."""
+def saldo_total_cuenta(cuenta: Cuenta, bolsillos: Optional[list[Cuenta]] = None) -> Decimal:
+    """Saldo libre de la cuenta más el de sus bolsillos activos (`bolsillos`, si la página ya los tiene)."""
     return Decimal(cuenta.CuentaSaldoActual or 0) + sum(
-        (Decimal(b.CuentaSaldoActual or 0) for b in bolsillos_activos(cuenta)), _CERO)
+        (Decimal(b.CuentaSaldoActual or 0) for b in (bolsillos_activos(cuenta) if bolsillos is None else bolsillos)), _CERO)
 
 
 def _validar_padre(db: Session, familia_id: int, padre_id: int, cuenta_id: Optional[int] = None) -> Cuenta:
@@ -6708,6 +6708,8 @@ class EstadoTarjeta:
     pagado: Decimal             # pagos a la tarjeta en la ventana de este estado de cuenta
     deuda: Decimal              # cupo total − disponible (ya incluye cargos registrados)
     cargos_registrados: bool    # intereses y cuota de manejo de este corte ya cargados como Gasto
+    n_compras: int              # compras activas de la tarjeta, también las ya pagadas
+    saldo_compras: Decimal      # lo que falta por pagar de esas compras
 
     @property
     def capital(self) -> Decimal:
@@ -6759,10 +6761,11 @@ def estado_cuenta_tarjeta(db: Session, familia_id: int, cuenta_id: int,
     return estados_cuenta_tarjetas(db, [cuenta], hoy)[cuenta.CuentaId]
 
 
-def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta],
-                            hoy: Optional[date] = None) -> dict[int, EstadoTarjeta]:
+def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[date] = None, *,
+                            con_reparto: bool = True) -> dict[int, EstadoTarjeta]:
     """{CuentaId: `estado_cuenta_tarjeta`} de varias tarjetas ya cargadas, con el mismo número de consultas que una
-    sola. Omite las que no tienen días de corte y de pago."""
+    sola. Omite las que no tienen días de corte y de pago. `con_reparto=False` no carga las etiquetas de cada compra
+    (una consulta menos): solo si no se van a usar."""
     from models import CompraTarjeta, PagoTarjetaAplicacion
 
     tarjetas = [t for t in tarjetas if t.CuentaTipo == "TCR" and t.CuentaDiaCorte and t.CuentaDiaPago]
@@ -6827,7 +6830,8 @@ def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta],
     compras: dict[int, list] = {i: [] for i in ids}
     for c in db.scalars(select(CompraTarjeta).where(
             CompraTarjeta.CuentaId.in_(ids), CompraTarjeta.CompraTarjetaEstado == "A")
-            .options(selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
+            .options(*([selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta)]
+                       if con_reparto else []))
             .order_by(CompraTarjeta.CompraTarjetaFecha, CompraTarjeta.CompraTarjetaId)):
         compras[c.CuentaId].append(c)
     return {t.CuentaId: _estado_tarjeta(
@@ -6865,6 +6869,7 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
         cuota_manejo=Decimal(cuenta.CuentaCuotaManejo or 0), pagado=pagado,
         deuda=Decimal(cuenta.CuentaCupoTotal or 0) - Decimal(cuenta.CuentaCupoDisponible or 0),
         cargos_registrados=cuenta.CuentaUltimoCargoCorte == corte,
+        n_compras=len(compras), saldo_compras=sum((Decimal(c.CompraTarjetaSaldo or 0) for c in compras), _CERO),
     )
 
 
@@ -8273,14 +8278,15 @@ def obtener_cdt(db: Session, familia_id: int, cdt_id: int):
     return _get_cdt(db, familia_id, cdt_id)
 
 
-def listar_cdts(db: Session, familia_id: int, incluir_cerrados: bool = False) -> list:
+def listar_cdts(db: Session, familia_id: int, incluir_cerrados: bool = False, *, con_pagos: bool = True) -> list:
     """CDT de la familia (activos primero, por fecha de vencimiento) con pagos, cuenta y moneda cargados.
-    No incluye los de cuentas privadas de otra persona."""
+    No incluye los de cuentas privadas de otra persona. `con_pagos=False` ahorra la consulta de los pagos: solo si
+    no se van a usar."""
     from models import CDT, CDTPago
 
     q = (
         select(CDT)
-        .options(selectinload(CDT.pagos).joinedload(CDTPago.movimiento),
+        .options(*([selectinload(CDT.pagos).joinedload(CDTPago.movimiento)] if con_pagos else []),
                  joinedload(CDT.cuenta).joinedload(Cuenta.moneda),
                  joinedload(CDT.cuenta).joinedload(Cuenta.padre), joinedload(CDT.moneda))
         .where(CDT.FamiliaId == familia_id)
@@ -9704,7 +9710,7 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, credito
             res.append(Vencimiento(q.CreditoCuotaFechaVence, "Crédito",
                                    f"{c.CreditoNombre} · cuota {q.CreditoCuotaNumero}", total_cuota_credito(q), False))
 
-    estados = estados_cuenta_tarjetas(db, tarjetas, hoy)
+    estados = estados_cuenta_tarjetas(db, tarjetas, hoy, con_reparto=False)
     for t in tarjetas:
         estado = estados.get(t.CuentaId)
         if estado is None:  # sin días de corte / pago configurados

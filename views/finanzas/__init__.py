@@ -214,8 +214,9 @@ def resumen_cdts_cuenta(c, cdts: list) -> None:
                f"{proximo.strftime('%d/%m/%Y')} — cobros y liquidación en 'CDT'.")
 
 
-def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict, estado=None, monedas: list = (),
-                   cdts: list = (), compartida: list = ()) -> None:
+def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict, estado=None,
+                   cdts: list = (), compartida: list = (), bolsillos: list = ()) -> None:
+    """`bolsillos`: los activos de la cuenta, por nombre."""
     def moneda(valor) -> str:  # montos en la moneda de esta cuenta
         return svc.fmt_monto(valor, c.moneda)
 
@@ -257,11 +258,10 @@ def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict
                 st.caption(f":material/receipt_long: {plural(n, 'compra registrada', 'compras registradas')} · saldo {moneda(saldo)} — detalle y pago en "
                            "'Tarjetas'.")
         else:
-            bolsillos = svc.bolsillos_activos(c)
             if bolsillos:
                 with st.container(key=f"cta_met_{c.CuentaId}"):
                     m = st.columns(2)
-                m[0].metric("Saldo total", moneda(svc.saldo_total_cuenta(c)))
+                m[0].metric("Saldo total", moneda(svc.saldo_total_cuenta(c, bolsillos)))
                 m[1].metric("Disponible", moneda(c.CuentaSaldoActual),
                             help="Saldo libre de la cuenta: lo que no está en ningún bolsillo.")
                 lista_bolsillos(c, bolsillos)
@@ -339,7 +339,7 @@ def opciones_cuenta(db, c, cuentas_raiz: list, titulares: dict, compartida: list
 
 def lista_bolsillos(padre, bolsillos) -> None:
     """Bolsillos de la cuenta con su saldo, % del total y acciones."""
-    total = num(svc.saldo_total_cuenta(padre))
+    total = num(svc.saldo_total_cuenta(padre, bolsillos))
 
     def moneda(valor) -> str:  # los bolsillos van en la moneda de su cuenta
         return svc.fmt_monto(valor, padre.moneda)
@@ -588,7 +588,6 @@ def aviso_ocultas(n: int, tarjetas: int = 0) -> None:
 def seccion_cuentas(db, todas: list, cdts: list) -> None:
     """`todas`: las cuentas de la familia, también las tarjetas ocultas (solo para contarlas). `cdts`: los activos."""
     cuentas = svc.sin_tarjetas_ocultas(db, familia_id(), todas)
-    monedas = svc.listar_monedas(db)
     por_moneda: dict[int, list] = {}
     visibles = [x for x in cuentas if svc.saldo_visible(x)]  # sin las privadas de otra persona
     for x in visibles:
@@ -611,9 +610,18 @@ def seccion_cuentas(db, todas: list, cdts: list) -> None:
         ocultas = [x for x in todas if x.CuentaPadreId is None and not svc.saldo_visible(x)]
         aviso_ocultas(len(ocultas), sum(1 for x in ocultas if x.CuentaTipo == "TCR"))
     raiz = [c for c in cuentas if c.CuentaPadreId is None]  # los bolsillos se muestran dentro de su cuenta
-    compras_tcr = {i: (n, num(saldo)) for i, (n, saldo) in svc.resumen_compras_tarjetas(db, familia_id()).items()}
-    miembros = svc.listar_miembros(db, familia_id())
-    estados = svc.estados_cuenta_tarjetas(db, visibles)  # sin las tarjetas que no tienen días de corte / pago
+    bolsillos: dict[int, list] = {}  # listar_cuentas() ya los da por nombre
+    for x in cuentas:
+        if x.CuentaPadreId is not None:
+            bolsillos.setdefault(x.CuentaPadreId, []).append(x)
+    # Los miembros solo hacen falta para el nombre del titular.
+    miembros = svc.listar_miembros(db, familia_id()) if any(x.CuentaTitularId for x in raiz) else []
+    # Sin las tarjetas que no tienen días de corte / pago: solo si hay alguna se consultan aparte sus compras.
+    estados = svc.estados_cuenta_tarjetas(db, visibles, con_reparto=False)
+    sin_estado = any(x.CuentaTipo == "TCR" and x.CuentaId not in estados for x in visibles)
+    resumen = svc.resumen_compras_tarjetas(db, familia_id()) if sin_estado else {
+        i: (e.n_compras, e.saldo_compras) for i, e in estados.items() if e.n_compras}
+    compras_tcr = {i: (n, num(saldo)) for i, (n, saldo) in resumen.items()}
     compartidas = svc.familias_compartidas_de(db, raiz)
     cdts_por_cuenta: dict[int, list] = {}
     for x in cdts:
@@ -628,8 +636,8 @@ def seccion_cuentas(db, todas: list, cdts: list) -> None:
             with col:
                 tarjeta_cuenta(db, cuenta, raiz, compras_tcr,
                                svc.opciones_titular(db, familia_id(), cuenta, miembros=miembros),
-                               estados.get(cuenta.CuentaId), monedas, cdts_por_cuenta.get(cuenta.CuentaId, []),
-                               compartidas[cuenta.CuentaId])
+                               estados.get(cuenta.CuentaId), cdts_por_cuenta.get(cuenta.CuentaId, []),
+                               compartidas[cuenta.CuentaId], bolsillos.get(cuenta.CuentaId, []))
     else:
         st.info("Aún no tienes cuentas. Crea la primera con «Nueva cuenta», arriba.")
 
@@ -2051,9 +2059,8 @@ def encabezado_cuentas(cuentas: list) -> None:
 
 
 def render_cuentas(db) -> None:
-    # Los CDT antes que las cuentas: traen su cuenta sin los bolsillos y, después, habría que consultarlos uno a uno.
-    cdts = svc.listar_cdts(db, familia_id())
-    todas = svc.listar_cuentas(db, familia_id(), incluir_tarjetas_ocultas=True)
+    cdts = svc.listar_cdts(db, familia_id(), con_pagos=False)
+    todas = svc.listar_cuentas(db, familia_id(), incluir_tarjetas_ocultas=True, con_bolsillos=False)
     encabezado_cuentas(svc.sin_tarjetas_ocultas(db, familia_id(), todas))
     mostrar_flash()
     seccion_cuentas(db, todas, cdts)
