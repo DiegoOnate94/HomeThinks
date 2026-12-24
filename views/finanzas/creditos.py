@@ -1,13 +1,14 @@
 """Vista: Créditos y Obligaciones (préstamos, tasas y tabla de amortización)."""
 from html import escape
 
+import pandas as pd
 import streamlit as st
 
 import reloj
 import services as svc
 import styles
 from database import SessionLocal
-from views.common import ejecutar, familia_id, flash, moneda, mostrar_flash, num, porcentaje, usuario_id
+from views.common import ejecutar, familia_id, firma_filas, flash, moneda, mostrar_flash, num, porcentaje, usuario_id
 
 NONCE = "cre_form_nonce"
 
@@ -175,6 +176,87 @@ def tabla_cuotas(credito) -> None:
                                 "Abono extra": st.column_config.TextColumn(
                                     help="Abonos extra a capital (propios o subsidios) hechos en el periodo de la "
                                          "cuota: Saldo = saldo anterior − capital − abono extra.")})
+
+
+MODOS_PROYECCION = {"plazo": "Reducir el número de cuotas", "cuota": "Reducir el valor de la cuota"}
+COL_ABONO = "Abono extra"
+
+
+@st.fragment
+def proyeccion_abonos(credito) -> None:
+    """Simulación: los abonos se digitan en la misma tabla y las cuotas se recalculan. No guarda nada.
+
+    Es un fragmento: al digitar solo se recalcula esta pestaña. Usa el crédito que cargó render(), cuya sesión ya
+    está cerrada: no consultar la BD aquí. La tabla conserva lo digitado aunque cambien los demás valores porque
+    su clave, sus columnas y su número de filas no cambian; por eso las cuotas que ya no se pagan quedan en blanco.
+    """
+    k = f"cre_proy_{credito.CreditoId}"
+    pendientes = svc.cuotas_pendientes_credito(credito)
+    if not pendientes:
+        st.caption("El crédito no tiene cuotas pendientes.")
+        return
+    st.caption("Escribe en la columna «Abono extra» lo que abonarías en cada cuota (doble clic en la celda): la "
+               "tabla se recalcula. Es una simulación: no registra abonos ni cambia el crédito, y se borra al salir "
+               "de la página.")
+    modo = st.radio("Al abonar", list(MODOS_PROYECCION), format_func=MODOS_PROYECCION.get, horizontal=True,
+                    key=f"{k}_modo")
+    # Las ediciones se guardan por posición: si cambia el plan (pago, abono, extracto), la tabla empieza de nuevo.
+    firma = firma_filas([credito.CreditoSaldo, credito.CreditoCuotaValor, *(q.CreditoCuotaId for q in pendientes)])
+    vez = st.session_state.get(f"{k}_vez", 0)
+    clave = f"{k}_tabla_{firma}_{vez}"
+    editadas = (st.session_state.get(clave) or {}).get("edited_rows", {})
+    abonos = {pendientes[int(i)].CreditoCuotaNumero: fila[COL_ABONO]
+              for i, fila in editadas.items() if fila.get(COL_ABONO)}
+    try:
+        proy = svc.proyectar_abonos_credito(credito, abonos, modo)
+    except svc.ServiceError as e:
+        st.error(str(e))
+        return
+
+    # Los tres indicadores llevan siempre su texto inferior: si apareciera con el primer abono, correría la tabla.
+    with st.container(key=f"cred_ind_proy_{credito.CreditoId}"):
+        c = st.columns(3)
+    c[0].metric("Ahorro en intereses y seguros", moneda(proy.ahorro), delta_color="off", delta_arrow="off",
+                delta=f"Con {moneda(proy.total_abonos)} en abonos" if proy.total_abonos > 0 else "Sin abonos",
+                help="Frente al plan actual, sin los abonos de esta simulación.")
+    if modo == "plazo":
+        c[1].metric("Cuotas menos", str(proy.cuotas_menos), delta_color="off", delta_arrow="off",
+                    delta=f"Quedan {len(pendientes) - proy.cuotas_menos} de {len(pendientes)}")
+    else:
+        # La última cuota solo cierra el saldo: la penúltima muestra el valor de la cuota tras el último abono.
+        cobradas = [q for q in proy.cuotas if q.total > 0]
+        final = cobradas[-2:][0].total if cobradas else 0
+        c[1].metric("Cuota tras los abonos", moneda(final), delta_color="off", delta_arrow="off",
+                    delta=f"Hoy {moneda(svc.total_cuota_credito(pendientes[0]))}", help="Con seguros.")
+    c[2].metric("Termina", proy.fecha_fin.strftime("%m/%Y"), delta_color="off", delta_arrow="off",
+                delta=f"Plan actual: {pendientes[-1].CreditoCuotaFechaVence.strftime('%m/%Y')}")
+
+    por_numero = {q.numero: q for q in proy.cuotas}
+    filas = [por_numero.get(q.CreditoCuotaNumero) for q in pendientes]
+    tabla = pd.DataFrame({
+        "Cuota": [q.CreditoCuotaNumero for q in pendientes],
+        "Fecha": [q.CreditoCuotaFechaVence for q in pendientes],
+        COL_ABONO: pd.Series([None] * len(pendientes), dtype="float64"),
+        "Capital": [moneda(q.capital) if q else "" for q in filas],
+        "Interés": [moneda(q.interes) if q else "" for q in filas],
+        "Seguro": [moneda(q.seguro) if q else "" for q in filas],
+        "Total": [moneda(q.total) if q else "" for q in filas],
+        "Saldo": [moneda(q.saldo) if q else "" for q in filas],
+    })
+    st.data_editor(
+        tabla, hide_index=True, width="stretch", height=min(38 + 35 * len(filas), 420), num_rows="fixed", key=clave,
+        placeholder="—",
+        disabled=[col for col in tabla.columns if col != COL_ABONO],
+        column_config={"Fecha": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                       COL_ABONO: st.column_config.NumberColumn(
+                           min_value=0, step=1, format="localized",
+                           help="Se aplica al saldo antes de la cuota de ese mes. Total no lo incluye.")})
+    if proy.abonos_sin_usar > 0:
+        st.caption(f":orange[:material/warning:] {moneda(proy.abonos_sin_usar)} de lo digitado no se usa: supera el "
+                   "saldo o cae después de terminar el crédito.")
+    if abonos and st.button(":material/restart_alt: Limpiar abonos", key=f"{k}_limpiar"):
+        st.session_state[f"{k}_vez"] = vez + 1  # clave nueva: la tabla se recrea sin ediciones
+        st.rerun(scope="fragment")
 
 
 def _tiempo(meses: int) -> str:
@@ -392,8 +474,13 @@ def tarjeta_credito(credito, cuentas: list) -> str | None:
                     "color:#64748B'>:material/trending_up: Indicadores frente al plan original</small>",
                     unsafe_allow_html=True)
         indicadores(credito)
-        with st.expander(":material/table_rows: Tabla de amortización"):
-            tabla_cuotas(credito)
+        # Con key: en la pestaña de proyección, styles.py oculta los botones de abajo (actúan sobre el crédito real).
+        with st.container(key=f"cred_tabla_{k}"), st.expander(":material/table_rows: Tabla de amortización"):
+            actual, proyeccion = st.tabs(["Plan actual", "Proyección con abonos"])
+            with actual:
+                tabla_cuotas(credito)
+            with proyeccion:
+                proyeccion_abonos(credito)
         # Con key: los botones bajan de fila cuando no caben completos (ver styles.py).
         with st.container(key=f"cred_acc_{credito.CreditoId}"):
             c = st.columns(4)

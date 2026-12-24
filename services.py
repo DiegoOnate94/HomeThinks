@@ -7925,6 +7925,85 @@ def registrar_abono_capital_credito(db: Session, familia_id: int, credito_id: in
 
 
 @dataclass
+class CuotaProyectada:
+    numero: int
+    fecha: date
+    abono: Decimal    # abono extra aplicado antes de la cuota (como máximo, el saldo)
+    capital: Decimal
+    interes: Decimal
+    seguro: Decimal
+    saldo: Decimal
+
+    @property
+    def total(self) -> Decimal:
+        return self.capital + self.interes + self.seguro
+
+
+@dataclass
+class ProyeccionCredito:
+    cuotas: list[CuotaProyectada]  # solo hasta saldar el crédito
+    cuotas_menos: int
+    fecha_fin: Optional[date]
+    total_abonos: Decimal          # abonos aplicados
+    abonos_sin_usar: Decimal       # digitado que excede el saldo o cae después de saldar el crédito
+    costo: Decimal                 # intereses + seguros desde hoy, con los abonos
+    ahorro: Decimal                # frente al plan actual
+
+
+def proyectar_abonos_credito(credito, abonos: dict, modo: str = "plazo") -> ProyeccionCredito:
+    """Simula las cuotas pendientes con abonos extraordinarios `{número de cuota: monto}`. No guarda nada.
+
+    Usa las reglas de `registrar_abono_capital_credito`: el abono baja el saldo antes de liquidar los intereses de
+    su cuota; con `modo="plazo"` se mantiene la cuota y con `modo="cuota"` se recalcula para el mismo plazo.
+    Sin abonos da el plan actual. Los seguros son los de cada cuota pendiente.
+    """
+    if modo not in MODOS_ABONO_CREDITO:
+        raise ServiceError("Modo de abono inválido: use 'cuota' o 'plazo'.")
+    pendientes = cuotas_pendientes_credito(credito)
+    importes = {int(n): _dec(v, "Abono extra").quantize(_Q2) for n, v in abonos.items() if v}
+    saldo = Decimal(credito.CreditoSaldo)
+    tasa_mv = _tasa_mv_guardada(credito)
+    cuota_base = Decimal(credito.CreditoCuotaValor or 0)
+    if cuota_base <= 0 and pendientes:
+        cuota_base = cuota_fija_credito(saldo, tasa_mv, len(pendientes))
+    cuotas, con_abono = [], False
+    for k, c in enumerate(pendientes):
+        if saldo <= 0:
+            break
+        restantes = len(pendientes) - k
+        abono = min(importes.get(c.CreditoCuotaNumero, _CERO), saldo)
+        saldo -= abono
+        if saldo == 0:  # el abono salda el crédito: esa cuota ya no se cobra
+            cuotas.append(CuotaProyectada(c.CreditoCuotaNumero, c.CreditoCuotaFechaVence, abono,
+                                          _CERO, _CERO, _CERO, _CERO))
+            break
+        con_abono = con_abono or abono > 0
+        if abono > 0 and modo == "cuota":
+            cuota_base = cuota_fija_credito(saldo, tasa_mv, restantes)
+        if con_abono:
+            interes = (saldo * tasa_mv).quantize(_Q2)
+            capital = cuota_base - interes
+        else:  # antes del primer abono, el plan guardado (la tasa guardada va redondeada: difiere en centavos)
+            interes, capital = Decimal(c.CreditoCuotaInteres), Decimal(c.CreditoCuotaCapital)
+        if capital >= saldo or restantes == 1:
+            capital = saldo
+        elif capital <= 0:
+            raise ServiceError("La cuota no alcanza a cubrir los intereses del crédito.")
+        saldo -= capital
+        cuotas.append(CuotaProyectada(c.CreditoCuotaNumero, c.CreditoCuotaFechaVence, abono, capital, interes,
+                                      Decimal(c.CreditoCuotaSeguro or 0), saldo))
+    costo_actual = sum((Decimal(c.CreditoCuotaInteres) + Decimal(c.CreditoCuotaSeguro or 0) for c in pendientes),
+                       _CERO)
+    costo = sum((c.interes + c.seguro for c in cuotas), _CERO)
+    aplicado = sum((c.abono for c in cuotas), _CERO)
+    pagadas = sum(1 for c in cuotas if c.total > 0)
+    return ProyeccionCredito(
+        cuotas=cuotas, cuotas_menos=len(pendientes) - pagadas, fecha_fin=cuotas[-1].fecha if cuotas else None,
+        total_abonos=aplicado, abonos_sin_usar=sum(importes.values(), _CERO) - aplicado,
+        costo=costo, ahorro=costo_actual - costo)
+
+
+@dataclass
 class ResumenCreditos:
     deuda_capital: Decimal
     compromiso_mensual: Decimal

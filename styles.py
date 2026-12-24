@@ -2515,6 +2515,11 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   overflow: visible !important;
   text-overflow: clip !important;
 }
+/* Con la proyección de abonos a la vista (segunda pestaña, tabla desplegada) no van los botones del crédito real */
+[data-testid="stLayoutWrapper"]:has(> [class*="st-key-cred_tabla_"] details[open] [role="tab"]:nth-of-type(2)[aria-selected="true"])
+  ~ [data-testid="stLayoutWrapper"]:has(> [class*="st-key-cred_acc_"]) {
+  display: none !important;
+}
 /* Pagar cuota / Abono a capital / Actualizar extracto: en fila si caben con 13rem, si no bajan. */
 :is([class*="st-key-cred_acc_"], [class*="st-key-cdt_acc_"]) [data-testid="stHorizontalBlock"] {
   flex-wrap: wrap !important;
