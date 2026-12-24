@@ -1181,7 +1181,7 @@ def form_nueva_compra(tarjeta, etiquetas: list[str], subcategorias: list) -> Non
         guardar_compra(nonce_key, tarjeta, descripcion, valor, fecha, subcategoria_id=sub_id, **opciones)
 
 
-def panel_compra(compra, etiquetas: list[str], subcategorias: list) -> None:
+def panel_compra(compra) -> None:
     """Edición y anulación de la compra seleccionada."""
     if compra is None:
         st.caption("Selecciona una compra de la tabla para actualizar su saldo o anularla.")
@@ -1305,7 +1305,7 @@ def recalcular_cupo(tarjeta, deuda: float, compras: float, cargos: float) -> Non
                         f"disponible {moneda(disponible)}.")
 
 
-def compras_registradas(tarjeta, compras: list, estado, etiquetas: list[str], subcategorias: list) -> None:
+def compras_registradas(tarjeta, compras: list, estado) -> None:
     """`compras`: todas las de la tarjeta, también las anuladas."""
     with st.container(border=True):
         # Con key: el interruptor toma el ancho de su texto y baja de fila si no cabe (ver styles.py).
@@ -1329,7 +1329,7 @@ def compras_registradas(tarjeta, compras: list, estado, etiquetas: list[str], su
                                             "Subcategoría", "Cuota", "Tasa", "Capital del mes",
                                             "Interés del mes", "Total cuota"))
         filas = evento.selection.rows if evento else []
-        panel_compra(compras[filas[0]] if filas and filas[0] < len(compras) else None, etiquetas, subcategorias)
+        panel_compra(compras[filas[0]] if filas and filas[0] < len(compras) else None)
 
 
 TARJETA_ELEGIDA = "fin_tar_tarjeta"  # selector de tarjeta de la página (lo lee también el encabezado)
@@ -1349,25 +1349,25 @@ def seccion_tarjetas(db, tarjetas: list, hay_ocultas: bool) -> None:
         # selector_id: el texto lleva el cupo disponible, que cambia con cada compra o pago.
         tarjeta = por_id[selector_id("Tarjeta", list(por_id), lambda i: svc.etiqueta_cuenta(por_id[i]),
                                      TARJETA_ELEGIDA)]
-        titulares = svc.opciones_titular(db, familia_id(), tarjeta)
+        # Los miembros solo hacen falta para el nombre del titular.
+        titulares = svc.opciones_titular(db, familia_id(), tarjeta, miembros=None if tarjeta.CuentaTitularId else [])
         compartida = svc.familias_compartidas(db, tarjeta)
         st.markdown(linea_titular(tarjeta, titulares)
                     + (f"  \n{linea_compartida(compartida)}" if compartida else ""), unsafe_allow_html=True)
         if not svc.saldo_visible(tarjeta):
             aviso_privada(tarjeta, titulares)
             return
+        compras = svc.listar_compras_tarjeta(db, familia_id(), tarjeta.CuentaId, incluir_anuladas=True)
         try:
-            estado = svc.estado_cuenta_tarjeta(db, familia_id(), tarjeta.CuentaId)
+            estado = svc.estado_cuenta_tarjeta(db, familia_id(), tarjeta.CuentaId, cuenta=tarjeta, compras=compras)
         except svc.ServiceError as e:
             estado = None
             st.warning(f"{e} (en 'Mis Cuentas' › Opciones de la tarjeta).")
         if estado:
             resumen_estado(estado)
-        compras = svc.listar_compras_tarjeta(db, familia_id(), tarjeta.CuentaId, incluir_anuladas=True)
         avisos_tarjeta(tarjeta, [x for x in compras if x.CompraTarjetaEstado == "A"], estado)
 
-    compras_registradas(tarjeta, compras, estado, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
-                        svc.listar_subcategorias(db, familia_id(), "Gasto"))
+    compras_registradas(tarjeta, compras, estado)
 
 
 # Ventanas corredizas de Tarjetas (como en Mis Cuentas y Transacciones): actúan sobre la tarjeta elegida en la
@@ -1438,7 +1438,7 @@ def encabezado_tarjetas(todas: list) -> None:
 
 
 def render_tarjetas(db) -> None:
-    todas = svc.listar_cuentas(db, familia_id(), tipo="TCR", incluir_tarjetas_ocultas=True)
+    todas = svc.listar_cuentas(db, familia_id(), tipo="TCR", incluir_tarjetas_ocultas=True, con_bolsillos=False)
     tarjetas = svc.sin_tarjetas_ocultas(db, familia_id(), todas)
     encabezado_tarjetas(tarjetas)
     mostrar_flash()
@@ -1981,8 +1981,7 @@ def historial_transacciones(db) -> None:
         elif not svc.saldo_visible(sel.objeto.cuenta):
             st.caption(":material/lock: La compra es de una tarjeta privada: solo su titular puede cambiarla.")
         else:
-            panel_compra(sel.objeto, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
-                         svc.listar_subcategorias(db, familia_id(), "Gasto"))
+            panel_compra(sel.objeto)
 
 
 # Ventanas corredizas (como en Mis Cuentas): registran sin salir de la página; al guardar, la página se recarga y

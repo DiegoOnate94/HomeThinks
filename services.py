@@ -6750,22 +6750,25 @@ class EstadoTarjeta:
         return next((l for l in self.lineas if l.compra.CompraTarjetaId == compra_id), None)
 
 
-def estado_cuenta_tarjeta(db: Session, familia_id: int, cuenta_id: int,
-                          hoy: Optional[date] = None) -> EstadoTarjeta:
+def estado_cuenta_tarjeta(db: Session, familia_id: int, cuenta_id: int, hoy: Optional[date] = None, *,
+                          cuenta: Optional[Cuenta] = None, compras: Optional[list] = None) -> EstadoTarjeta:
     """Estado de cuenta vigente de la tarjeta: cuota que se factura de cada compra, abono a capital,
-    intereses del mes, cuota de manejo, pago mínimo, pago total y lo ya pagado en el periodo."""
-    cuenta = _get_cuenta(db, familia_id, cuenta_id)
+    intereses del mes, cuota de manejo, pago mínimo, pago total y lo ya pagado en el periodo.
+    Para no repetir consultas, la página pasa lo que ya cargó: `cuenta` (la tarjeta, de `listar_cuentas`) y
+    `compras` (todas las suyas, de `listar_compras_tarjeta`)."""
+    if cuenta is None:
+        cuenta = _get_cuenta(db, familia_id, cuenta_id)
     if cuenta.CuentaTipo != "TCR":
         raise ServiceError("El estado de cuenta solo aplica a tarjetas de crédito.")
     periodo_tarjeta(cuenta, hoy)  # avisa si faltan los días de corte y de pago
-    return estados_cuenta_tarjetas(db, [cuenta], hoy)[cuenta.CuentaId]
+    return estados_cuenta_tarjetas(db, [cuenta], hoy, compras=compras)[cuenta.CuentaId]
 
 
 def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[date] = None, *,
-                            con_reparto: bool = True) -> dict[int, EstadoTarjeta]:
+                            con_reparto: bool = True, compras: Optional[list] = None) -> dict[int, EstadoTarjeta]:
     """{CuentaId: `estado_cuenta_tarjeta`} de varias tarjetas ya cargadas, con el mismo número de consultas que una
     sola. Omite las que no tienen días de corte y de pago. `con_reparto=False` no carga las etiquetas de cada compra
-    (una consulta menos): solo si no se van a usar."""
+    (una consulta menos): solo si no se van a usar. `compras`: todas las de esas tarjetas, si ya se cargaron."""
     from models import CompraTarjeta, PagoTarjetaAplicacion
 
     tarjetas = [t for t in tarjetas if t.CuentaTipo == "TCR" and t.CuentaDiaCorte and t.CuentaDiaPago]
@@ -6827,15 +6830,18 @@ def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[d
                     if compra_id is None:
                         continue
                 abonos[i][compra_id] = abonos[i].get(compra_id, _CERO) + Decimal(ap.PagoTarjetaAplicacionMonto)
-    compras: dict[int, list] = {i: [] for i in ids}
-    for c in db.scalars(select(CompraTarjeta).where(
-            CompraTarjeta.CuentaId.in_(ids), CompraTarjeta.CompraTarjetaEstado == "A")
+    if compras is None:
+        compras = db.scalars(
+            select(CompraTarjeta)
+            .where(CompraTarjeta.CuentaId.in_(ids), CompraTarjeta.CompraTarjetaEstado == "A")
             .options(*([selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta)]
-                       if con_reparto else []))
-            .order_by(CompraTarjeta.CompraTarjetaFecha, CompraTarjeta.CompraTarjetaId)):
-        compras[c.CuentaId].append(c)
+                       if con_reparto else [])))
+    por_tarjeta: dict[int, list] = {i: [] for i in ids}
+    for c in sorted(compras, key=lambda c: (c.CompraTarjetaFecha, c.CompraTarjetaId)):
+        if c.CompraTarjetaEstado == "A" and c.CuentaId in por_tarjeta:
+            por_tarjeta[c.CuentaId].append(c)
     return {t.CuentaId: _estado_tarjeta(
-        t, periodos[t.CuentaId], compras[t.CuentaId], abonos[t.CuentaId],
+        t, periodos[t.CuentaId], por_tarjeta[t.CuentaId], abonos[t.CuentaId],
         sum((monto_destino_transferencia(x) for x in transferencias[t.CuentaId]), _CERO)
         + sum((Decimal(m.MovimientoMonto) for m in ingresos[t.CuentaId]), _CERO)) for t in tarjetas}
 
