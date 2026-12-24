@@ -82,6 +82,7 @@ _RAW_CSS = """
   --yellow: #B45309;
   --blue: #0369A1;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);  /* respuesta inmediata al presionar */
+  --ease-hoja: cubic-bezier(0.645, 0.045, 0.355, 1);  /* recorrido en pantalla: el paso de hoja */
 }
 
 /* ---------- Chrome de Streamlit oculto (sin tocar el control del sidebar) ---------- */
@@ -4155,6 +4156,88 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     transform: translateY(-4px);
   }
 }
+/* ---------- Paso de hoja al abrir una vista desde el menú ----------
+   _HOJA_SCRIPT pone data-ht-paso en html mientras dura la transición (View Transitions API): el navegador
+   fotografía la hoja actual y esa foto gira sobre el borde del menú; debajo queda la página en vivo, donde se
+   dibuja la vista nueva. data-ht-hoja: "cargando" = página en blanco con renglones; "llegando" = tardó más de
+   HOJA_ESPERA_MS: se ve lo que haya, sin los restos de la vista anterior. */
+[data-ht-paso] {
+  view-transition-name: none;  /* el resto de la página no se fotografía: el menú sigue recibiendo clics */
+}
+[data-ht-paso] .stApp div:has(> [data-testid="stMain"]) {
+  view-transition-name: ht-hoja;
+}
+/* El botón redondo queda a medias sobre la hoja: va encima de ella */
+[data-ht-paso] [data-testid="stSidebarCollapseButton"] button {
+  view-transition-name: ht-plegar;
+}
+[data-ht-paso] [data-testid="stExpandSidebarButton"] {
+  view-transition-name: ht-desplegar;
+}
+@media (max-width: 768px) {
+  /* La barra superior no es parte de la hoja, y el menú abierto va sobre ella mientras se cierra */
+  [data-ht-paso] .stApp div:has(> [data-testid="stMain"]),
+  [data-ht-paso] [data-testid="stSidebarCollapseButton"] button,
+  [data-ht-paso] [data-testid="stExpandSidebarButton"] {
+    view-transition-name: none;
+  }
+  [data-ht-paso] [data-testid="stMain"] {
+    view-transition-name: ht-hoja;
+  }
+  [data-ht-paso] [data-testid="stSidebar"] {
+    view-transition-name: ht-menu;
+  }
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-group(ht-hoja) {
+  clip-path: inset(-100vh -100vw -100vh 0);  /* al pasar el borde no tapa el menú */
+}
+::view-transition-old(ht-menu),
+::view-transition-old(ht-plegar),
+::view-transition-old(ht-desplegar) {
+  display: none;
+}
+::view-transition-old(ht-hoja) {
+  z-index: 1;
+  transform-origin: left center;
+  backface-visibility: hidden;
+  animation: ht-levantar-hoja 350ms var(--ease-out) both;
+}
+::view-transition-new(ht-hoja) {
+  animation: ht-hoja-debajo 1s linear both paused;
+}
+/* Se levanta la esquina y ahí se queda: _HOJA_SCRIPT la pasa cuando la vista nueva está completa. La animación en
+   pausa de la página de abajo mantiene abierta la transición mientras tanto. */
+@keyframes ht-levantar-hoja {
+  from { transform: perspective(2400px) rotateY(0deg) skewY(0deg); }
+  to { transform: perspective(2400px) rotateY(-12deg) skewY(-0.7deg); }
+}
+@keyframes ht-hoja-debajo {
+  from { filter: brightness(0.86); }
+}
+[data-testid="stMainBlockContainer"] {
+  transition: opacity 200ms var(--ease-out);
+}
+[data-ht-hoja="cargando"] [data-testid="stMainBlockContainer"] {
+  opacity: 0;
+  transition: none;
+}
+[data-ht-hoja="cargando"] .stApp [data-testid="stMain"] {
+  background-image:
+    linear-gradient(90deg, transparent 47px, rgba(191, 161, 129, 0.55) 47px, rgba(191, 161, 129, 0.55) 48px, transparent 48px),
+    repeating-linear-gradient(transparent 0, transparent 31px, var(--border) 31px, var(--border) 32px);
+}
+[data-ht-hoja] [data-testid="stMain"] [data-stale="true"] {
+  visibility: hidden;
+}
 /* Movimiento reducido: sin escalas al presionar ni desplazamientos; los fundidos y colores se mantienen */
 @media (prefers-reduced-motion: reduce) {
   [data-testid^="stBaseButton-"]:active:not(:disabled),
@@ -4166,6 +4249,9 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   }
   html {
     scroll-behavior: auto !important;
+  }
+  ::view-transition-old(ht-hoja) {
+    animation: none;
   }
 }
 """
@@ -4225,12 +4311,105 @@ _EXPANDER_SCRIPT = (
 )
 
 
+# Paso de hoja: al elegir con el puntero otra opción del menú lateral (también el logo y el perfil), la vista actual
+# se levanta como una hoja de cuaderno, espera a que la nueva esté completa debajo y pasa (CSS en "Paso de hoja" de
+# _RAW_CSS). El menú sigue respondiendo: otro clic durante la espera cambia el destino de la misma hoja, y mientras
+# pasa empieza la siguiente. Con el teclado, o en un navegador sin View Transitions, el cambio es directo.
+# Se instala una sola vez por carga (window.__htHoja).
+HOJA_PASAR_MS = 1200  # lo que tarda en pasar, ya con la vista nueva lista
+HOJA_ESPERA_MS = 6000  # si la vista nueva no está completa, la hoja pasa de todos modos
+HOJA_CALMA_MS = 150  # sin cambios durante este tiempo = completa (tablas y gráficos se dibujan justo después)
+_HOJA_SCRIPT = """<script>(() => {
+  if (window.__htHoja || !document.startViewTransition) return;
+  window.__htHoja = true;
+  const html = document.documentElement;
+  const q = (s) => document.querySelector(s);
+  let turno = 0;
+  let espera = null;  // la hoja levantada que aguarda la vista nueva
+
+  const revisar = (mia) => {
+    if (espera !== mia) return;
+    const ahora = Date.now();
+    const corriendo = q('[data-testid="stApp"]')?.dataset.testScriptState !== 'notRunning';
+    mia.corrio = mia.corrio || corriendo;
+    if (!mia.corrio || corriendo || q('[data-testid="stMain"] :is([data-stale="true"], [data-testid="stSkeleton"])')) {
+      mia.quieta = ahora;
+    }
+    const lista = ahora - mia.quieta >= %CALMA%;
+    if (!lista && ahora - mia.desde < %ESPERA%) { setTimeout(revisar, 40, mia); return; }
+    espera = null;
+    if (lista) delete html.dataset.htHoja;
+    else { html.dataset.htHoja = 'llegando'; limpiar(mia.turno); }
+    mia.soltar();
+  };
+  const limpiar = (mio) => {
+    if (mio !== turno || espera) return;
+    if (q('[data-testid="stApp"]')?.dataset.testScriptState === 'notRunning') delete html.dataset.htHoja;
+    else setTimeout(limpiar, 100, mio);
+  };
+
+  const pasar = () => {
+    const main = q('[data-testid="stMain"]');
+    if (!main) return;
+    if (espera) {
+      Object.assign(espera, { desde: Date.now(), quieta: Date.now(), corrio: false });
+      return;
+    }
+    const mio = ++turno;
+    const mia = { turno: mio, desde: Date.now(), quieta: Date.now(), corrio: false };
+    const completa = new Promise((r) => { mia.soltar = r; });
+    espera = mia;
+    html.dataset.htPaso = '';
+    const t = document.startViewTransition(() => {
+      html.dataset.htHoja = 'cargando';
+      main.scrollTop = 0;
+      if (window.matchMedia('(max-width: 768px)').matches) {
+        q('[data-testid="stSidebar"][data-collapsed="false"] [data-testid="stSidebarCollapseButton"] button')?.click();
+      }
+      revisar(mia);
+    });
+    t.ready.then(async () => {
+      const reducido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const levantar = document.getAnimations().find((a) => a.animationName === 'ht-levantar-hoja');
+      await Promise.all([completa, levantar?.finished]);
+      const mover = (parte, desde, hasta) => html.animate([desde, hasta], {
+        pseudoElement: `::view-transition-${parte}(ht-hoja)`, fill: 'both',
+        duration: reducido ? 200 : %PASAR%, easing: reducido ? 'ease' : getComputedStyle(html).getPropertyValue('--ease-hoja'),
+      });
+      const giro = (y, x) => `perspective(2400px) rotateY(${y}deg) skewY(${x}deg)`;
+      const hoja = reducido ? mover('old', { opacity: 1 }, { opacity: 0 })
+        : mover('old', { transform: giro(-12, -0.7), filter: 'brightness(1)' }, { transform: giro(-100, -6), filter: 'brightness(0.8)' });
+      mover('new', { filter: reducido ? 'none' : 'brightness(0.86)' }, { filter: reducido ? 'none' : 'brightness(1)' });
+      await hoja.finished;
+      t.skipTransition();
+    }).catch(() => {});  // otra hoja la reemplazó
+    t.finished.finally(() => { if (mio === turno) delete html.dataset.htPaso; });
+  };
+
+  // Las opciones del menú no emiten "change" (react-aria) y al llegar el clic ya pueden verse elegidas: al apoyar
+  // el puntero se anota si la opción ya estaba abierta. El teclado no pasa por aquí.
+  const enlace = (e) => e.target.closest?.('[data-testid="stSidebar"] [class*="st-key-nav_"] [data-testid="stRadioOption"],'
+    + ' .st-key-sb_logo button, .st-key-sb_cuenta button');
+  let apoyado = null;
+  document.addEventListener('pointerdown', (e) => {
+    const el = enlace(e);
+    apoyado = el && !(el.closest('.st-key-sb_logo') ? q('.st-key-nav_inicio [data-selected="true"]')
+      : el.closest('.st-key-sb_cuenta') ? q('.ht-profile-activo') : el.dataset.selected === 'true') ? el : null;
+  }, true);
+  document.addEventListener('click', (e) => {
+    if (apoyado && enlace(e) === apoyado) pasar();
+    apoyado = null;
+  }, true);
+})();</script>""".replace("%ESPERA%", str(HOJA_ESPERA_MS)).replace("%CALMA%", str(HOJA_CALMA_MS)).replace("%PASAR%", str(HOJA_PASAR_MS))
+
+
 def apply_custom_styles() -> None:
     """Inyecta las fuentes y el CSS global del sistema de diseño. Llamar una vez por ejecución."""
     if hasattr(st, "html"):
         # st.html con solo <style> se aplica a la página sin ocupar espacio ni pasar por Markdown.
         st.html(STYLE_BLOCK)
         st.html(_EXPANDER_SCRIPT, unsafe_allow_javascript=True)
+        st.html(_HOJA_SCRIPT, unsafe_allow_javascript=True)
     else:
         st.markdown(STYLE_BLOCK, unsafe_allow_html=True)
 
@@ -4254,7 +4433,8 @@ def cerrar_sidebar_movil(nonce: int) -> None:
         "  if (op) op.scrollIntoView({ block: 'nearest' });"
         "}; arriba(); })();"
         "if (window.matchMedia('(max-width: 768px)').matches) {"
-        "  const b = document.querySelector('[data-testid=\"stSidebar\"] [data-testid=\"stSidebarCollapseButton\"] button');"
+        "  const b = document.querySelector('[data-testid=\"stSidebar\"][data-collapsed=\"false\"]'"
+        "    + ' [data-testid=\"stSidebarCollapseButton\"] button');"
         "  if (b) b.click();"
         "}</script>",
         unsafe_allow_javascript=True,
