@@ -73,6 +73,10 @@
 - Un movimiento cuya copia u original viene de otro módulo no se anula ni se elimina desde ninguna familia (`_exigir_movimiento_simple`).
 - `dejar_de_compartir()` y `eliminar_cuenta()` llaman a `_desvincular_cuenta()`: la familia que sale conserva su cuenta y su historial como independientes. Una cuenta compartida no se vuelve bolsillo ni cambia de moneda.
 
+## Lista pendiente sin recargar la página
+
+- `detalle_lista_pendiente()` (`views/compras.py`) es un `st.fragment`: marcar un artículo o escribir cantidad o precio recalcula solo la lista y su cierre, sin consultar la BD. Usa los objetos que cargó `render()`, cuya sesión ya está cerrada: no consultar ahí ni usar relaciones que no se hayan cargado antes. Lo marcado vive en la sesión del navegador hasta cerrar la compra. Lo que guarda recarga la página completa (`st.rerun()`). Va dentro de `lc_pendiente`, que en `styles.py` le quita el aspecto de tarjeta.
+
 ## Compras parciales de una lista
 
 - Si en la lista pendiente hay artículos sin marcar, el cierre ofrece «Comprar marcados (n)» (principal) y, en un popover, «Cerrar toda la lista» (lo no marcado queda como no comprado, como antes). Con todo marcado solo sale «Cerrar compra y abastecer inventario».

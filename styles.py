@@ -184,6 +184,13 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
 [data-testid="stExpander"] details summary p {
   font-weight: 600;
 }
+/* El detalle de una lista pendiente es un st.fragment: su contenedor no lleva key y se vería como otra tarjeta */
+[data-testid="stMain"] .st-key-lc_pendiente > [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]) {
+  background-color: transparent;
+  border: none !important;
+  box-shadow: none;
+  padding: 0;
+}
 /* Una tarjeta dentro de otra no repite sombra */
 [data-testid="stExpander"] [data-testid="stForm"],
 [data-testid="stVerticalBlock"][data-test-scroll-behavior] [data-testid="stForm"],

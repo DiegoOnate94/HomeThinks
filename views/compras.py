@@ -10,8 +10,8 @@ import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, moneda_unitaria,
-                          mostrar_flash, nombre_frecuencia, num, porcentaje, selector_id, solo_lectura, usuario_id,
-                          firma_filas)
+                          mostrar_flash, nombre_frecuencia, num, porcentaje, seccion_segura, selector_id, solo_lectura,
+                          usuario_id, firma_filas)
 from views.finanzas import editor_reparto, input_tasa
 
 SIN_PASILLO = "Sin pasillo"
@@ -463,8 +463,18 @@ def datos_pago(db) -> dict:
             "etiquetas": [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())]}
 
 
+@st.fragment
 def detalle_lista_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: list,
                             precios_sup: dict) -> None:
+    """Es un fragmento: marcar un artículo o escribir su precio recalcula solo la lista y su cierre, sin recargar
+    la página ni consultar la BD (usa los datos ya cargados). Todo lo que guarda recarga la página completa."""
+    with seccion_segura("la lista de compras"):
+        _detalle_pendiente(lista, ultimos, pago, recetas, supers, precios_sup)
+
+
+def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: list, precios_sup: dict) -> None:
+    """Los objetos vienen de una sesión que ya se cerró al volver a ejecutar el fragmento: no usar aquí relaciones
+    que no se hayan cargado antes."""
     lid = lista.ListaCompraId
     con_rango = lista.ListaCompraFechaDesde is not None
     items: list[dict] = []
@@ -971,8 +981,9 @@ def render(db) -> None:
         precios_sup = svc.precios_por_supermercado(db, familia_id(), art_ids)
         if lista.ListaEstado == "P":
             acciones_lista_pendiente(lista, marcados)
-            detalle_lista_pendiente(lista, svc.ultimos_precios_pagados(db, familia_id(), art_ids), datos_pago(db),
-                                    recetas, supers, precios_sup)
+            ultimos, pago = svc.ultimos_precios_pagados(db, familia_id(), art_ids), datos_pago(db)
+            with st.container(key="lc_pendiente"):  # styles.py: sin tarjeta propia dentro de esta
+                detalle_lista_pendiente(lista, ultimos, pago, recetas, supers, precios_sup)
         else:
             detalle_lista_comprada(lista, svc.ultimos_precios_pagados(db, familia_id(), art_ids,
                                                                        antes_de_lista_id=lista.ListaCompraId),
