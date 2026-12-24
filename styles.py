@@ -2287,6 +2287,13 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(5) { order: 6; flex: 2 1 6rem !important; }
   [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(6) { order: 7; flex: 3 1 5rem !important; }
   [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(7) { order: 8; flex: 0 0 auto !important; }
+  /* Artículo sin marcar (sin campos): cantidad, unidad y total sobran, ya dice «Sugerido: 1 und» */
+  [class*="st-key-lc_row_"]:not(:has([data-testid="stNumberInput"])) [data-testid="stColumn"]:is(:nth-child(3), :nth-child(4), :nth-child(5)) {
+    display: none !important;
+  }
+  [class*="st-key-lc_row_"] .ht-sin-precio {
+    display: none;
+  }
   /* Rótulos de Cantidad comprada y Total pagado (ocultos en la tabla ancha) */
   [class*="st-key-lc_row_"] [data-testid="stWidgetLabel"] {
     display: flex !important;

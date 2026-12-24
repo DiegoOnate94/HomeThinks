@@ -532,7 +532,7 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
                                           help="Lo que pagaste por este artículo (cantidad completa)")
             else:
                 cantidad, total = cant_bd, 0.0
-                c[2].write(f"{cant_bd:.2f}")
+                c[2].write(f"{cant_bd:g}".replace(".", ","))
                 c[4].write("—")
             c[3].write(unidad)
             subtotal = Decimal(str(cantidad)) * Decimal(det.ListaCompraDetallePrecio or 0)
@@ -549,7 +549,7 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
             elif barato is not None:
                 c[5].markdown(f"<small>{texto_mas_barato(barato, separador='')}</small>", unsafe_allow_html=True)
             else:
-                c[5].write("—")
+                c[5].markdown("<span class='ht-sin-precio'>—</span>", unsafe_allow_html=True)
             boton_recetas(c[6], a, recetas.get(a.ArticuloId, []), con_rango)
             if c[7].button(":material/close:", key=f"lc_quitar_{k}", help="Quitar de la lista"):
                 ejecutar(svc.quitar_item_lista, familia_id(), k, ok=f"'{a.ArticuloNombre}' quitado de la lista.")
