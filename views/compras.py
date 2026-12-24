@@ -295,6 +295,9 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
     if res.pendientes:
         # Sigue en la lista pendiente: la comprada (nueva) se da por vista para que el selector no salte a ella.
         st.session_state["lc_lista__ids"] = [*st.session_state.get("lc_lista__ids", []), res.lista_id]
+        # El costo de esta compra no debe quedar escrito para la siguiente.
+        for k in [k for k in st.session_state if str(k).startswith(f"lc_costo_{lista_id}_")]:
+            del st.session_state[k]
         titulo = (f"Compra parcial registrada por {moneda(costo_real)} (lista #{res.lista_id}). "
                   f"Quedan {plural(res.pendientes, 'artículo')} por comprar en esta lista.")
     else:
@@ -569,13 +572,24 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     c[2].metric("Suma pagada por ítem", moneda(pagado_items),
                 delta=(f"{moneda(pagado_items - estimado)} vs estimado" if pagado_items and estimado else None),
                 delta_color="inverse")
+    # El costo sigue a la suma de lo pagado (o al estimado, si no hay totales) mientras no se escriba otro valor:
+    # `auto_key` guarda el último que puso la app, y si el campo tiene uno distinto lo escribió la persona.
+    suma, auto_key = float(pagado_items), f"lc_auto_{costo_key}"
+    automatico = suma or num(lista.ListaCompraTotal)
+    if st.session_state.get(costo_key) in (None, st.session_state.get(auto_key)):
+        st.session_state[costo_key] = automatico
+    st.session_state[auto_key] = automatico
     costo = c[3].number_input(":material/payments: Costo real de la compra (ListaCostoReal)", min_value=0.0, step=1000.0,
-                              value=num(lista.ListaCompraTotal), key=costo_key,
-                              help="Lo que pagaste en esta compra. Si compras solo lo marcado, escribe lo que costó eso "
-                                   "(o usa la suma de los ítems).")
-    if pagado_items > 0:
+                              key=costo_key,
+                              help="Lo que pagaste en esta compra. Toma la suma de lo pagado por ítem; si pagaste otro "
+                                   "valor (un descuento, un domicilio), escríbelo aquí.")
+    if suma and costo != suma:
         c[3].button("Usar suma de ítems", key=f"lc_usar_suma_{lid}",
-                    on_click=lambda: st.session_state.__setitem__(costo_key, float(pagado_items)))
+                    on_click=lambda: st.session_state.__setitem__(costo_key, suma))
+    sin_total = sum(1 for it in items if not it["total"])
+    if suma and costo == suma and sin_total:
+        st.caption(":orange[:material/warning:] El costo real no incluye "
+                   f"{plural(sin_total, 'artículo marcado', 'artículos marcados')} sin total pagado.")
     actualizar_ref = st.checkbox(
         "Actualizar el precio de referencia de los artículos con el precio por unidad pagado",
         key=f"lc_act_ref_{lid}",
