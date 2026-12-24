@@ -214,20 +214,21 @@ def boton_recetas(contenedor, articulo, usos: list, con_rango: bool) -> None:
         if not usos:
             st.caption("Ninguna receta activa usa este artículo (se compra por stock mínimo o a mano).")
             return
+        partes = []  # un solo st.markdown: hay un popover por artículo y cada elemento se envía al navegador
         for u in usos:
             base = f"{num(u.cantidad):g} {escape(u.unidad)} para {plural(u.porciones_base, 'porción', 'porciones')}"
             if u.comidas:
-                st.markdown(f"**{escape(u.receta_nombre)}** · <small>{base}</small>", unsafe_allow_html=True)
+                partes.append(f"**{escape(u.receta_nombre)}** · <small>{base}</small>")
                 lineas = []
                 for cm in u.comidas:
                     txt = (f"{cm.fecha.strftime('%d/%m/%Y')} · {svc.MOMENTOS.get(cm.momento, cm.momento)} · "
                            f"{plural(cm.comensales, 'comensal', 'comensales')} → {num(cm.cantidad):g} {escape(u.unidad)}")
                     lineas.append(f"- ~~{txt}~~ :material/check_circle: preparada" if cm.preparada else f"- {txt}")
-                st.markdown("\n".join(lineas))
+                partes.append("\n".join(lineas))
             else:
-                st.markdown(f"{escape(u.receta_nombre)} · <small>{base}"
-                            + (" · no está en el menú de esta lista" if con_rango else "") + "</small>",
-                            unsafe_allow_html=True)
+                partes.append(f"{escape(u.receta_nombre)} · <small>{base}"
+                              + (" · no está en el menú de esta lista" if con_rango else "") + "</small>")
+        st.markdown("\n\n".join(partes), unsafe_allow_html=True)
         en_menu = [u for u in usos if u.comidas]
         if en_menu:
             total = sum((u.cantidad_menu for u in en_menu), Decimal(0))
@@ -519,15 +520,21 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
             # agregado otra vez), el campo se recrea con ella. Borrar la clave no basta: el navegador seguiría
             # mostrando y enviando la cantidad anterior.
             cant_bd = num(det.ListaCompraDetalleCantidadComprada or det.ListaCompraDetalleCantidad)
-            cantidad = c[2].number_input(
-                "Cantidad comprada", value=cant_bd,
-                min_value=0.0, step=1.0, format="%.2f", key=f"lc_cant_{k}_{cant_bd:g}", label_visibility="collapsed",
-                disabled=not comprado,
-            )
+            cant_key, total_key = f"lc_cant_{k}_{cant_bd:g}", f"lc_total_{k}"
+            # Los campos salen al marcar el artículo: cada st.number_input recorre todo el estado de la sesión, y dos
+            # por fila hacían lenta una lista larga. Si se desmarca quedan (deshabilitados), con lo ya escrito.
+            if comprado or total_key in st.session_state:
+                cantidad = c[2].number_input(
+                    "Cantidad comprada", value=cant_bd, min_value=0.0, step=1.0, format="%.2f", key=cant_key,
+                    label_visibility="collapsed", disabled=not comprado)
+                total = c[4].number_input("Total pagado", min_value=0.0, step=100.0, format="%.0f",
+                                          key=total_key, label_visibility="collapsed", disabled=not comprado,
+                                          help="Lo que pagaste por este artículo (cantidad completa)")
+            else:
+                cantidad, total = cant_bd, 0.0
+                c[2].write(f"{cant_bd:.2f}")
+                c[4].write("—")
             c[3].write(unidad)
-            total = c[4].number_input("Total pagado", min_value=0.0, step=100.0, format="%.0f",
-                                      key=f"lc_total_{k}", label_visibility="collapsed", disabled=not comprado,
-                                      help="Lo que pagaste por este artículo (cantidad completa)")
             subtotal = Decimal(str(cantidad)) * Decimal(det.ListaCompraDetallePrecio or 0)
             pu = svc.precio_unitario(total, cantidad) if comprado else None
             barato = svc.mas_barato(precios_sup.get(a.ArticuloId, []), unidad)

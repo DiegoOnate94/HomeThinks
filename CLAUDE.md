@@ -79,7 +79,7 @@
 
 ## Lista pendiente sin recargar la página
 
-- `detalle_lista_pendiente()` (`views/compras.py`) es un `st.fragment`: marcar un artículo o escribir cantidad o precio recalcula solo la lista y su cierre, sin consultar la BD. Usa los objetos que cargó `render()`, cuya sesión ya está cerrada: no consultar ahí ni usar relaciones que no se hayan cargado antes. Lo marcado vive en la sesión del navegador hasta cerrar la compra. Lo que guarda recarga la página completa (`st.rerun()`). Va dentro de `lc_pendiente`, que en `styles.py` le quita el aspecto de tarjeta.
+- `detalle_lista_pendiente()` (`views/compras.py`) es un `st.fragment`: marcar un artículo o escribir cantidad o precio recalcula solo la lista y su cierre, sin consultar la BD. Usa los objetos que cargó `render()`, cuya sesión ya está cerrada: no consultar ahí ni usar relaciones que no se hayan cargado antes. Lo marcado vive en la sesión del navegador hasta cerrar la compra. Lo que guarda recarga la página completa (`st.rerun()`). Los campos de cantidad y total salen solo al marcar el artículo (si se desmarca quedan, deshabilitados, con lo escrito) y las recetas de cada popover van en un solo `st.markdown`: con una lista larga, cada elemento por fila pesa, y cada `st.number_input` recorre todo el estado de la sesión. Va dentro de `lc_pendiente`, que en `styles.py` le quita el aspecto de tarjeta.
 
 ## Compras parciales de una lista
 
