@@ -387,9 +387,15 @@ def _mover_menu(dias: int | None) -> None:
 
 
 @st.fragment
-def _menu_dias(hoy: date, lectura: bool) -> None:
-    """Tarjeta del menú. Es un fragmento con su propia sesión: al cambiar de día solo se vuelve a consultar el menú,
-    no todo el Dashboard."""
+def _menu_dias(hoy: date, lectura: bool, prestada: list) -> None:
+    """Tarjeta del menú. Es un fragmento: al cambiar de día solo se vuelve a consultar el menú, no todo el Dashboard.
+    `prestada` trae la sesión de la página para la primera vez (abrir otra son unos tres viajes más a la base); al
+    repetirse solo, la lista ya está vacía y abre la suya."""
+    if prestada:
+        db = prestada.pop()
+        with seccion_segura("el menú", db):
+            _grilla_menu(db, hoy, lectura)
+        return
     with SessionLocal() as db, seccion_segura("el menú", db):
         _grilla_menu(db, hoy, lectura)
 
@@ -401,7 +407,7 @@ def _grilla_menu(db, hoy: date, lectura: bool) -> None:
     dias = [hoy + timedelta(days=corrido + i) for i in range(DIAS_MENU)]
     otro_mes = any((d.year, d.month) != (hoy.year, hoy.month) for d in dias)
     por_dia: dict[date, list] = {}
-    comidas = svc.listar_menu(db, familia_id(), dias[0], dias[-1])
+    comidas = svc.listar_menu(db, familia_id(), dias[0], dias[-1], con_ingredientes=False)
     for m in comidas:
         por_dia.setdefault(m.MenuDiaFecha, []).append(m)
     momentos = MOMENTOS_GRILLA + (["S"] if any(m.MenuMomento == "S" for m in comidas) else [])
@@ -515,7 +521,7 @@ def render(db) -> None:
     lectura = solo_lectura(db)
     c = st.columns([3, 2])
     with c[0]:
-        _menu_dias(r.hoy, lectura)
+        _menu_dias(r.hoy, lectura, [db])
     with c[1], seccion_segura("el calendario", db):
         _calendario(db, r.hoy, lectura)
 
