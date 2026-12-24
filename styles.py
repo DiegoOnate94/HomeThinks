@@ -70,6 +70,7 @@ _RAW_CSS = """
   --sidebar-text: #E2E8F0;
   --sidebar-hover: #334155;
   --marco: 12px;         /* borde azul alrededor de la hoja de contenido (sin él en el inicio de sesión) */
+  --fuera-hoja: calc(2 * var(--marco));  /* alto de la ventana que no es hoja */
   --ancho-menu: 272px;
   --ancho-tira: 72px;    /* menú contraído */
   --label-color: rgba(30, 41, 59, 0.7);  /* 0.7 ≈ 5.3:1 sobre blanco (WCAG AA para texto pequeño) */
@@ -321,7 +322,7 @@ button:disabled {
 }
 @media screen {
   .stApp:has([data-testid="stSidebar"]) [data-testid="stMain"] {
-    height: calc(100dvh - 2 * var(--marco));
+    height: calc(100dvh - var(--fuera-hoja));
   }
 }
 .stApp:has([data-testid="stSidebar"]) [data-testid="stHeader"] {
@@ -334,17 +335,80 @@ button:disabled {
 @media (max-width: 768px) {
   :root {
     --marco: 8px;
+    --ancho-menu: 300px;
+    --barra: 56px;  /* barra superior: botón del menú, logo y nombre */
+    --fuera-hoja: calc(var(--barra) + var(--marco));
   }
   /* Aquí Streamlit pone stMain en absolute, a todo el ancho de la ventana (el menú abierto va encima) */
   .stApp:has([data-testid="stSidebar"]) div:has(> [data-testid="stMain"]) {
     padding: 0;
   }
   .stApp:has([data-testid="stSidebar"]) [data-testid="stMain"] {
-    inset: var(--marco);
+    inset: var(--barra) var(--marco) var(--marco);
     width: auto;
   }
+  /* La cabecera ya no va sobre la hoja: sin el espacio que Streamlit le reserva arriba */
+  .stApp:has([data-testid="stSidebar"]) [data-testid="stMainBlockContainer"] {
+    padding-top: 1.5rem;
+  }
+  /* Barra superior: la cabecera de Streamlit, en el azul del marco. A la izquierda el botón que abre el menú
+     y en el centro la marca, dibujada con ::after (el logo es LOGO_BLANCO). */
   .stApp:has([data-testid="stSidebar"]) [data-testid="stHeader"] {
+    inset: 0 0 auto 0;
+    height: var(--barra);
+    min-height: 0;
+    border-radius: 0;
+    background: var(--slate-charcoal);
+  }
+  .stApp:has([data-testid="stSidebar"]) [data-testid="stHeader"]::after {
+    content: "HOMETHINKS";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding-left: 44px;
+    background: url("data:image/png;base64,%LOGO%") left center / 34px 34px no-repeat;
+    color: var(--pure-white);
+    font-family: 'Playfair Display', serif;
+    font-size: 1.2rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    line-height: 34px;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  [data-testid="stHeader"] [data-testid="stExpandSidebarButton"] {
+    position: absolute !important;
+    top: calc((var(--barra) - 44px) / 2);
     left: var(--marco);
+    width: 44px !important;
+    height: 44px !important;
+    margin: 0;
+    padding: 0 !important;
+    align-items: center;
+    justify-content: center;
+    border: none !important;
+    border-radius: 10px !important;
+    background: transparent !important;
+    box-shadow: none;
+  }
+  [data-testid="stHeader"] [data-testid="stExpandSidebarButton"]:active {
+    background: var(--sidebar-hover) !important;
+  }
+  [data-testid="stHeader"] [data-testid="stExpandSidebarButton"]:focus-visible {
+    outline: 2px solid var(--muted-gold);
+    outline-offset: -2px;
+  }
+  [data-testid="stHeader"] [data-testid="stExpandSidebarButton"] > * {
+    display: none !important;
+  }
+  [data-testid="stHeader"] [data-testid="stExpandSidebarButton"]::before {
+    content: "menu";
+    font-family: "Material Symbols Rounded";
+    font-size: 1.75rem;
+    font-weight: 400;
+    line-height: 1;
+    color: var(--pure-white);
   }
 }
 
@@ -361,11 +425,6 @@ button:disabled {
 }
 /* Contraído: en pantallas angostas no ocupa espacio; desde 769 px queda la tira de íconos (ver «Tira») */
 @media (max-width: 768px) {
-  [data-testid="stSidebar"]:not([data-collapsed="true"]) {
-    width: 300px !important;
-    min-width: 300px !important;
-    max-width: 300px !important;
-  }
   [data-testid="stSidebar"][data-collapsed="true"] {
     width: 0 !important;
     min-width: 0 !important;
@@ -898,58 +957,68 @@ button:disabled {
   display: none;
 }
 
-/* ---------- Escritorio: botón del borde y tira de íconos ----------
+/* ---------- Botón del borde ----------
+   En el móvil es igual para plegar; el de abrir es el de la barra superior, con sus propias reglas (más específicas). */
+/* El mismo botón redondo, sobre el borde de la hoja, para contraer (‹) y expandir (›) */
+[data-testid="stSidebarCollapseButton"] button,
+[data-testid="stExpandSidebarButton"] {
+  position: fixed !important;
+  top: calc(var(--marco) + 3.6rem);
+  left: calc(var(--ancho-menu) - 14px);
+  z-index: 5;
+  box-sizing: border-box;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 0;
+  min-height: 0 !important;
+  margin: 0;
+  padding: 0 !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--sidebar-hover) !important;
+  border-radius: 50% !important;
+  background-color: var(--slate-charcoal) !important;  /* el del menú */
+  box-shadow: 0 2px 8px rgba(30, 41, 59, 0.18);
+  transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+}
+[data-testid="stExpandSidebarButton"] {
+  left: calc(var(--ancho-tira) - 14px);
+}
+/* Una sola flecha en vez de la doble de Streamlit */
+[data-testid="stSidebarCollapseButton"] button > *,
+[data-testid="stExpandSidebarButton"] > * {
+  display: none !important;
+}
+[data-testid="stSidebarCollapseButton"] button::before,
+[data-testid="stExpandSidebarButton"]::before {
+  content: "chevron_left";
+  font-family: "Material Symbols Rounded";
+  font-size: 1.25rem;
+  line-height: 1;
+  font-weight: 400;
+  color: var(--sidebar-text);
+}
+[data-testid="stExpandSidebarButton"]::before {
+  content: "chevron_right";
+}
+[data-testid="stSidebarCollapseButton"] button:focus-visible,
+[data-testid="stExpandSidebarButton"]:focus-visible {
+  outline: 2px solid var(--muted-gold);
+  outline-offset: 2px;
+}
+/* Pantallas táctiles: se ve igual, pero recibe el toque en 46 px */
+@media (pointer: coarse) {
+  [data-testid="stSidebarCollapseButton"] button::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+}
+
+/* ---------- Escritorio: tira de íconos ----------
    Streamlit solo contrae el panel; el contenido sigue montado y aquí se muestra como una tira. */
 @media (min-width: 769px) {
-  /* El mismo botón redondo, sobre el borde de la hoja, para contraer (‹) y expandir (›) */
-  [data-testid="stSidebarCollapseButton"] button,
-  [data-testid="stExpandSidebarButton"] {
-    position: fixed !important;
-    top: calc(var(--marco) + 3.6rem);
-    left: calc(var(--ancho-menu) - 14px);
-    z-index: 5;
-    box-sizing: border-box;
-    width: 28px !important;
-    height: 28px !important;
-    min-width: 0;
-    min-height: 0 !important;
-    margin: 0;
-    padding: 0 !important;
-    display: flex !important;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--border) !important;
-    border-radius: 50% !important;
-    background-color: var(--pure-white) !important;
-    box-shadow: 0 2px 8px rgba(30, 41, 59, 0.18);
-    transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
-  }
-  [data-testid="stExpandSidebarButton"] {
-    left: calc(var(--ancho-tira) - 14px);
-  }
-  /* Una sola flecha en vez de la doble de Streamlit */
-  [data-testid="stSidebarCollapseButton"] button > *,
-  [data-testid="stExpandSidebarButton"] > * {
-    display: none !important;
-  }
-  [data-testid="stSidebarCollapseButton"] button::before,
-  [data-testid="stExpandSidebarButton"]::before {
-    content: "chevron_left";
-    font-family: "Material Symbols Rounded";
-    font-size: 1.25rem;
-    line-height: 1;
-    font-weight: 400;
-    color: var(--slate-charcoal);
-  }
-  [data-testid="stExpandSidebarButton"]::before {
-    content: "chevron_right";
-  }
-  [data-testid="stSidebarCollapseButton"] button:focus-visible,
-  [data-testid="stExpandSidebarButton"]:focus-visible {
-    outline: 2px solid var(--muted-gold);
-    outline-offset: 2px;
-  }
-
   [data-testid="stSidebar"][data-collapsed="true"] {
     width: var(--ancho-tira) !important;
     min-width: var(--ancho-tira) !important;
@@ -1064,7 +1133,7 @@ button:disabled {
   }
   [data-testid="stSidebarCollapseButton"] button:hover,
   [data-testid="stExpandSidebarButton"]:hover {
-    background-color: var(--antique-white) !important;
+    background-color: var(--sidebar-hover) !important;
     border-color: var(--muted-gold) !important;
   }
 }
@@ -1738,8 +1807,8 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
    siempre se ve. El height=520 de despensa.py solo es el valor inicial: Streamlit lo pone como
    flex-basis del stLayoutWrapper que envuelve al contenedor, así que el alto se cambia ahí. */
 [data-testid="stLayoutWrapper"]:has(> .st-key-art_scroll) {
-  flex: 0 0 max(18rem, calc(100dvh - 23rem - 2 * var(--marco))) !important;
-  height: max(18rem, calc(100dvh - 23rem - 2 * var(--marco))) !important;
+  flex: 0 0 max(18rem, calc(100dvh - 23rem - var(--fuera-hoja))) !important;
+  height: max(18rem, calc(100dvh - 23rem - var(--fuera-hoja))) !important;
 }
 .st-key-art_scroll {
   gap: 0 !important;
@@ -1950,8 +2019,8 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
   /* Tarjetas más altas que las filas: más espacio para la tabla */
   [data-testid="stLayoutWrapper"]:has(> .st-key-art_scroll) {
-    flex-basis: max(18rem, calc(100dvh - 18rem - 2 * var(--marco))) !important;
-    height: max(18rem, calc(100dvh - 18rem - 2 * var(--marco))) !important;
+    flex-basis: max(18rem, calc(100dvh - 18rem - var(--fuera-hoja))) !important;
+    height: max(18rem, calc(100dvh - 18rem - var(--fuera-hoja))) !important;
   }
 }
 /* Paginación: Streamlit da al texto un margin-bottom de -16px, que lo deja 8 px más bajo que los
@@ -4096,7 +4165,7 @@ def _css_colores_calendario() -> str:
     return "\n".join(reglas)
 
 
-CLEAN_CSS = _compact(_con_iconos(_RAW_CSS) + "\n" + _css_colores_calendario())
+CLEAN_CSS = _compact(_con_iconos(_RAW_CSS).replace("%LOGO%", LOGO_BLANCO) + "\n" + _css_colores_calendario())
 STYLE_BLOCK = f"<style>\n{CLEAN_CSS}\n</style>"
 
 
