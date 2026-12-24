@@ -454,15 +454,17 @@ def opciones_tarjeta(lid: int, cuenta, etiquetas: list[str], valor: float) -> tu
 
 def datos_pago(db) -> dict:
     """Cuentas, subcategorías de gasto y preselecciones para `selector_pago`."""
-    cuentas = svc.listar_cuentas(db, familia_id())
-    subcategorias = svc.listar_subcategorias(db, familia_id(), "Gasto")
+    cuentas = svc.listar_cuentas(db, familia_id(), con_bolsillos=False)
+    subcategorias, mapa = svc.subcategorias_y_pasillos(db, familia_id())
     principal, despensa = svc.cuenta_principal(cuentas), svc.subcategoria_despensa(subcategorias)
     return {"cuentas": cuentas,
             "subcategorias": subcategorias,
             "principal_id": principal.CuentaId if principal else None,
             "despensa_id": despensa.SubCategoriaId if despensa else None,
-            "mapa": svc.mapa_pasillos(db, familia_id()),
-            "etiquetas": [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())]}
+            "mapa": mapa,
+            # Solo se piden al pagar con tarjeta de crédito.
+            "etiquetas": [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())]
+            if any(c.CuentaTipo == "TCR" for c in cuentas) else []}
 
 
 @st.fragment
@@ -677,7 +679,8 @@ def anular_compra(lista, origen) -> None:
             st.rerun()
 
 
-def detalle_lista_comprada(lista, anteriores: dict, pago: dict, recetas: dict, supers: list, origen=None) -> None:
+def detalle_lista_comprada(lista, anteriores: dict, pago: dict, recetas: dict, supers: list,
+                           gastos: list, origen=None) -> None:
     con_rango = lista.ListaCompraFechaDesde is not None
     with st.container(key=f"lc_hist_met_{lista.ListaCompraId}"):
         c = st.columns(3)
@@ -685,7 +688,6 @@ def detalle_lista_comprada(lista, anteriores: dict, pago: dict, recetas: dict, s
     c[1].metric("Costo real", moneda(lista.ListaCompraCostoReal))
     fecha = lista.ListaCompraFechaCompra
     c[2].metric("Fecha de compra", fecha.strftime("%d/%m/%Y %H:%M") if fecha else "—")
-    gastos = svc.gastos_activos_lista(lista)
     if gastos:
         st.caption(f":material/payments: Gasto asentado en Finanzas en {gastos[0].cuenta.CuentaNombre}:")
         st.markdown(texto_gastos(gastos))
@@ -986,14 +988,15 @@ def render(db) -> None:
         art_ids = [d.ArticuloId for d in lista.detalles]
         recetas = svc.recetas_por_articulo_lista(db, familia_id(), lista)
         supers = svc.listar_supermercados(db, familia_id(), incluir_inactivos=True)
-        precios_sup = svc.precios_por_supermercado(db, familia_id(), art_ids)
+        # Con las listas (todas, con sus detalles) y los supermercados ya cargados, los precios no consultan la base.
+        precios_sup = svc.precios_por_supermercado(listas, art_ids)
         if lista.ListaEstado == "P":
             acciones_lista_pendiente(lista, marcados)
-            ultimos, pago = svc.ultimos_precios_pagados(db, familia_id(), art_ids), datos_pago(db)
+            ultimos, pago = svc.ultimos_precios_pagados(listas, art_ids), datos_pago(db)
             with st.container(key="lc_pendiente"):  # styles.py: sin tarjeta propia dentro de esta
                 detalle_lista_pendiente(lista, ultimos, pago, recetas, supers, precios_sup)
         else:
-            detalle_lista_comprada(lista, svc.ultimos_precios_pagados(db, familia_id(), art_ids,
-                                                                       antes_de_lista_id=lista.ListaCompraId),
-                                   datos_pago(db), recetas, supers, svc.origen_pendiente(db, lista))
+            detalle_lista_comprada(lista, svc.ultimos_precios_pagados(listas, art_ids, antes_de=lista),
+                                   datos_pago(db), recetas, supers, svc.movimientos_lista(db, lista.ListaCompraId),
+                                   svc.origen_pendiente(db, lista))
         comparar_supermercados(lista, precios_sup)

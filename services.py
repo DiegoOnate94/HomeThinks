@@ -2558,14 +2558,16 @@ class DescuentoStock:
         return max(self.cantidad_necesaria - self.stock_anterior, _CERO)
 
 
-def calcular_necesidades_menu(menu: MenuDia) -> list[tuple[RecetaArticulo, Decimal]]:
-    """CantidadNecesaria = RecetaArticuloCantidad * (MenuComensales / RecetaPorcionesBase)."""
+def calcular_necesidades_menu(menu: MenuDia, ingredientes: Optional[list[RecetaArticulo]] = None
+                              ) -> list[tuple[RecetaArticulo, Decimal]]:
+    """CantidadNecesaria = RecetaArticuloCantidad * (MenuComensales / RecetaPorcionesBase), de todos los
+    ingredientes de la receta o solo de `ingredientes` (los que la página ya cargó)."""
     receta = menu.receta
     base = Decimal(max(receta.RecetaPorcionesBase or 1, 1))
     factor = Decimal(menu.MenuComensales) / base
     return [
         (ing, (Decimal(ing.RecetaArticuloCantidad or 0) * factor).quantize(Decimal("0.0001")))
-        for ing in receta.ingredientes
+        for ing in (receta.ingredientes if ingredientes is None else ingredientes)
     ]
 
 
@@ -2718,13 +2720,13 @@ def obtener_lista_compra(db: Session, familia_id: int, lista_id: int) -> ListaCo
 def listar_listas_compra(db: Session, familia_id: int, estado: Optional[str] = None, *,
                          resumen: bool = False) -> list[ListaCompra]:
     """Listas de la familia: pendientes primero, luego las más recientes. Con `resumen` solo carga los detalles
-    (para contarlos), sin sus artículos ni los gastos de la lista, todo en una consulta."""
+    (para contarlos), sin sus artículos. Todo va en una consulta; los gastos de una lista los da
+    `movimientos_lista()`."""
     orden_estado = case({"P": 0, "C": 1}, value=ListaCompra.ListaEstado, else_=9)
     q = (
         select(ListaCompra)
-        .options(*([joinedload(ListaCompra.detalles)] if resumen else
-                   [selectinload(ListaCompra.detalles).joinedload(ListaCompraDetalle.articulo),
-                    selectinload(ListaCompra.movimientos)]))
+        .options(joinedload(ListaCompra.detalles) if resumen
+                 else joinedload(ListaCompra.detalles).joinedload(ListaCompraDetalle.articulo))
         .where(ListaCompra.FamiliaId == familia_id)
         .order_by(orden_estado, ListaCompra.ListaCompraFechaCrea.desc(), ListaCompra.ListaCompraId.desc())
         .execution_options(populate_existing=True)
@@ -2770,16 +2772,19 @@ def recetas_por_articulo_lista(db: Session, familia_id: int, lista: ListaCompra)
         select(RecetaArticulo)
         .join(Receta, Receta.RecetaId == RecetaArticulo.RecetaId)
         .options(joinedload(RecetaArticulo.receta), joinedload(RecetaArticulo.articulo))
-        .where(Receta.FamiliaId == familia_id, Receta.RecetaEstado == "A",
-               RecetaArticulo.ArticuloId.in_(art_ids))
+        .where(Receta.FamiliaId == familia_id, RecetaArticulo.ArticuloId.in_(art_ids))
+        .order_by(RecetaArticulo.RecetaArticuloId)
     ).all()
+    por_receta: dict[int, list[RecetaArticulo]] = {}  # también de recetas inactivas que sigan en el menú
+    for ing in ingredientes:
+        por_receta.setdefault(ing.RecetaId, []).append(ing)
 
     comidas: dict[tuple[int, int], list[ComidaUso]] = {}
     d, h = lista.ListaCompraFechaDesde, lista.ListaCompraFechaHasta
     if d is not None and h is not None:
         menus = db.scalars(
             select(MenuDia)
-            .options(joinedload(MenuDia.receta).selectinload(Receta.ingredientes))
+            .options(joinedload(MenuDia.receta))
             .where(MenuDia.FamiliaId == familia_id, MenuDia.MenuDiaFecha.between(d, h))
             .order_by(MenuDia.MenuDiaFecha)
         ).all()
@@ -2787,15 +2792,16 @@ def recetas_por_articulo_lista(db: Session, familia_id: int, lista: ListaCompra)
                  if dentro_de_momentos(m, d, h, lista.ListaCompraMomentoDesde, lista.ListaCompraMomentoHasta)]
         menus.sort(key=lambda m: (m.MenuDiaFecha, ORDEN_MOMENTO.get(m.MenuMomento, 9)))
         for menu in menus:
-            for ing, necesaria in calcular_necesidades_menu(menu):
-                if ing.ArticuloId in art_ids:
-                    comidas.setdefault((ing.ArticuloId, menu.RecetaId), []).append(ComidaUso(
-                        menu.MenuDiaFecha, menu.MenuMomento, menu.MenuComensales, necesaria,
-                        bool(menu.MenuDiaPreparado)))
+            for ing, necesaria in calcular_necesidades_menu(menu, por_receta.get(menu.RecetaId, [])):
+                comidas.setdefault((ing.ArticuloId, menu.RecetaId), []).append(ComidaUso(
+                    menu.MenuDiaFecha, menu.MenuMomento, menu.MenuComensales, necesaria,
+                    bool(menu.MenuDiaPreparado)))
 
     resultado: dict[int, list[UsoReceta]] = {}
     for ing in ingredientes:
         r = ing.receta
+        if r.RecetaEstado != "A":
+            continue
         resultado.setdefault(ing.ArticuloId, []).append(UsoReceta(
             r.RecetaId, r.RecetaNombre, Decimal(ing.RecetaArticuloCantidad or 0),
             ing.RecetaArticuloUnidad or ing.articulo.ArticuloUnidad, r.RecetaPorcionesBase or 1,
@@ -3317,37 +3323,29 @@ class PrecioPagado:
     supermercado: Optional[str] = None
 
 
-def ultimos_precios_pagados(
-    db: Session, familia_id: int, articulo_ids: Iterable[int], antes_de_lista_id: Optional[int] = None
-) -> dict[int, PrecioPagado]:
+def _detalles_pagados(listas: list[ListaCompra], articulo_ids: Iterable[int]) -> list[tuple[ListaCompraDetalle, ListaCompra]]:
+    """Artículos comprados con precio registrado, de la compra más reciente a la más antigua."""
+    ids = set(articulo_ids)
+    compradas = sorted((l for l in listas if l.ListaEstado == "C"), reverse=True,
+                       key=lambda l: (l.ListaCompraFechaCompra or datetime.min, l.ListaCompraId))
+    return [(d, l) for l in compradas for d in l.detalles
+            if d.ArticuloId in ids and d.ListaCompraDetalleComprado and d.ListaCompraDetallePrecio is not None]
+
+
+def ultimos_precios_pagados(listas: list[ListaCompra], articulo_ids: Iterable[int],
+                            antes_de: Optional[ListaCompra] = None) -> dict[int, PrecioPagado]:
     """Último precio unitario pagado por artículo en listas ya compradas.
 
-    Con `antes_de_lista_id` solo considera compras anteriores a esa lista (para comparar el
+    `listas`: todas las de la familia (`listar_listas_compra`). No consulta la base si los supermercados ya están
+    cargados en la sesión. Con `antes_de` solo considera compras anteriores a esa lista (para comparar el
     histórico de una lista cerrada con la compra previa, y no consigo misma).
     """
-    ids = set(articulo_ids)
-    if not ids:
-        return {}
-    q = (
-        select(ListaCompraDetalle, ListaCompra)
-        .join(ListaCompra, ListaCompra.ListaCompraId == ListaCompraDetalle.ListaCompraId)
-        .options(selectinload(ListaCompraDetalle.articulo), selectinload(ListaCompraDetalle.supermercado))
-        .where(
-            ListaCompra.FamiliaId == familia_id,
-            ListaCompra.ListaEstado == "C",
-            ListaCompraDetalle.ListaCompraDetalleComprado.is_(True),
-            ListaCompraDetalle.ListaCompraDetallePrecio.is_not(None),
-            ListaCompraDetalle.ArticuloId.in_(ids),
-        )
-        .order_by(ListaCompra.ListaCompraFechaCompra.desc(), ListaCompra.ListaCompraId.desc())
-    )
-    if antes_de_lista_id is not None:
-        ref = db.get(ListaCompra, antes_de_lista_id)
-        if ref is not None and ref.ListaCompraFechaCompra is not None:
-            q = q.where(ListaCompra.ListaCompraFechaCompra < ref.ListaCompraFechaCompra)
-        q = q.where(ListaCompra.ListaCompraId != antes_de_lista_id)
+    if antes_de is not None:
+        limite = antes_de.ListaCompraFechaCompra
+        listas = [l for l in listas if l.ListaCompraId != antes_de.ListaCompraId and (
+            limite is None or (l.ListaCompraFechaCompra is not None and l.ListaCompraFechaCompra < limite))]
     res: dict[int, PrecioPagado] = {}
-    for det, lista in db.execute(q).all():
+    for det, lista in _detalles_pagados(listas, articulo_ids):
         if det.ArticuloId in res:
             continue
         res[det.ArticuloId] = PrecioPagado(
@@ -3468,28 +3466,17 @@ class PrecioSupermercado:
     lista_id: int
 
 
-def precios_por_supermercado(db: Session, familia_id: int,
-                             articulo_ids: Optional[Iterable[int]] = None) -> dict[int, list[PrecioSupermercado]]:
+def precios_por_supermercado(listas: list[ListaCompra],
+                             articulo_ids: Iterable[int]) -> dict[int, list[PrecioSupermercado]]:
     """Último precio unitario pagado por artículo en cada supermercado (listas compradas, con precio y
-    supermercado registrados), del más barato al más caro. Solo son comparables los de la misma unidad."""
-    q = (
-        select(ListaCompraDetalle, ListaCompra, Supermercado)
-        .join(ListaCompra, ListaCompra.ListaCompraId == ListaCompraDetalle.ListaCompraId)
-        .join(Supermercado, Supermercado.SupermercadoId == ListaCompraDetalle.SupermercadoId)
-        .options(selectinload(ListaCompraDetalle.articulo))
-        .where(ListaCompra.FamiliaId == familia_id, ListaCompra.ListaEstado == "C",
-               ListaCompraDetalle.ListaCompraDetalleComprado.is_(True),
-               ListaCompraDetalle.ListaCompraDetallePrecio.is_not(None))
-        .order_by(ListaCompra.ListaCompraFechaCompra.desc(), ListaCompra.ListaCompraId.desc())
-    )
-    if articulo_ids is not None:
-        ids = set(articulo_ids)
-        if not ids:
-            return {}
-        q = q.where(ListaCompraDetalle.ArticuloId.in_(ids))
+    supermercado registrados), del más barato al más caro. Solo son comparables los de la misma unidad.
+    `listas`: como en `ultimos_precios_pagados`."""
     vistos: set = set()
     res: dict[int, list[PrecioSupermercado]] = {}
-    for det, lista, sup in db.execute(q).all():
+    for det, lista in _detalles_pagados(listas, articulo_ids):
+        sup = det.supermercado
+        if sup is None:
+            continue
         unidad = det.ListaCompraDetalleUnidad or det.articulo.ArticuloUnidad
         clave = (det.ArticuloId, sup.SupermercadoId, unidad)
         if clave in vistos:
@@ -3698,12 +3685,6 @@ def _reparto_para(db: Session, lista: ListaCompra, costo: Decimal, subcategoria_
     return repartir_gasto_lista(lista.detalles, costo, mapa, defecto)
 
 
-def gastos_activos_lista(lista: ListaCompra) -> list[Movimiento]:
-    """Gastos activos enlazados a una lista ya cargada (mayor primero), sin consulta explícita."""
-    return sorted((e.movimiento for e in lista.movimientos if e.movimiento.MovimientoEstado == "A"),
-                  key=lambda m: (-Decimal(m.MovimientoMonto), m.MovimientoId))
-
-
 def movimientos_lista(db: Session, lista_id: int, solo_activos: bool = True) -> list[Movimiento]:
     """Gastos en Finanzas enlazados a la lista (activos por defecto), del mayor al menor."""
     from models import ListaCompraMovimiento
@@ -3711,8 +3692,8 @@ def movimientos_lista(db: Session, lista_id: int, solo_activos: bool = True) -> 
     q = (
         select(Movimiento)
         .join(ListaCompraMovimiento, ListaCompraMovimiento.MovimientoId == Movimiento.MovimientoId)
-        .options(selectinload(Movimiento.cuenta),
-                 selectinload(Movimiento.subcategoria).selectinload(SubCategoria.categoria))
+        .options(joinedload(Movimiento.cuenta),
+                 joinedload(Movimiento.subcategoria).joinedload(SubCategoria.categoria))
         .where(ListaCompraMovimiento.ListaCompraId == lista_id)
         .order_by(Movimiento.MovimientoMonto.desc(), Movimiento.MovimientoId)
     )
@@ -5262,6 +5243,22 @@ def mapa_pasillos(db: Session, familia_id: int) -> dict[str, SubCategoria]:
                Categoria.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID)
     )
     return {clave_pasillo(f.PasilloNombre): f.subcategoria for f in filas}
+
+
+def subcategorias_y_pasillos(db: Session, familia_id: int) -> tuple[list[SubCategoria], dict[str, SubCategoria]]:
+    """(`listar_subcategorias` de gasto, `mapa_pasillos`) en una sola consulta."""
+    filas = db.execute(
+        select(SubCategoria, PasilloSubCategoria.PasilloNombre)
+        .join(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
+        .outerjoin(PasilloSubCategoria, and_(PasilloSubCategoria.SubCategoriaId == SubCategoria.SubCategoriaId,
+                                             PasilloSubCategoria.FamiliaId == familia_id))
+        .options(joinedload(SubCategoria.categoria))
+        .where(Categoria.FamiliaId == familia_id, Categoria.CategoriaEstado == "A",
+               SubCategoria.SubCategoriaEstado == "A", Categoria.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID)
+        .order_by(func.lower(Categoria.CategoriaNombre), func.lower(SubCategoria.SubCategoriaNombre))
+    ).all()
+    return (list({sub.SubCategoriaId: sub for sub, _ in filas}.values()),
+            {clave_pasillo(pasillo): sub for sub, pasillo in filas if pasillo is not None})
 
 
 def pasillos_presupuesto(db: Session, familia_id: int) -> list[tuple[str, Optional[SubCategoria]]]:
