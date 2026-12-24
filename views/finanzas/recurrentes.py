@@ -9,7 +9,7 @@ import services as svc
 import styles
 from database import SessionLocal
 from views.common import ejecutar, familia_id, firma_filas, flash, mostrar_flash, num, plural, usuario_id
-from views.finanzas import etiqueta_cuenta, input_monto, monto_cuenta
+from views.finanzas import editor_reparto, etiqueta_cuenta, input_monto, input_tasa, monto_cuenta
 
 NONCE = "rec_form_nonce"
 TABLA_NONCE = "rec_tabla_nonce"
@@ -78,7 +78,7 @@ _CuentaBase = _CuentaMoneda(None)
 # ---------------------------------------------------------------------------
 # Pendientes y próximos
 # ---------------------------------------------------------------------------
-def form_registrar(o, cuentas: list) -> None:
+def form_registrar(o, cuentas: list, etiquetas: list[str]) -> None:
     rec = o.recurrente
     k = f"rec_reg_{rec.MovimientoRecurrenteId}_{o.fecha.isoformat()}"
     signo = "+ " if _es_ingreso(rec) else "− "
@@ -95,11 +95,21 @@ def form_registrar(o, cuentas: list) -> None:
                         value=num(rec.MovimientoRecurrenteMonto),
                         help="Ajústalo si este periodo el valor fue distinto (p. ej. servicios públicos).")
     fecha = c[1].date_input("Fecha", value=o.fecha, format="DD/MM/YYYY", key=f"{k}_fecha")
-    if st.button(":material/check_circle: Registrar movimiento", type="primary", disabled=monto <= 0,
+    tarjeta, valido = None, True
+    if por_id[cuenta_id].CuentaTipo == "TCR" and not _es_ingreso(rec):
+        st.markdown("##### :material/credit_card: Compra con tarjeta")
+        kt = f"{k}_tcr_{cuenta_id}"
+        cuotas = st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
+                                 key=f"{kt}_cuotas")
+        tasa = input_tasa(kt, cuotas_n=cuotas)
+        reparto, valido = editor_reparto(etiquetas, monto, key=f"{kt}_rep")
+        st.caption("La compra queda también en **Tarjetas**, en las compras registradas de esta tarjeta.")
+        tarjeta = {"cuotas": int(cuotas), "tasa": tasa, "etiquetas": reparto}
+    if st.button(":material/check_circle: Registrar movimiento", type="primary", disabled=monto <= 0 or not valido,
                  key=f"{k}_ok"):
         st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
         ejecutar(svc.registrar_ocurrencia_recurrente, familia_id(), rec.MovimientoRecurrenteId, o.fecha,
-                 monto=monto, fecha_registro=fecha, cuenta_id=cuenta_id, usuario_id=usuario_id(),
+                 monto=monto, fecha_registro=fecha, cuenta_id=cuenta_id, usuario_id=usuario_id(), tarjeta=tarjeta,
                  ok=f"'{rec.MovimientoRecurrenteDescripcion}' del {o.fecha.strftime('%d/%m/%Y')} registrado.")
 
 
@@ -183,6 +193,9 @@ def campos_recurrente(db, cuentas: list, k: str, rec=None) -> dict:
         c = st.columns([3, 2, 2])
     cuenta_id = c[0].selectbox("Cuenta", ids, index=defecto, format_func=lambda i: etiqueta_cuenta(por_cta[i]),
                                key=f"{k}_cta")
+    if por_cta[cuenta_id].CuentaTipo == "TCR" and tipo == "Gasto":
+        st.caption(":material/credit_card: Cada pago queda también como compra en **Tarjetas**, a 1 cuota. Al registrarlo a "
+                   "mano puedes elegir cuotas, tasa y etiquetas.")
     categorias = svc.listar_categorias(db, familia_id(), tipo)
     por_cat = {x.CategoriaId: x for x in categorias}
     cats = [None, *por_cat]
@@ -397,7 +410,8 @@ def ventana_registrar(recurrente_id: int, fecha: date) -> None:
         if o is None:
             st.info("Esta fecha ya no está pendiente. Cierra la ventana para actualizar la página.")
             return
-        form_registrar(o, svc.listar_cuentas(db, familia_id()))
+        form_registrar(o, svc.listar_cuentas(db, familia_id()),
+                       [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())])
 
 
 def encabezado() -> None:

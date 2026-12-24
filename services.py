@@ -570,6 +570,16 @@ def _exigir_propietario(db: Session, actor_id: int, familia_id: int) -> Familia:
     return familia
 
 
+def _exigir_puede_invitar(db: Session, actor_id: int, familia_id: Optional[int]) -> Familia:
+    """Solo el propietario suma personas (invitación, usuario nuevo o existente), y siempre a una familia activa."""
+    familia = db.get(Familia, familia_id) if familia_id is not None else None
+    if familia is None or familia.FamiliaEstado != "A":
+        raise ServiceError("Para invitar a alguien necesitas una familia activa.")
+    if familia.UsuarioId != actor_id or rol_en_familia(db, actor_id, familia_id) is None:
+        raise ServiceError("Solo el propietario de la familia puede invitar o agregar personas.")
+    return familia
+
+
 def _rol(valor: str) -> str:
     if valor not in ROLES_FAMILIA:
         raise ServiceError("Rol inválido.")
@@ -686,7 +696,7 @@ def crear_usuario(db: Session, actor_id: int, familia_id: int, nombre: str, user
                   rol: str = ROL_MIEMBRO, email: Optional[str] = None) -> Usuario:
     """Crea el usuario y lo agrega a la familia. `clave` es inicial: la persona debe cambiarla al entrar."""
     with _transaccion(db, exigir_rol=False):
-        familia = _exigir_admin(db, actor_id, familia_id)
+        familia = _exigir_puede_invitar(db, actor_id, familia_id)
         u = Usuario(UsuarioUser=_validar_user(db, user),
                     UsuarioNombre=_texto(nombre, "Nombre", 150, obligatorio=True),
                     UsuarioEmail=_validar_email(email), UsuarioClave=_hash_clave(clave), UsuarioEstado="A",
@@ -700,7 +710,7 @@ def crear_usuario(db: Session, actor_id: int, familia_id: int, nombre: str, user
 def agregar_miembro(db: Session, actor_id: int, familia_id: int, user: str, rol: str = ROL_MIEMBRO) -> None:
     """Agrega a la familia a alguien que ya tiene usuario."""
     with _transaccion(db, exigir_rol=False):
-        familia = _exigir_admin(db, actor_id, familia_id)
+        familia = _exigir_puede_invitar(db, actor_id, familia_id)
         u = _buscar_usuario(db, user)
         if u is None or u.UsuarioEstado != "A":
             raise ServiceError("No hay ningún usuario activo con ese nombre de usuario.")
@@ -733,7 +743,7 @@ def crear_invitacion(db: Session, actor_id: int, familia_id: int, rol: str = ROL
     """Crea la invitación y devuelve su token, que no se puede volver a consultar."""
     token = secrets.token_urlsafe(24)
     with _transaccion(db, exigir_rol=False):
-        familia = _exigir_admin(db, actor_id, familia_id)
+        familia = _exigir_puede_invitar(db, actor_id, familia_id)
         if familia.FamiliaEsPersonal:
             raise ServiceError("Esta familia es personal: no admite más miembros.")
         if rol not in ROLES_INVITACION:
@@ -746,13 +756,13 @@ def crear_invitacion(db: Session, actor_id: int, familia_id: int, rol: str = ROL
 
 
 def _invitaciones_vigentes(db: Session, *filtros) -> list[InvitacionVista]:
-    """Pendientes y sin vencer, de familias activas y creadas por alguien que sigue siendo administrador."""
+    """Pendientes y sin vencer, de familias activas y creadas por quien sigue siendo su propietario."""
     filas = db.execute(
         select(FamiliaInvitacion, Familia.FamiliaNombre, Usuario.UsuarioNombre)
         .join(Familia, Familia.FamiliaId == FamiliaInvitacion.FamiliaId)
         .join(Usuario, Usuario.UsuarioId == FamiliaInvitacion.InvitacionUsuCrea)
         .where(FamiliaInvitacion.InvitacionEstado == "P", FamiliaInvitacion.InvitacionFechaVence > datetime.now(),
-               *filtros)
+               Familia.UsuarioId == FamiliaInvitacion.InvitacionUsuCrea, *filtros)
         .order_by(FamiliaInvitacion.InvitacionId.desc())).all()
     return [InvitacionVista(i.InvitacionId, i.FamiliaId, familia, i.RolFamilia, invita, i.InvitacionPara,
                             i.InvitacionFechaVence)
@@ -760,13 +770,13 @@ def _invitaciones_vigentes(db: Session, *filtros) -> list[InvitacionVista]:
 
 
 def listar_invitaciones(db: Session, actor_id: int, familia_id: int) -> list[InvitacionVista]:
-    _exigir_admin(db, actor_id, familia_id)
+    _exigir_puede_invitar(db, actor_id, familia_id)
     return _invitaciones_vigentes(db, FamiliaInvitacion.FamiliaId == familia_id)
 
 
 def anular_invitacion(db: Session, actor_id: int, familia_id: int, invitacion_id: int) -> None:
     with _transaccion(db, exigir_rol=False):
-        _exigir_admin(db, actor_id, familia_id)
+        _exigir_puede_invitar(db, actor_id, familia_id)
         i = db.get(FamiliaInvitacion, invitacion_id)
         if i is None or i.FamiliaId != familia_id or i.InvitacionEstado != "P":
             raise ServiceError("Esa invitación ya no está pendiente.")
@@ -905,6 +915,15 @@ _ALFABETO_TEMPORAL = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 @dataclass(frozen=True)
+class RolFamiliaVista:
+    """Una familia activa de un usuario y el rol que tiene en ella."""
+    familia_id: int
+    nombre: str
+    rol: str
+    es_propietario: bool  # siempre es administrador: su rol no se cambia
+
+
+@dataclass(frozen=True)
 class UsuarioAdminVista:
     usuario_id: int
     nombre: str
@@ -918,7 +937,7 @@ class UsuarioAdminVista:
     codigo_vence: Optional[date]  # None = no tiene código
     pendiente: bool  # al entrar, la app le pedirá renovar contraseña o código
     recuperacion_bloqueada: bool
-    familias: tuple[str, ...]
+    familias: tuple[RolFamiliaVista, ...]
     creado: datetime
     pidio_ayuda: bool = False  # tiene una solicitud de ayuda con la contraseña sin atender
     invitado_por: Optional[str] = None  # nombre de quien lo trajo a la app (Usuario.UsuarioInvitadoPorId)
@@ -948,12 +967,13 @@ def login_bloqueado(u: Usuario) -> bool:
 def listar_usuarios_admin(db: Session, actor_id: int, hoy: Optional[date] = None) -> list[UsuarioAdminVista]:
     """Todos los usuarios de la app con el estado de su contraseña y su código. Activos primero, por nombre."""
     _exigir_admin_app(db, actor_id)
-    familias: dict[int, list[str]] = {}
-    for uid, nombre in db.execute(
-            select(FamiliaMiembro.UsuarioMiembroFamiliaId, Familia.FamiliaNombre)
+    familias: dict[int, list[RolFamiliaVista]] = {}
+    for uid, rol, fid, nombre, dueno in db.execute(
+            select(FamiliaMiembro.UsuarioMiembroFamiliaId, FamiliaMiembro.RolFamilia, Familia.FamiliaId,
+                   Familia.FamiliaNombre, Familia.UsuarioId)
             .join(Familia, Familia.FamiliaId == FamiliaMiembro.FamiliaId)
             .where(FamiliaMiembro.FamiliaMiembroEstado == "A", Familia.FamiliaEstado == "A")).all():
-        familias.setdefault(uid, []).append(nombre)
+        familias.setdefault(uid, []).append(RolFamiliaVista(fid, nombre, rol, uid == dueno))
     con_solicitud = {v.usuario_id for v in _solicitudes_pendientes(db)}
     usuarios = list(db.scalars(select(Usuario)))
     nombres = {u.UsuarioId: u.UsuarioNombre for u in usuarios}
@@ -964,9 +984,22 @@ def listar_usuarios_admin(db: Session, actor_id: int, hoy: Optional[date] = None
             u.UsuarioId, u.UsuarioNombre, u.UsuarioUser, u.UsuarioEmail, u.UsuarioEstado == "A",
             u.UsuarioId == DEFAULT_USUARIO_ID, not u.UsuarioClave, bool(u.UsuarioClave) and u.UsuarioClaveFecha is None,
             estado.clave_vence, estado.codigo_vence, estado.pendiente, recuperacion_bloqueada(u.UsuarioUser),
-            tuple(sorted(familias.get(u.UsuarioId, []), key=clave_alfabetica)), u.UsuarioFechaCrea,
+            tuple(sorted(familias.get(u.UsuarioId, []), key=lambda f: clave_alfabetica(f.nombre))), u.UsuarioFechaCrea,
             u.UsuarioId in con_solicitud, nombres.get(u.UsuarioInvitadoPorId), login_bloqueado(u)))
     return sorted(vistas, key=lambda v: (not v.activo, not v.es_admin_app, clave_alfabetica(v.nombre)))
+
+
+def cambiar_roles_usuario(db: Session, actor_id: int, usuario_id: int, roles: dict[int, str]) -> None:
+    """El administrador de la app cambia el rol de una persona en una o varias familias ({familia_id: rol}), aunque
+    él no pertenezca a ellas. Todo o nada. El propietario de una familia siempre es su administrador."""
+    with _transaccion(db, exigir_rol=False):
+        _exigir_admin_app(db, actor_id)
+        _usuario_administrable(db, actor_id, usuario_id)
+        for familia_id, rol in roles.items():
+            familia = db.get(Familia, familia_id)
+            if familia is None or familia.FamiliaEstado != "A":
+                raise ServiceError("Esa familia ya no está activa.")
+            _miembro_editable(db, familia, usuario_id).RolFamilia = _rol(rol)
 
 
 def generar_clave_temporal(largo: int = 12) -> str:
@@ -981,10 +1014,10 @@ def restablecer_clave_generada(db: Session, actor_id: int, usuario_id: int) -> s
 
 
 def familias_para_nuevo_usuario(db: Session, actor_id: int) -> list[FamiliaVista]:
-    """Familias a las que el administrador de la app puede sumar a un usuario nuevo: las que administra y
-    admiten miembros (no personales)."""
+    """Familias a las que el administrador de la app puede sumar a un usuario nuevo: aquellas de las que
+    es propietario y admiten miembros (no personales)."""
     _exigir_admin_app(db, actor_id)
-    return [f for f in listar_familias(db, actor_id) if f.rol == ROL_ADMIN and not f.es_personal]
+    return [f for f in listar_familias(db, actor_id) if f.es_propietario and not f.es_personal]
 
 
 def crear_usuario_admin(db: Session, actor_id: int, nombre: str, user: str, email: Optional[str] = None,
@@ -996,7 +1029,7 @@ def crear_usuario_admin(db: Session, actor_id: int, nombre: str, user: str, emai
     generada = None if clave else generar_clave_temporal()
     with _transaccion(db, exigir_rol=False):
         _exigir_admin_app(db, actor_id)
-        familia = _exigir_admin(db, actor_id, familia_id) if familia_id is not None else None
+        familia = _exigir_puede_invitar(db, actor_id, familia_id) if familia_id is not None else None
         u = Usuario(UsuarioUser=_validar_user(db, user),
                     UsuarioNombre=_texto(nombre, "Nombre", 150, obligatorio=True),
                     UsuarioEmail=_validar_email(email), UsuarioClave=_hash_clave(clave or generada),
@@ -3509,7 +3542,7 @@ def _asentar_reparto(db: Session, lista: ListaCompra, cuenta_id: int, reparto: l
     (`CompraTarjeta`, como en Tarjetas › Nueva compra) con las opciones de `tarjeta`:
     `{"cuotas": int, "tasa": % M.V., "etiquetas": [(nombre, monto)]}` (todo opcional; por defecto 1 cuota
     sin interés). El reparto entre etiquetas es sobre el costo total y se prorratea entre los gastos."""
-    from models import CompraTarjeta, ListaCompraMovimiento
+    from models import ListaCompraMovimiento
 
     cuenta = _get_cuenta(db, lista.FamiliaId, cuenta_id, solo_activa=True)
     es_tarjeta = cuenta.CuentaTipo == "TCR"
@@ -3531,19 +3564,27 @@ def _asentar_reparto(db: Session, lista: ListaCompra, cuenta_id: int, reparto: l
                                    usuario_id=usuario_id, confirmar=False)
         db.add(ListaCompraMovimiento(ListaCompraId=lista.ListaCompraId, MovimientoId=mov.MovimientoId))
         if es_tarjeta:
-            valor = Decimal(r.monto).quantize(_Q4)
-            compra = CompraTarjeta(
-                FamiliaId=lista.FamiliaId, CuentaId=cuenta.CuentaId, CompraTarjetaDescripcion=descripcion,
-                CompraTarjetaFecha=fecha, CompraTarjetaValorTotal=valor,
-                CompraTarjetaSaldo=valor, CompraTarjetaCuotas=cuotas, CompraTarjetaTasa=tasa,
-                CompraTarjetaEstado="A", CompraTarjetaUsuCrea=usuario_id, MovimientoId=mov.MovimientoId,
-            )
-            _asignar_distribucion(db, compra, parte)
-            db.add(compra)
-            db.flush()
+            _compra_de_gasto(db, mov, descripcion, cuotas, tasa, parte)
         movs.append(mov)
     lista.MovimientoId = movs[0].MovimientoId if movs else None
     return movs
+
+
+def _compra_de_gasto(db: Session, mov: Movimiento, descripcion: str, cuotas: int, tasa: Decimal, reparto: list):
+    """Crea la compra con tarjeta (`CompraTarjeta`) de un Gasto ya registrado en una tarjeta de crédito, para que
+    salga en Tarjetas. `reparto`: [(Etiqueta, monto)]. No confirma: va dentro de la transacción del Gasto."""
+    from models import CompraTarjeta
+
+    compra = CompraTarjeta(
+        FamiliaId=mov.FamiliaId, CuentaId=mov.CuentaId, CompraTarjetaDescripcion=descripcion,
+        CompraTarjetaFecha=mov.MovimientoFecha, CompraTarjetaValorTotal=mov.MovimientoMonto,
+        CompraTarjetaSaldo=mov.MovimientoMonto, CompraTarjetaCuotas=cuotas, CompraTarjetaTasa=tasa,
+        CompraTarjetaEstado="A", CompraTarjetaUsuCrea=mov.MovimientoUsuCrea, MovimientoId=mov.MovimientoId,
+    )
+    _asignar_distribucion(db, compra, reparto)
+    db.add(compra)
+    db.flush()
+    return compra
 
 
 def _prorratear_etiquetas(etiquetas: list, montos: list[Decimal], total: Decimal) -> list[list]:
@@ -6042,6 +6083,7 @@ def registrar_compra_tarjeta(
     etiquetas=None,
     descontar_cupo: bool = True,
     registrar_gasto: bool = True,
+    categoria_id: Optional[int] = None,
     subcategoria_id: Optional[int] = None,
     usuario_id: Optional[int] = None,
 ):
@@ -6053,6 +6095,7 @@ def registrar_compra_tarjeta(
 
     - Con `descontar_cupo` y `registrar_gasto` crea un Gasto por el valor total en la tarjeta (resta del
       cupo disponible y cuenta en el presupuesto de `subcategoria_id`); falla si el cupo no alcanza.
+      `categoria_id` solo hace falta si no se indica la subcategoría (que ya trae la suya).
     - Con `descontar_cupo` sin `registrar_gasto` solo resta del cupo disponible el saldo pendiente (no
       afecta ingresos/gastos ni presupuesto); p. ej. compras antiguas que no estaban en el cupo.
     - Sin `descontar_cupo` solo guarda el detalle (para compras que ya están reflejadas en el cupo).
@@ -6078,7 +6121,7 @@ def registrar_compra_tarjeta(
     if descontar_cupo and registrar_gasto:
         _validar_subcategoria_gasto(db, familia_id, subcategoria_id)
     else:
-        subcategoria_id = None  # sin Gasto no hay nada que asociar a gastos ni presupuesto
+        categoria_id = subcategoria_id = None  # sin Gasto no hay nada que asociar a gastos ni presupuesto
     if solo_cupo and pendiente >Decimal(cuenta.CuentaCupoDisponible or 0):
         raise ServiceError(f"Cupo insuficiente en '{cuenta.CuentaNombre}': disponible "
                            f"{_fmt_saldo(cuenta, cuenta.CuentaCupoDisponible)}.")
@@ -6089,7 +6132,8 @@ def registrar_compra_tarjeta(
             compra.CompraTarjetaDescontoCupo = True
         elif descontar_cupo:
             mov = registrar_movimiento(db, familia_id, cuenta.CuentaId, "Gasto", valor,
-                                       fecha=compra.CompraTarjetaFecha, subcategoria_id=subcategoria_id,
+                                       fecha=compra.CompraTarjetaFecha, categoria_id=categoria_id,
+                                       subcategoria_id=subcategoria_id,
                                        descripcion=f"💳 {descripcion} ({compra.CompraTarjetaCuotas} cuota(s))",
                                        usuario_id=usuario_id, confirmar=False)
             compra.MovimientoId = mov.MovimientoId
@@ -8512,24 +8556,41 @@ def _validar_proxima(rec: MovimientoRecurrente, fecha) -> date:
 
 def registrar_ocurrencia_recurrente(db: Session, familia_id: int, recurrente_id: int, fecha_ocurrencia=None, *,
                                     monto=None, fecha_registro=None, cuenta_id: Optional[int] = None,
-                                    usuario_id: Optional[int] = None, confirmar: bool = True) -> Movimiento:
+                                    usuario_id: Optional[int] = None, confirmar: bool = True,
+                                    tarjeta: Optional[dict] = None) -> Movimiento:
     """Registra la próxima ocurrencia como Movimiento (enlazado al recurrente) y avanza la próxima fecha.
 
     - `fecha_ocurrencia` (opcional) debe ser la próxima pendiente: las ocurrencias van en orden.
     - `monto` permite el valor real si varía (p. ej. servicios públicos); por defecto el del recurrente.
     - `fecha_registro` es la fecha del movimiento (por defecto la de la ocurrencia) y `cuenta_id` permite
       pagarlo desde otra cuenta esta vez.
+    - Un Gasto en una tarjeta de crédito queda además como compra en Tarjetas, con las opciones de `tarjeta`:
+      `{"cuotas": int, "tasa": % M.V., "etiquetas": [(nombre, monto)]}` (por defecto 1 cuota sin interés).
     """
     rec = _get_recurrente(db, familia_id, recurrente_id)
     proxima = _validar_proxima(rec, fecha_ocurrencia)
     importe = rec.MovimientoRecurrenteMonto if monto in (None, "") else monto
+    descripcion = rec.MovimientoRecurrenteDescripcion
+    cuenta = _get_cuenta(db, familia_id, cuenta_id or rec.CuentaId, solo_activa=True)
+    es_compra = cuenta.CuentaTipo == "TCR" and rec.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID
+    if es_compra:
+        opciones = tarjeta or {}
+        cuotas, tasa = _cuotas(opciones.get("cuotas") or 1), _tasa(opciones.get("tasa") or 0)
+        if fecha_registro:
+            _fecha_compra(fecha_registro)
+        # Recortada: con el ícono y las cuotas no debe pasar de los 250 caracteres del movimiento.
+        descripcion = f"💳 {descripcion[:225]} ({cuotas} cuota(s))"
     with (_transaccion(db) if confirmar else nullcontext()):
         mov = registrar_movimiento(
-            db, familia_id, cuenta_id or rec.CuentaId, rec.TipoMovimientoId, importe,
+            db, familia_id, cuenta.CuentaId, rec.TipoMovimientoId, importe,
             _fecha(fecha_registro) if fecha_registro else proxima,
             categoria_id=rec.CategoriaId, subcategoria_id=rec.SubCategoriaId,
-            descripcion=rec.MovimientoRecurrenteDescripcion, usuario_id=usuario_id, confirmar=False)
+            descripcion=descripcion, usuario_id=usuario_id, confirmar=False)
         mov.MovimientoRecurrenteId = rec.MovimientoRecurrenteId
+        if es_compra:
+            _compra_de_gasto(db, mov, rec.MovimientoRecurrenteDescripcion, cuotas, tasa,
+                             _distribucion_etiquetas(db, familia_id, opciones.get("etiquetas"),
+                                                     Decimal(mov.MovimientoMonto)))
         rec.MovimientoRecurrenteProximaFecha = _siguiente_fecha_recurrente(rec, proxima + timedelta(days=1))
         db.flush()
     return mov
@@ -9411,7 +9472,9 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, credito
         except ServiceError:
             continue
         if estado.minimo_pendiente > 0 and estado.fecha_pago <= limite:
-            res.append(Vencimiento(estado.fecha_pago, "Tarjeta", f"{t.CuentaNombre} · pago mínimo",
+            # Lo facturado en ese corte que falta por pagar; las compras posteriores van al siguiente.
+            corte = f"{'próximo corte' if estado.corte > hoy else 'corte'} {estado.corte.strftime('%d/%m')}"
+            res.append(Vencimiento(estado.fecha_pago, "Tarjeta", f"{t.CuentaNombre} · a pagar del {corte}",
                                    estado.minimo_pendiente if saldo_visible(t) else None, False))
 
     for cdt in cdts:

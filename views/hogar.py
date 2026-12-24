@@ -17,7 +17,7 @@ from views.common import (MESES, cambiar_familia, campos_codigo, campos_nueva_cl
                           familias_archivadas, form_crear_familia,
                           guardar_seguridad, mostrar_flash, selector_pais, usuario_id)
 
-AYUDA_ROLES = ("Administrador: registra y gestiona personas. Miembro: registra y edita todo. "
+AYUDA_ROLES = ("Administrador: registra y gestiona a los miembros. Miembro: registra y edita todo. "
                "Solo lectura: consulta, sin guardar cambios.")
 CHIP_ROL = {svc.ROL_ADMIN: "ht-chip-gold", svc.ROL_MIEMBRO: "ht-chip-info", svc.ROL_LECTURA: ""}
 
@@ -87,8 +87,9 @@ def _miembros(db, familia: svc.FamiliaVista) -> None:
                     opciones = m
         if familia.es_personal:
             st.caption("Esta familia es personal: solo tú puedes verla.")
-        elif not soy_admin:
-            st.caption("Solo un administrador puede agregar personas o cambiar roles.")
+        elif not familia.es_propietario:
+            st.caption("Solo el propietario puede invitar o agregar personas."
+                       + ("" if soy_admin else " Los roles los cambia un administrador."))
     if opciones is not None:
         ventana_miembro(opciones.usuario_id, opciones.nombre)
 
@@ -252,8 +253,8 @@ def _familia_activa(db) -> svc.FamiliaVista | None:
 def ventana_agregar() -> None:
     with st.container(key="hog_drawer_agregar"), SessionLocal() as db:
         familia = _familia_activa(db)
-        if familia is None or familia.rol != svc.ROL_ADMIN or familia.es_personal:
-            st.info("Solo un administrador puede agregar personas a esta familia.")
+        if familia is None or not familia.es_propietario or familia.es_personal:
+            st.info("Solo el propietario puede invitar o agregar personas a esta familia.")
             return
         _agregar_persona(db, familia)
 
@@ -297,20 +298,21 @@ def _contenido_miembro(miembro_id: int) -> None:
 def encabezado(familia: svc.FamiliaVista) -> None:
     """Título a la izquierda y, a la derecha, los botones que abren las ventanas corredizas."""
     admin = familia.rol == svc.ROL_ADMIN
+    invita = familia.es_propietario and not familia.es_personal
     with st.container(key="hog_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Familia y Miembros", "Quién participa en tu hogar y qué puede hacer cada persona")
     agregar = editar = False
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
-        if admin and not familia.es_personal:
+        if invita:
             agregar = st.button(":material/group_add: Agregar persona", type="primary", key="hog_btn_agregar",
                                 help="Invítala con un enlace o QR, o crea su usuario")
         if admin:
             editar = st.button(":material/edit: Editar familia", key="hog_btn_editar",
                                help="Cambiar el nombre o el país, o archivar la familia")
         nueva = st.button(":material/add: Nueva familia", key="hog_btn_nueva",
-                          type="secondary" if admin and not familia.es_personal else "primary",
+                          type="secondary" if invita else "primary",
                           help="Crea otra familia con sus propias cuentas, despensa y listas")
     if agregar:
         ventana_agregar()

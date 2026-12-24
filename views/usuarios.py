@@ -1,5 +1,5 @@
 """Vista: Administrador de Usuarios. Solo el administrador de la app (usuario 1) gestiona contraseñas, códigos de
-recuperación y acceso de todas las personas registradas."""
+recuperación, roles en las familias y acceso de todas las personas registradas."""
 from datetime import date
 from html import escape
 
@@ -10,6 +10,7 @@ import services as svc
 import styles  # (Sistema de Diseño Paper Card; el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import ejecutar, flash, mostrar_flash, navegar, plural, usuario_id
+from views.hogar import AYUDA_ROLES
 
 FILTROS = {
     "todos": "Todos",
@@ -28,6 +29,10 @@ def _chip(texto: str, clase: str = "") -> str:
 
 def _fecha(d) -> str:
     return d.strftime("%d/%m/%Y") if d else "—"
+
+
+def _rol(f: svc.RolFamiliaVista) -> str:
+    return "Propietario" if f.es_propietario else svc.ROLES_FAMILIA[f.rol]
 
 
 def _chips(u: svc.UsuarioAdminVista) -> list[str]:
@@ -103,7 +108,8 @@ def _nuevo_usuario(db) -> None:
         familia_id = c[0].selectbox(
             "Familia", [None, *nombres_familia], key=f"usr_nuevo_familia_{n}",
             format_func=lambda f: "Sin familia" if f is None else nombres_familia[f],
-            help="Sin familia, al entrar podrá crear la suya o usar una invitación.")
+            help="Solo salen las familias de las que eres propietario. "
+                 "Sin familia, al entrar podrá crear la suya o usar una invitación.")
         rol = c[1].selectbox("Rol en la familia", list(svc.ROLES_FAMILIA), index=1, key=f"usr_nuevo_rol_{n}",
                              format_func=svc.ROLES_FAMILIA.get, help="Solo aplica si eliges una familia.")
         if st.form_submit_button(":material/person_add: Crear usuario", type="primary"):
@@ -148,11 +154,43 @@ def _solicitudes(solicitudes: list[svc.SolicitudClaveVista]) -> None:
                              ok=f"Solicitud de {s.nombre} descartada.")
 
 
+def _roles(u: svc.UsuarioAdminVista) -> None:
+    """Rol en cada familia de la persona. Donde es propietaria solo se muestra: siempre es administradora."""
+    if not u.familias:
+        return
+    st.markdown("**Rol en sus familias**")
+    for f in u.familias:
+        if f.es_propietario:
+            st.caption(f"Propietario de {f.nombre}: siempre es administrador. Para cambiarlo, primero debe "
+                       "transferir la propiedad.")
+    editables = [f for f in u.familias if not f.es_propietario]
+    if not editables:
+        return
+    with st.form(f"form_usr_roles_{u.usuario_id}", border=False):
+        # El rol guardado va en la clave: si cambia desde otro lado, el selector muestra el nuevo.
+        elegidos = {f.familia_id: st.selectbox(f.nombre, list(svc.ROLES_FAMILIA),
+                                               index=list(svc.ROLES_FAMILIA).index(f.rol),
+                                               format_func=svc.ROLES_FAMILIA.get, help=AYUDA_ROLES,
+                                               key=f"usr_rol_{u.usuario_id}_{f.familia_id}_{f.rol}")
+                    for f in editables}
+        if st.form_submit_button("Guardar rol" if len(editables) == 1 else "Guardar roles", width="stretch"):
+            cambios = {f.familia_id: elegidos[f.familia_id] for f in editables if elegidos[f.familia_id] != f.rol}
+            if not cambios:
+                st.info("No cambiaste ningún rol.")
+                return
+            detalle = ", ".join(f"{svc.ROLES_FAMILIA[cambios[f.familia_id]]} en {f.nombre}"
+                                for f in editables if f.familia_id in cambios)
+            ejecutar(svc.cambiar_roles_usuario, usuario_id(), u.usuario_id, cambios,
+                     ok=f"{u.nombre} ahora es: {detalle}.")
+
+
 def _opciones(u: svc.UsuarioAdminVista) -> None:
     yo, uid = usuario_id(), u.usuario_id
     st.markdown(f"**{escape(u.nombre)}** <small>· {escape(u.user)}</small>", unsafe_allow_html=True)
     st.caption(f"Contraseña: {'temporal' if u.clave_temporal else 'vence el ' + _fecha(u.clave_vence)} · "
                f"Código: {'no tiene' if u.codigo_vence is None else 'vence el ' + _fecha(u.codigo_vence)}")
+
+    _roles(u)
 
     st.markdown("**Contraseña temporal**")
     with st.form(f"form_usr_clave_{uid}", border=False, clear_on_submit=True):
@@ -231,10 +269,10 @@ def encabezado() -> None:
     with st.container(key="usr_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
-        styles.render_page_header("Administrador de Usuarios", "Contraseñas, códigos de recuperación y acceso de todos")
+        styles.render_page_header("Administrador de Usuarios", "Contraseñas, roles y acceso de todos")
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nuevo = st.button(":material/person_add: Nuevo usuario", type="primary", key="usr_btn_nuevo",
-                          help="Con contraseña temporal y, si quieres, en una de tus familias")
+                          help="Con contraseña temporal y, si quieres, en una familia tuya")
     if nuevo:
         ventana_nuevo()
 
@@ -265,7 +303,7 @@ def _kpis(usuarios: list[svc.UsuarioAdminVista], solicitudes: int) -> None:
 
 def render(db) -> None:
     if not svc.es_admin_app(db, usuario_id()):
-        styles.render_page_header("Administrador de Usuarios", "Contraseñas, códigos de recuperación y acceso de todos")
+        styles.render_page_header("Administrador de Usuarios", "Contraseñas, roles y acceso de todos")
         st.error("Solo el administrador de la app puede ver esta sección.", icon=":material/error:")
         return
     encabezado()
@@ -288,12 +326,12 @@ def render(db) -> None:
         for u in lista:
             with st.container(key=f"hog_row_usr_{u.usuario_id}"):  # en el teléfono, Opciones junto al nombre
                 c = st.columns([4, 1.4], vertical_alignment="center")
-            familias = ", ".join(u.familias) if u.familias else "Sin familia"
+            familias = "<br>".join(f"{escape(f.nombre)} · <b>{_rol(f)}</b>" for f in u.familias) or "Sin familia"
             detalle = f"{escape(u.user)}" + (f" · {escape(u.email)}" if u.email else "")
             invito = (f"<br><small>Invitado por {escape(u.invitado_por)} · {_fecha(u.creado)}</small>"
                       if u.invitado_por else "")
             c[0].markdown(f"**{escape(u.nombre)}**{' (tú)' if u.usuario_id == usuario_id() else ''}"
-                          f"<br><small>{detalle}</small><br><small>{escape(familias)}</small>{invito}<br>"
+                          f"<br><small>{detalle}</small><br><small>{familias}</small>{invito}<br>"
                           + " ".join(_chips(u)), unsafe_allow_html=True)
             if u.usuario_id == usuario_id():
                 c[1].button("Mi Cuenta", key="usr_mi_cuenta", width="stretch", on_click=navegar,

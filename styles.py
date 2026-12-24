@@ -2609,7 +2609,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
 }
 /* En las ventanas corredizas de Tarjetas sobra ancho: las filas "_par2_" van de a dos también en escritorio. */
-[class*="st-key-tcr_drawer_"] [class*="_par2_"]:not(:has(> [data-testid="stLayoutWrapper"])) {
+:is([class*="st-key-tcr_drawer_"], .st-key-trx_tcr_opciones) [class*="_par2_"]:not(:has(> [data-testid="stLayoutWrapper"])) {
   display: grid !important;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem !important;
@@ -3589,6 +3589,11 @@ i.ht-cal-nota {
 [data-testid$="VirtualDropdown"], [data-testid="stPopoverBody"] {
   border-radius: 10px !important;
 }
+/* Tablas: sin la barra que Streamlit muestra al pasar el mouse (columnas, descargar, buscar y ampliar) */
+[data-testid="stElementContainer"]:has([data-testid="stDataFrame"]) [data-testid="stElementToolbar"] {
+  display: none !important;
+}
+
 /* Tablas (st.dataframe / st.data_editor): marco, lienzo y zona de scroll en 10 px (8 px en Streamlit) */
 [data-testid="stDataFrameResizable"],
 [data-testid="stDataFrame"] .stDataFrameGlideDataEditor,
