@@ -87,6 +87,24 @@ def _transaccion(db: Session, *, exigir_rol: bool = True):
         raise
 
 
+def _memoria(db: Session) -> dict:
+    """Datos ya consultados en esta sesión de base de datos (una por ejecución de la página), para no repetir la
+    consulta: cada una es un viaje por la red. Se vacía al guardar o deshacer (`_olvidar_memoria`). También guarda
+    objetos: mientras estén aquí, `db.get()` los devuelve sin consultar. Los permisos para escribir no se leen de aquí."""
+    return db.info.setdefault("memoria", {})
+
+
+@event.listens_for(Session, "after_flush")
+def _olvidar_memoria_flush(session: Session, flush_context) -> None:
+    session.info.pop("memoria", None)
+
+
+@event.listens_for(Session, "after_commit")
+@event.listens_for(Session, "after_rollback")
+def _olvidar_memoria(session: Session) -> None:
+    session.info.pop("memoria", None)
+
+
 def _dec(valor, campo: str, *, permitir_none: bool = False, minimo: Decimal = _CERO,
          estricto: bool = False) -> Optional[Decimal]:
     """Convierte a Decimal validando que sea >= minimo (o > minimo si `estricto`)."""
@@ -237,7 +255,7 @@ def _usuario_activo(db: Session, usuario_id: int) -> Usuario:
 
 
 def obtener_usuario_activo(db: Session, usuario_id: int) -> Optional[Usuario]:
-    u = db.get(Usuario, usuario_id)
+    u = _memoria(db)["usuario", usuario_id] = db.get(Usuario, usuario_id)
     return u if u is not None and u.UsuarioEstado == "A" else None
 
 
@@ -557,6 +575,13 @@ def rol_en_familia(db: Session, usuario_id: int, familia_id: int) -> Optional[st
                Usuario.UsuarioEstado == "A"))
 
 
+def rol_para_mostrar(db: Session, usuario_id: int, familia_id: int) -> Optional[str]:
+    """`rol_en_familia` para decidir qué se dibuja: usa el que ya trajo `listar_familias` en esta sesión. Para
+    autorizar una escritura, siempre `rol_en_familia`."""
+    rol = _memoria(db).get(("rol", usuario_id, familia_id))
+    return rol or rol_en_familia(db, usuario_id, familia_id)
+
+
 def _exigir_admin(db: Session, actor_id: int, familia_id: int) -> Familia:
     if rol_en_familia(db, actor_id, familia_id) != ROL_ADMIN:
         raise ServiceError("Solo un administrador de la familia puede hacer esto.")
@@ -598,6 +623,9 @@ def _miembro_editable(db: Session, familia: Familia, usuario_id: int) -> Familia
 
 def listar_familias(db: Session, usuario_id: int, *, archivadas: bool = False) -> list[FamiliaVista]:
     """Familias a las que pertenece el usuario. Con `archivadas`, solo las archivadas de las que es propietario."""
+    memoria, clave = _memoria(db), ("familias", usuario_id, archivadas)
+    if clave in memoria:
+        return list(memoria[clave])
     q = (select(Familia, FamiliaMiembro.RolFamilia, FamiliaUbicacion.ZonaHoraria)
          .join(FamiliaMiembro, FamiliaMiembro.FamiliaId == Familia.FamiliaId)
          .outerjoin(FamiliaUbicacion, FamiliaUbicacion.FamiliaId == Familia.FamiliaId)
@@ -606,9 +634,14 @@ def listar_familias(db: Session, usuario_id: int, *, archivadas: bool = False) -
          .order_by(Familia.FamiliaId))
     if archivadas:
         q = q.where(Familia.UsuarioId == usuario_id)
-    return [FamiliaVista(f.FamiliaId, f.FamiliaNombre, rol, f.FamiliaEsPersonal, f.UsuarioId == usuario_id,
-                         zona or reloj.ZONA_DEFECTO)
-            for f, rol, zona in db.execute(q).all()]
+    filas = db.execute(q).all()
+    for f, rol, _ in filas:
+        memoria["familia", f.FamiliaId] = f
+        if not archivadas:
+            memoria["rol", usuario_id, f.FamiliaId] = rol
+    memoria[clave] = [FamiliaVista(f.FamiliaId, f.FamiliaNombre, rol, f.FamiliaEsPersonal, f.UsuarioId == usuario_id,
+                                   zona or reloj.ZONA_DEFECTO) for f, rol, zona in filas]
+    return list(memoria[clave])
 
 
 def listar_miembros(db: Session, familia_id: int) -> list[MiembroVista]:
@@ -1081,14 +1114,19 @@ class SolicitudClaveVista:
 
 
 def _solicitudes_pendientes(db: Session) -> list[SolicitudClaveVista]:
+    memoria = _memoria(db)
+    if "solicitudes" in memoria:
+        return list(memoria["solicitudes"])
     filas = db.execute(
         select(Notificacion, Usuario)
         .join(Usuario, Usuario.UsuarioId == Notificacion.NotificacionRefId)
         .where(Notificacion.NotificacionTipo == TIPO_AYUDA_CLAVE, Notificacion.NotificacionRefTabla == "Usuario",
                Notificacion.NotificacionLeida.is_(False))
         .order_by(Notificacion.NotificacionFecha.desc())).all()
-    return [SolicitudClaveVista(n.NotificacionId, u.UsuarioId, u.UsuarioNombre, u.UsuarioUser, u.UsuarioEstado == "A",
-                                n.NotificacionMensaje, n.NotificacionFecha) for n, u in filas]
+    memoria["solicitudes"] = [
+        SolicitudClaveVista(n.NotificacionId, u.UsuarioId, u.UsuarioNombre, u.UsuarioUser, u.UsuarioEstado == "A",
+                            n.NotificacionMensaje, n.NotificacionFecha) for n, u in filas]
+    return list(memoria["solicitudes"])
 
 
 def _cerrar_solicitudes(db: Session, usuario_id: int) -> None:
@@ -1531,7 +1569,7 @@ def listar_recetas(db: Session, familia_id: int, incluir_inactivas: bool = False
     """`nombre`: texto que debe contener el nombre de la receta (sin distinguir mayúsculas)."""
     q = (
         select(Receta)
-        .options(selectinload(Receta.ingredientes).selectinload(RecetaArticulo.articulo))
+        .options(selectinload(Receta.ingredientes).joinedload(RecetaArticulo.articulo))
         .where(Receta.FamiliaId == familia_id)
         .order_by(Receta.RecetaNombre)
         .execution_options(populate_existing=True)
@@ -2458,7 +2496,7 @@ def listar_menu(db: Session, familia_id: int, desde, hasta) -> list[MenuDia]:
     return list(
         db.scalars(
             select(MenuDia)
-            .options(selectinload(MenuDia.receta).selectinload(Receta.ingredientes))
+            .options(joinedload(MenuDia.receta).selectinload(Receta.ingredientes))
             .where(MenuDia.FamiliaId == familia_id, MenuDia.MenuDiaFecha.between(d, h))
             .order_by(MenuDia.MenuDiaFecha, orden_momento, MenuDia.MenuDiaId)
             .execution_options(populate_existing=True)
@@ -2675,13 +2713,16 @@ def obtener_lista_compra(db: Session, familia_id: int, lista_id: int) -> ListaCo
     return _get_lista(db, lista_id, familia_id)
 
 
-def listar_listas_compra(db: Session, familia_id: int, estado: Optional[str] = None) -> list[ListaCompra]:
-    """Listas de la familia: pendientes primero, luego las más recientes."""
+def listar_listas_compra(db: Session, familia_id: int, estado: Optional[str] = None, *,
+                         resumen: bool = False) -> list[ListaCompra]:
+    """Listas de la familia: pendientes primero, luego las más recientes. Con `resumen` solo carga los detalles
+    (para contarlos), sin sus artículos ni los gastos de la lista."""
     orden_estado = case({"P": 0, "C": 1}, value=ListaCompra.ListaEstado, else_=9)
     q = (
         select(ListaCompra)
-        .options(selectinload(ListaCompra.detalles).selectinload(ListaCompraDetalle.articulo),
-                 selectinload(ListaCompra.movimientos))
+        .options(*([selectinload(ListaCompra.detalles)] if resumen else
+                   [selectinload(ListaCompra.detalles).joinedload(ListaCompraDetalle.articulo),
+                    selectinload(ListaCompra.movimientos)]))
         .where(ListaCompra.FamiliaId == familia_id)
         .order_by(orden_estado, ListaCompra.ListaCompraFechaCrea.desc(), ListaCompra.ListaCompraId.desc())
         .execution_options(populate_existing=True)
@@ -2726,7 +2767,7 @@ def recetas_por_articulo_lista(db: Session, familia_id: int, lista: ListaCompra)
     ingredientes = db.scalars(
         select(RecetaArticulo)
         .join(Receta, Receta.RecetaId == RecetaArticulo.RecetaId)
-        .options(selectinload(RecetaArticulo.receta), selectinload(RecetaArticulo.articulo))
+        .options(joinedload(RecetaArticulo.receta), joinedload(RecetaArticulo.articulo))
         .where(Receta.FamiliaId == familia_id, Receta.RecetaEstado == "A",
                RecetaArticulo.ArticuloId.in_(art_ids))
     ).all()
@@ -2736,7 +2777,7 @@ def recetas_por_articulo_lista(db: Session, familia_id: int, lista: ListaCompra)
     if d is not None and h is not None:
         menus = db.scalars(
             select(MenuDia)
-            .options(selectinload(MenuDia.receta).selectinload(Receta.ingredientes))
+            .options(joinedload(MenuDia.receta).selectinload(Receta.ingredientes))
             .where(MenuDia.FamiliaId == familia_id, MenuDia.MenuDiaFecha.between(d, h))
             .order_by(MenuDia.MenuDiaFecha)
         ).all()
@@ -3054,10 +3095,13 @@ def desmarcar_para_comprar(db: Session, familia_id: int, articulo_id: int) -> Ar
     return art
 
 
-def listar_por_comprar(db: Session, familia_id: int) -> list[Articulo]:
-    """Artículos activos marcados para comprar, por pasillo y nombre."""
-    arts = db.scalars(select(Articulo).where(Articulo.FamiliaId == familia_id, Articulo.ArticuloEstado == "A",
-                                             Articulo.ArticuloPorComprar.is_(True)))
+def listar_por_comprar(db: Session, familia_id: int, *, activos: Optional[list[Articulo]] = None) -> list[Articulo]:
+    """Artículos activos marcados para comprar, por pasillo y nombre. Si la página ya cargó todos los artículos
+    activos, pasarlos en `activos` evita otra consulta."""
+    if activos is None:
+        activos = db.scalars(select(Articulo).where(Articulo.FamiliaId == familia_id, Articulo.ArticuloEstado == "A",
+                                                    Articulo.ArticuloPorComprar.is_(True)))
+    arts = [a for a in activos if a.ArticuloPorComprar]
     return sorted(arts, key=lambda a: (a.ArticuloPasillo is None, clave_alfabetica(a.ArticuloPasillo or ""),
                                        clave_alfabetica(a.ArticuloNombre)))
 
@@ -4075,7 +4119,11 @@ def ordenar_cuentas(db: Session, familia_id: int, criterio: str) -> None:
 
 def obtener_cuenta_principal(db: Session, familia_id: int) -> Optional[Cuenta]:
     """La cuenta activa marcada como principal (o la primera activa si ninguna lo está)."""
-    cuentas = listar_cuentas(db, familia_id)
+    return cuenta_principal(listar_cuentas(db, familia_id))
+
+
+def cuenta_principal(cuentas: list[Cuenta]) -> Optional[Cuenta]:
+    """`obtener_cuenta_principal` con las cuentas ya cargadas (`listar_cuentas`)."""
     return next((c for c in cuentas if c.CuentaEsPrincipal), cuentas[0] if cuentas else None)
 
 
@@ -4141,11 +4189,15 @@ def _ids_cuentas_ocultas(db: Session, familia_id: int) -> list[int]:
     if _sesion_activa is None:
         return []
     sesion = _sesion_activa()
+    memoria, clave = _memoria(db), ("cuentas_ocultas", familia_id, sesion and sesion[0])
+    if clave in memoria:
+        return list(memoria[clave])
     filas = db.execute(select(Cuenta.CuentaId, Cuenta.CuentaPadreId, Cuenta.CuentaPrivada, Cuenta.CuentaTitularId)
                        .where(Cuenta.FamiliaId == familia_id)).all()
     ocultas = {cuenta_id for cuenta_id, padre_id, privada, titular_id in filas
                if padre_id is None and privada and (sesion is None or titular_id != sesion[0])}
-    return [cuenta_id for cuenta_id, padre_id, _, _ in filas if (padre_id or cuenta_id) in ocultas]
+    memoria[clave] = [cuenta_id for cuenta_id, padre_id, _, _ in filas if (padre_id or cuenta_id) in ocultas]
+    return list(memoria[clave])
 
 
 def _filtro_movimientos(db: Session, familia_id: int):
@@ -4155,6 +4207,9 @@ def _filtro_movimientos(db: Session, familia_id: int):
     ocultas = _ids_cuentas_ocultas(db, familia_id)
     if not ocultas:
         return true()
+    memoria, clave = _memoria(db), ("filtro_movimientos", familia_id, tuple(ocultas))
+    if clave in memoria:
+        return memoria[clave]
     subs_por_mes: dict[tuple[int, int], list[int]] = {}
     for anio, mes, sub_id in db.execute(
             select(Presupuesto.PresupuestoAnio, Presupuesto.PresupuestoMes, Presupuesto.SubCategoriaId)
@@ -4167,9 +4222,11 @@ def _filtro_movimientos(db: Session, familia_id: int):
         en_presupuesto.append(and_(Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin,
                                    Movimiento.SubCategoriaId.in_(subs),
                                    Movimiento.MovimientoAfectaPresupuesto.is_(True)))
-    return or_(Movimiento.CuentaId.not_in(ocultas),
-               and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
-                    or_(false(), *en_presupuesto)))
+    memoria[clave] = or_(
+        Movimiento.CuentaId.not_in(ocultas),
+        and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
+             or_(false(), *en_presupuesto)))
+    return memoria[clave]
 
 
 def recurrentes_visibles(db: Session, familia_id: int) -> list[MovimientoRecurrente]:
@@ -4588,13 +4645,20 @@ def _cuentas_del_grupo(db: Session, grupo_id: int, *, excluir_id: Optional[int] 
 
 def familias_compartidas(db: Session, cuenta: Cuenta) -> list[CuentaCompartidaVista]:
     """Las otras familias que tienen esta cuenta, con el nombre que lleva en cada una."""
-    if cuenta.CuentaGrupoId is None:
-        return []
-    otras = _cuentas_del_grupo(db, cuenta.CuentaGrupoId, excluir_id=cuenta.CuentaId)
-    nombres = dict(db.execute(select(Familia.FamiliaId, Familia.FamiliaNombre).where(
-        Familia.FamiliaId.in_([c.FamiliaId for c in otras]))).all()) if otras else {}
-    return [CuentaCompartidaVista(c.CuentaId, c.FamiliaId, nombres.get(c.FamiliaId, "?"), c.CuentaNombre)
-            for c in otras]
+    return familias_compartidas_de(db, [cuenta])[cuenta.CuentaId]
+
+
+def familias_compartidas_de(db: Session, cuentas: list[Cuenta]) -> dict[int, list[CuentaCompartidaVista]]:
+    """{CuentaId: `familias_compartidas`} de varias cuentas, con una sola consulta (ninguna si no hay compartidas)."""
+    grupos = {c.CuentaGrupoId for c in cuentas if c.CuentaGrupoId is not None}
+    filas = db.execute(
+        select(Cuenta.CuentaGrupoId, Cuenta.CuentaId, Cuenta.FamiliaId, Familia.FamiliaNombre, Cuenta.CuentaNombre)
+        .join(Familia, Familia.FamiliaId == Cuenta.FamiliaId)
+        .where(Cuenta.CuentaGrupoId.in_(grupos), Cuenta.CuentaEstado == "A")
+        .order_by(Cuenta.CuentaId)).all() if grupos else []
+    return {c.CuentaId: [CuentaCompartidaVista(cuenta_id, familia_id, familia, nombre)
+                         for grupo, cuenta_id, familia_id, familia, nombre in filas
+                         if grupo == c.CuentaGrupoId and cuenta_id != c.CuentaId] for c in cuentas}
 
 
 def familias_para_compartir(db: Session, familia_id: int, cuenta: Cuenta, usuario_id: int) -> list[FamiliaVista]:
@@ -5018,7 +5082,7 @@ def listar_categorias(db: Session, familia_id: int, tipo=None, incluir_inactivas
     """Categorías con sus subcategorías y etiqueta cargadas; `tipo` = "Ingreso" / "Gasto" / None (todas)."""
     q = (
         select(Categoria)
-        .options(selectinload(Categoria.subcategorias), selectinload(Categoria.etiqueta))
+        .options(selectinload(Categoria.subcategorias), joinedload(Categoria.etiqueta))
         .where(Categoria.FamiliaId == familia_id)
         .order_by(Categoria.TipoMovimientoId, func.lower(Categoria.CategoriaNombre))
         .execution_options(populate_existing=True)
@@ -5040,7 +5104,7 @@ def listar_subcategorias(db: Session, familia_id: int, tipo=None) -> list[SubCat
     q = (
         select(SubCategoria)
         .join(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
-        .options(selectinload(SubCategoria.categoria))
+        .options(joinedload(SubCategoria.categoria))
         .where(Categoria.FamiliaId == familia_id, Categoria.CategoriaEstado == "A",
                SubCategoria.SubCategoriaEstado == "A")
         .order_by(func.lower(Categoria.CategoriaNombre), func.lower(SubCategoria.SubCategoriaNombre))
@@ -5052,7 +5116,12 @@ def listar_subcategorias(db: Session, familia_id: int, tipo=None) -> list[SubCat
 
 def obtener_subcategoria_despensa(db: Session, familia_id: int) -> Optional[SubCategoria]:
     """Subcategoría de gasto "Supermercado y Despensa" (se preselecciona al cerrar una compra)."""
-    return next((s for s in listar_subcategorias(db, familia_id, "Gasto")
+    return subcategoria_despensa(listar_subcategorias(db, familia_id, "Gasto"))
+
+
+def subcategoria_despensa(subcategorias: list[SubCategoria]) -> Optional[SubCategoria]:
+    """`obtener_subcategoria_despensa` con las subcategorías de gasto ya cargadas."""
+    return next((s for s in subcategorias
                  if s.SubCategoriaNombre.casefold() == SUBCATEGORIA_DESPENSA.casefold()), None)
 
 
@@ -5159,7 +5228,7 @@ def mapa_pasillos(db: Session, familia_id: int) -> dict[str, SubCategoria]:
         select(PasilloSubCategoria)
         .join(SubCategoria, SubCategoria.SubCategoriaId == PasilloSubCategoria.SubCategoriaId)
         .join(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
-        .options(selectinload(PasilloSubCategoria.subcategoria).selectinload(SubCategoria.categoria))
+        .options(joinedload(PasilloSubCategoria.subcategoria).joinedload(SubCategoria.categoria))
         .where(PasilloSubCategoria.FamiliaId == familia_id, Categoria.FamiliaId == familia_id,
                Categoria.CategoriaEstado == "A", SubCategoria.SubCategoriaEstado == "A",
                Categoria.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID)
@@ -5174,10 +5243,10 @@ def pasillos_presupuesto(db: Session, familia_id: int) -> list[tuple[str, Option
     return [(p, mapa.get(clave_pasillo(p))) for p in listar_pasillos(db, familia_id)]
 
 
-def pasillos_por_subcategoria(db: Session, familia_id: int) -> dict[int, list[str]]:
-    """{SubCategoriaId: [pasillos asociados]} (para mostrarlos en Categorías)."""
+def pasillos_por_subcategoria(pasillos: list[tuple[str, Optional[SubCategoria]]]) -> dict[int, list[str]]:
+    """{SubCategoriaId: [pasillos asociados]} a partir de `pasillos_presupuesto()`."""
     res: dict[int, list[str]] = {}
-    for pasillo, sub in pasillos_presupuesto(db, familia_id):
+    for pasillo, sub in pasillos:
         if sub is not None:
             res.setdefault(sub.SubCategoriaId, []).append(pasillo)
     return res
@@ -5662,7 +5731,8 @@ def periodo_de_fecha(fecha: date, dia_inicio: int = 1) -> PeriodoMes:
 
 def dia_inicio_mes(db: Session, familia_id: int) -> int:
     """Día en que empieza el mes de las finanzas de la familia (1 = mes calendario)."""
-    return db.scalar(select(Familia.FamiliaDiaInicioMes).where(Familia.FamiliaId == familia_id)) or 1
+    familia = _memoria(db)["familia", familia_id] = db.get(Familia, familia_id)
+    return (familia.FamiliaDiaInicioMes if familia else None) or 1
 
 
 def guardar_dia_inicio_mes(db: Session, familia_id: int, dia: int) -> None:
@@ -6639,46 +6709,94 @@ def estado_cuenta_tarjeta(db: Session, familia_id: int, cuenta_id: int,
                           hoy: Optional[date] = None) -> EstadoTarjeta:
     """Estado de cuenta vigente de la tarjeta: cuota que se factura de cada compra, abono a capital,
     intereses del mes, cuota de manejo, pago mínimo, pago total y lo ya pagado en el periodo."""
-    from models import CompraTarjeta, PagoTarjetaAplicacion
-
     cuenta = _get_cuenta(db, familia_id, cuenta_id)
     if cuenta.CuentaTipo != "TCR":
         raise ServiceError("El estado de cuenta solo aplica a tarjetas de crédito.")
-    corte, fecha_pago, desde = periodo_tarjeta(cuenta, hoy)
-    transferencias = list(db.scalars(select(Transferencia).where(
-        Transferencia.CuentaDestinoId == cuenta.CuentaId, Transferencia.TransferenciaEstado == "A",
-        Transferencia.TransferenciaFecha > desde)))
-    ingresos = list(db.scalars(select(Movimiento).where(
-        Movimiento.CuentaId == cuenta.CuentaId, Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID,
-        Movimiento.MovimientoEstado == "A", Movimiento.MovimientoFecha > desde)))
-    pagado = (sum((monto_destino_transferencia(t) for t in transferencias), _CERO)
-              + sum((Decimal(m.MovimientoMonto) for m in ingresos), _CERO))
-    abonos: dict[int, Decimal] = {}
-    t_ids, m_ids = [t.TransferenciaId for t in transferencias], [m.MovimientoId for m in ingresos]
-    if cuenta.CuentaGrupoId is not None:
+    periodo_tarjeta(cuenta, hoy)  # avisa si faltan los días de corte y de pago
+    return estados_cuenta_tarjetas(db, [cuenta], hoy)[cuenta.CuentaId]
+
+
+def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta],
+                            hoy: Optional[date] = None) -> dict[int, EstadoTarjeta]:
+    """{CuentaId: `estado_cuenta_tarjeta`} de varias tarjetas ya cargadas, con el mismo número de consultas que una
+    sola. Omite las que no tienen días de corte y de pago."""
+    from models import CompraTarjeta, PagoTarjetaAplicacion
+
+    tarjetas = [t for t in tarjetas if t.CuentaTipo == "TCR" and t.CuentaDiaCorte and t.CuentaDiaPago]
+    if not tarjetas:
+        return {}
+    ids = [t.CuentaId for t in tarjetas]
+    periodos = {t.CuentaId: periodo_tarjeta(t, hoy) for t in tarjetas}
+    # Cada tarjeta tiene su ventana de pagos: se consulta desde la más antigua y cada una toma lo suyo.
+    primera = min(desde for _, _, desde in periodos.values())
+    transferencias: dict[int, list[Transferencia]] = {i: [] for i in ids}
+    for t in db.scalars(select(Transferencia).where(
+            Transferencia.CuentaDestinoId.in_(ids), Transferencia.TransferenciaEstado == "A",
+            Transferencia.TransferenciaFecha > primera)):
+        if t.TransferenciaFecha > periodos[t.CuentaDestinoId][2]:
+            transferencias[t.CuentaDestinoId].append(t)
+    ingresos: dict[int, list[Movimiento]] = {i: [] for i in ids}
+    for m in db.scalars(select(Movimiento).where(
+            Movimiento.CuentaId.in_(ids), Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID,
+            Movimiento.MovimientoEstado == "A", Movimiento.MovimientoFecha > primera)):
+        if m.MovimientoFecha > periodos[m.CuentaId][2]:
+            ingresos[m.CuentaId].append(m)
+
+    # Pagos de cada tarjeta cuyas aplicaciones a compras cuentan como abonos.
+    pagos_t = {i: {t.TransferenciaId for t in transferencias[i]} for i in ids}
+    pagos_m = {i: {m.MovimientoId for m in ingresos[i]} for i in ids}
+    compartidas = [t.CuentaId for t in tarjetas if t.CuentaGrupoId is not None]
+    raices: dict[int, set[int]] = {}
+    for i in compartidas:
         # Tarjeta compartida: los pagos hechos en otra familia se aplicaron a las compras de allá. Aquí se ven
         # como espejos de su transferencia o copias de su ingreso.
-        t_ids += [m.TransferenciaId for m in ingresos if m.TransferenciaId is not None]
-        raices = {m.MovimientoOrigenId or m.MovimientoId for m in ingresos}
-        m_ids = list(db.scalars(select(Movimiento.MovimientoId).where(
-            or_(Movimiento.MovimientoId.in_(list(raices)), Movimiento.MovimientoOrigenId.in_(list(raices)))))) if raices else []
+        pagos_t[i] |= {m.TransferenciaId for m in ingresos[i] if m.TransferenciaId is not None}
+        raices[i] = {m.MovimientoOrigenId or m.MovimientoId for m in ingresos[i]}
+        pagos_m[i] = set()
+    if todas := set().union(*raices.values()):
+        for mov_id, origen_id in db.execute(select(Movimiento.MovimientoId, Movimiento.MovimientoOrigenId).where(
+                or_(Movimiento.MovimientoId.in_(todas), Movimiento.MovimientoOrigenId.in_(todas)))).all():
+            for i in compartidas:
+                if mov_id in raices[i] or origen_id in raices[i]:
+                    pagos_m[i].add(mov_id)
+    abonos: dict[int, dict[int, Decimal]] = {i: {} for i in ids}
+    t_ids, m_ids = set().union(*pagos_t.values()), set().union(*pagos_m.values())
     if t_ids or m_ids:
-        locales = {}  # compra original (raíz del grupo) → compra de esta tarjeta
-        if cuenta.CuentaGrupoId is not None:
-            for c in db.scalars(select(CompraTarjeta).where(CompraTarjeta.CuentaId == cuenta.CuentaId)):
-                locales[c.CompraTarjetaOrigenId or c.CompraTarjetaId] = c.CompraTarjetaId
-        for ap in db.scalars(select(PagoTarjetaAplicacion).options(selectinload(PagoTarjetaAplicacion.compra)).where(
-                PagoTarjetaAplicacion.TransferenciaId.in_(t_ids) | PagoTarjetaAplicacion.MovimientoId.in_(m_ids))):
-            compra_id = ap.CompraTarjetaId
-            if ap.compra.CuentaId != cuenta.CuentaId:
-                compra_id = locales.get(ap.compra.CompraTarjetaOrigenId or ap.compra.CompraTarjetaId)
-                if compra_id is None:
+        locales: dict[int, dict[int, int]] = {i: {} for i in ids}  # compra original (raíz del grupo) → compra propia
+        if compartidas:
+            for cuenta_id, compra_id, origen_id in db.execute(
+                    select(CompraTarjeta.CuentaId, CompraTarjeta.CompraTarjetaId, CompraTarjeta.CompraTarjetaOrigenId)
+                    .where(CompraTarjeta.CuentaId.in_(compartidas))).all():
+                locales[cuenta_id][origen_id or compra_id] = compra_id
+        aplicaciones = db.scalars(
+            select(PagoTarjetaAplicacion).options(joinedload(PagoTarjetaAplicacion.compra))
+            .where(PagoTarjetaAplicacion.TransferenciaId.in_(t_ids) | PagoTarjetaAplicacion.MovimientoId.in_(m_ids)))
+        for ap in aplicaciones:
+            for i in ids:
+                if ap.TransferenciaId not in pagos_t[i] and ap.MovimientoId not in pagos_m[i]:
                     continue
-            abonos[compra_id] = abonos.get(compra_id, _CERO) + Decimal(ap.PagoTarjetaAplicacionMonto)
-    compras = db.scalars(select(CompraTarjeta).where(
-        CompraTarjeta.CuentaId == cuenta.CuentaId, CompraTarjeta.CompraTarjetaEstado == "A")
-        .options(selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
-        .order_by(CompraTarjeta.CompraTarjetaFecha, CompraTarjeta.CompraTarjetaId))
+                compra_id = ap.CompraTarjetaId
+                if ap.compra.CuentaId != i:
+                    compra_id = locales[i].get(ap.compra.CompraTarjetaOrigenId or ap.compra.CompraTarjetaId)
+                    if compra_id is None:
+                        continue
+                abonos[i][compra_id] = abonos[i].get(compra_id, _CERO) + Decimal(ap.PagoTarjetaAplicacionMonto)
+    compras: dict[int, list] = {i: [] for i in ids}
+    for c in db.scalars(select(CompraTarjeta).where(
+            CompraTarjeta.CuentaId.in_(ids), CompraTarjeta.CompraTarjetaEstado == "A")
+            .options(selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
+            .order_by(CompraTarjeta.CompraTarjetaFecha, CompraTarjeta.CompraTarjetaId)):
+        compras[c.CuentaId].append(c)
+    return {t.CuentaId: _estado_tarjeta(
+        t, periodos[t.CuentaId], compras[t.CuentaId], abonos[t.CuentaId],
+        sum((monto_destino_transferencia(x) for x in transferencias[t.CuentaId]), _CERO)
+        + sum((Decimal(m.MovimientoMonto) for m in ingresos[t.CuentaId]), _CERO)) for t in tarjetas}
+
+
+def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: list, abonos: dict[int, Decimal],
+                    pagado: Decimal) -> EstadoTarjeta:
+    """Calcula el estado de cuenta con lo que ya consultó `estados_cuenta_tarjetas`."""
+    corte, fecha_pago, desde = periodo
     lineas = []
     for c in compras:
         abonado = abonos.get(c.CompraTarjetaId, _CERO)
@@ -7334,7 +7452,7 @@ def listar_creditos(db: Session, familia_id: int, incluir_pagados: bool = False)
     from models import Credito
 
     q = (select(Credito).options(selectinload(Credito.cuotas),
-                                 selectinload(Credito.cuenta).selectinload(Cuenta.padre))
+                                 joinedload(Credito.cuenta).joinedload(Cuenta.padre))
          .where(Credito.FamiliaId == familia_id)
          .order_by(case((Credito.CreditoEstado == "ACT", 0), else_=1), Credito.CreditoNombre)
          .execution_options(populate_existing=True))
@@ -8119,9 +8237,9 @@ def listar_cdts(db: Session, familia_id: int, incluir_cerrados: bool = False) ->
 
     q = (
         select(CDT)
-        .options(selectinload(CDT.pagos).selectinload(CDTPago.movimiento),
-                 selectinload(CDT.cuenta).selectinload(Cuenta.moneda),
-                 selectinload(CDT.cuenta).selectinload(Cuenta.padre), selectinload(CDT.moneda))
+        .options(selectinload(CDT.pagos).joinedload(CDTPago.movimiento),
+                 joinedload(CDT.cuenta).joinedload(Cuenta.moneda),
+                 joinedload(CDT.cuenta).joinedload(Cuenta.padre), joinedload(CDT.moneda))
         .where(CDT.FamiliaId == familia_id)
         .order_by((CDT.CDTEstado != "A"), CDT.CDTFechaVencimiento, CDT.CDTId)
         .execution_options(populate_existing=True)
@@ -8491,9 +8609,9 @@ def listar_recurrentes(db: Session, familia_id: int, incluir_inactivos: bool = F
     histórico), por próxima fecha. Con cuenta, moneda, categoría y subcategoría cargadas."""
     q = (
         select(MovimientoRecurrente)
-        .options(selectinload(MovimientoRecurrente.cuenta).selectinload(Cuenta.moneda),
-                 selectinload(MovimientoRecurrente.cuenta).selectinload(Cuenta.padre),
-                 selectinload(MovimientoRecurrente.categoria), selectinload(MovimientoRecurrente.subcategoria))
+        .options(joinedload(MovimientoRecurrente.cuenta).joinedload(Cuenta.moneda),
+                 joinedload(MovimientoRecurrente.cuenta).joinedload(Cuenta.padre),
+                 joinedload(MovimientoRecurrente.categoria), joinedload(MovimientoRecurrente.subcategoria))
         .where(MovimientoRecurrente.FamiliaId == familia_id)
         .order_by(MovimientoRecurrente.MovimientoRecurrenteEstado,
                   MovimientoRecurrente.MovimientoRecurrenteProximaFecha.is_(None),
@@ -8873,11 +8991,11 @@ def describir_prestamo(prestamo) -> str:
 def _opciones_prestamo():
     from models import Prestamo, PrestamoAbono
 
-    return (selectinload(Prestamo.abonos).selectinload(PrestamoAbono.cuenta),
-            selectinload(Prestamo.abonos).selectinload(PrestamoAbono.movimiento),
-            selectinload(Prestamo.cuenta).selectinload(Cuenta.moneda),
-            selectinload(Prestamo.cuenta).selectinload(Cuenta.padre),
-            selectinload(Prestamo.moneda))
+    return (selectinload(Prestamo.abonos).joinedload(PrestamoAbono.cuenta),
+            selectinload(Prestamo.abonos).joinedload(PrestamoAbono.movimiento),
+            joinedload(Prestamo.cuenta).joinedload(Cuenta.moneda),
+            joinedload(Prestamo.cuenta).joinedload(Cuenta.padre),
+            joinedload(Prestamo.moneda))
 
 
 def _get_prestamo(db: Session, familia_id: int, prestamo_id: int):
@@ -8899,8 +9017,8 @@ def obtener_prestamo(db: Session, familia_id: int, prestamo_id: int):
 
 
 def listar_prestamos(db: Session, familia_id: int, incluir_cerrados: bool = False,
-                     tipo: str = PRESTAMO_OTORGADO) -> list:
-    """Préstamos del `tipo` indicado (O = me deben, R = debo), activos primero, por próximo pago y fecha, con
+                     tipo: Optional[str] = PRESTAMO_OTORGADO) -> list:
+    """Préstamos del `tipo` indicado (O = me deben, R = debo; None = ambos), activos primero, por próximo pago y fecha, con
     abonos, cuenta y moneda cargados. No incluye los de cuentas privadas de otra persona."""
     from models import Prestamo
 
@@ -8910,11 +9028,13 @@ def listar_prestamos(db: Session, familia_id: int, incluir_cerrados: bool = Fals
 
     q = (
         select(Prestamo).options(*_opciones_prestamo())
-        .where(Prestamo.FamiliaId == familia_id, Prestamo.PrestamoTipo == _tipo_prestamo(tipo))
+        .where(Prestamo.FamiliaId == familia_id)
         .order_by((Prestamo.PrestamoEstado != "A"), Prestamo.PrestamoFechaVence.is_(None),
                   Prestamo.PrestamoFechaVence, Prestamo.PrestamoFecha, Prestamo.PrestamoId)
         .execution_options(populate_existing=True)
     )
+    if tipo is not None:
+        q = q.where(Prestamo.PrestamoTipo == _tipo_prestamo(tipo))
     if not incluir_cerrados:
         q = q.where(Prestamo.PrestamoEstado == "A")
     return sorted((p for p in db.scalars(q) if p.cuenta is None or saldo_visible(p.cuenta)), key=_orden)  # la próxima cuota se calcula con los pagos: no se ordena en la BD
@@ -9397,11 +9517,10 @@ def listar_calendario(db: Session, familia_id: int, desde, hasta) -> list[Calend
         .execution_options(populate_existing=True)))
 
 
-def proximas_notas_calendario(db: Session, familia_id: int, hoy: Optional[date] = None,
+def proximas_notas_calendario(notas: list[CalendarioNota], hoy: date,
                               dias: int = DIAS_PROXIMOS_CALENDARIO) -> list[CalendarioNota]:
-    """Lo anotado desde hoy hasta dentro de `dias` días (Dashboard)."""
-    hoy = hoy or reloj.hoy()
-    return listar_calendario(db, familia_id, hoy, hoy + timedelta(days=dias))
+    """De `notas` (`listar_calendario`), lo anotado desde hoy hasta dentro de `dias` días (Dashboard)."""
+    return [n for n in notas if hoy <= n.CalendarioNotaFecha <= hoy + timedelta(days=dias)]
 
 
 def crear_nota_calendario(db: Session, familia_id: int, fecha, tipo: str, titulo: str, *,
@@ -9560,12 +9679,10 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, credito
             res.append(Vencimiento(q.CreditoCuotaFechaVence, "Crédito",
                                    f"{c.CreditoNombre} · cuota {q.CreditoCuotaNumero}", total_cuota_credito(q), False))
 
+    estados = estados_cuenta_tarjetas(db, tarjetas, hoy)
     for t in tarjetas:
-        if not (t.CuentaDiaCorte and t.CuentaDiaPago):
-            continue
-        try:
-            estado = estado_cuenta_tarjeta(db, familia_id, t.CuentaId, hoy)
-        except ServiceError:
+        estado = estados.get(t.CuentaId)
+        if estado is None:  # sin días de corte / pago configurados
             continue
         if estado.minimo_pendiente > 0 and estado.fecha_pago <= limite:
             # Lo facturado en ese corte que falta por pagar; las compras posteriores van al siguiente.
@@ -9602,7 +9719,9 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
     tarjetas = [c for c in cuentas if c.CuentaTipo == "TCR"]
 
     lista_creditos, lista_cdts = listar_creditos(db, familia_id), listar_cdts(db, familia_id)
-    prestamos = {tipo: listar_prestamos(db, familia_id, tipo=tipo) for tipo in (PRESTAMO_OTORGADO, PRESTAMO_RECIBIDO)}
+    todos_prestamos = listar_prestamos(db, familia_id, tipo=None)
+    prestamos = {tipo: [p for p in todos_prestamos if p.PrestamoTipo == tipo]
+                 for tipo in (PRESTAMO_OTORGADO, PRESTAMO_RECIBIDO)}
     creditos = resumen_creditos(lista_creditos)
     cdt = next((r for r in resumen_cdts(lista_cdts)
                 if r.moneda is None or r.moneda.MonedaId == DEFAULT_MONEDA_ID), None)
@@ -9645,6 +9764,6 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
             tarjetas=sin_tarjetas_ocultas(db, familia_id, [c for c in todas if c.CuentaTipo == "TCR"])),
         bajo_stock=[v.articulo for v in listar_articulos(db, familia_id, solo_bajo_stock=True)],
         por_comprar=listar_por_comprar(db, familia_id),
-        listas_pendientes=listar_listas_compra(db, familia_id, estado="P"),
+        listas_pendientes=listar_listas_compra(db, familia_id, estado="P", resumen=True),
         cuentas_ocultas=sum(1 for c in todas if c.CuentaPadreId is None and not saldo_visible(c)),
     )

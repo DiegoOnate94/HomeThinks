@@ -215,11 +215,10 @@ def resumen_cdts_cuenta(c, cdts: list) -> None:
 
 
 def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict, estado=None, monedas: list = (),
-                   cdts: list = ()) -> None:
+                   cdts: list = (), compartida: list = ()) -> None:
     def moneda(valor) -> str:  # montos en la moneda de esta cuenta
         return svc.fmt_monto(valor, c.moneda)
 
-    compartida = svc.familias_compartidas(db, c)
     with st.container(border=True):
         es_tcr = c.CuentaTipo == "TCR"
         tipo = ("<b style='letter-spacing:1.2px'>TARJETA DE CRÉDITO</b>" if es_tcr
@@ -586,8 +585,8 @@ def aviso_ocultas(n: int, tarjetas: int = 0) -> None:
                    "de otra persona." + (" Sus tarjetas de crédito no se muestran." if tarjetas else ""))
 
 
-def seccion_cuentas(db, todas: list) -> None:
-    """`todas`: las cuentas de la familia, también las tarjetas ocultas (solo para contarlas)."""
+def seccion_cuentas(db, todas: list, cdts: list) -> None:
+    """`todas`: las cuentas de la familia, también las tarjetas ocultas (solo para contarlas). `cdts`: los activos."""
     cuentas = svc.sin_tarjetas_ocultas(db, familia_id(), todas)
     monedas = svc.listar_monedas(db)
     por_moneda: dict[int, list] = {}
@@ -614,14 +613,10 @@ def seccion_cuentas(db, todas: list) -> None:
     raiz = [c for c in cuentas if c.CuentaPadreId is None]  # los bolsillos se muestran dentro de su cuenta
     compras_tcr = {i: (n, num(saldo)) for i, (n, saldo) in svc.resumen_compras_tarjetas(db, familia_id()).items()}
     miembros = svc.listar_miembros(db, familia_id())
-    estados = {}
-    for t in (x for x in visibles if x.CuentaTipo == "TCR"):
-        try:
-            estados[t.CuentaId] = svc.estado_cuenta_tarjeta(db, familia_id(), t.CuentaId)
-        except svc.ServiceError:
-            pass  # tarjeta sin días de corte / pago configurados
+    estados = svc.estados_cuenta_tarjetas(db, visibles)  # sin las tarjetas que no tienen días de corte / pago
+    compartidas = svc.familias_compartidas_de(db, raiz)
     cdts_por_cuenta: dict[int, list] = {}
-    for x in svc.listar_cdts(db, familia_id()):  # solo activos
+    for x in cdts:
         if x.CuentaId is not None:
             cdts_por_cuenta.setdefault(x.CuentaId, []).append(x)
     if cuentas:
@@ -633,7 +628,8 @@ def seccion_cuentas(db, todas: list) -> None:
             with col:
                 tarjeta_cuenta(db, cuenta, raiz, compras_tcr,
                                svc.opciones_titular(db, familia_id(), cuenta, miembros=miembros),
-                               estados.get(cuenta.CuentaId), monedas, cdts_por_cuenta.get(cuenta.CuentaId, []))
+                               estados.get(cuenta.CuentaId), monedas, cdts_por_cuenta.get(cuenta.CuentaId, []),
+                               compartidas[cuenta.CuentaId])
     else:
         st.info("Aún no tienes cuentas. Crea la primera con «Nueva cuenta», arriba.")
 
@@ -1774,8 +1770,9 @@ def render_categorias(db) -> None:
 def seccion_categorias(db) -> None:
     categorias = svc.listar_categorias(db, familia_id())
     etiquetas = _rubros(categorias)
-    pasillos = svc.pasillos_por_subcategoria(db, familia_id())
-    libres = [p for p, sub in svc.pasillos_presupuesto(db, familia_id()) if sub is None]
+    por_pasillo = svc.pasillos_presupuesto(db, familia_id())
+    pasillos = svc.pasillos_por_subcategoria(por_pasillo)
+    libres = [p for p, sub in por_pasillo if sub is None]
     if libres:
         st.caption(":material/signpost: Pasillos sin categoría del presupuesto (su gasto va a la subcategoría elegida al "
                    f"cerrar la compra): {', '.join(libres)}. Asígnala en Artículos y Despensa › Pasillos.")
@@ -2054,10 +2051,12 @@ def encabezado_cuentas(cuentas: list) -> None:
 
 
 def render_cuentas(db) -> None:
+    # Los CDT antes que las cuentas: traen su cuenta sin los bolsillos y, después, habría que consultarlos uno a uno.
+    cdts = svc.listar_cdts(db, familia_id())
     todas = svc.listar_cuentas(db, familia_id(), incluir_tarjetas_ocultas=True)
     encabezado_cuentas(svc.sin_tarjetas_ocultas(db, familia_id(), todas))
     mostrar_flash()
-    seccion_cuentas(db, todas)
+    seccion_cuentas(db, todas, cdts)
 
 
 

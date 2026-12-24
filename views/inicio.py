@@ -462,7 +462,10 @@ def _calendario(db, hoy: date, lectura: bool) -> None:
     mes = hoy.replace(day=1)
     ultimo = (mes.replace(year=mes.year + mes.month // 12, month=mes.month % 12 + 1) - timedelta(days=1))
     dias_con: dict[date, list] = {}
-    for n in svc.listar_calendario(db, familia_id(), mes, ultimo):
+    # Una sola consulta para el mes y para lo próximo, que puede pasar al mes siguiente.
+    notas_todas = svc.listar_calendario(db, familia_id(), mes,
+                                        max(ultimo, hoy + timedelta(days=svc.DIAS_PROXIMOS_CALENDARIO)))
+    for n in notas_todas:
         dias_con.setdefault(n.CalendarioNotaFecha, []).append(n)
     elegido = None
     with st.container(border=True):
@@ -487,7 +490,7 @@ def _calendario(db, hoy: date, lectura: bool) -> None:
                             elegido = d
         st.markdown(f"<div class='ht-leyenda'><span><i class='{CLASE_TIPO['E']}'></i>Evento</span>"
                     f"<span><i class='{CLASE_TIPO['N']}'></i>Nota</span></div>", unsafe_allow_html=True)
-        proximas = svc.proximas_notas_calendario(db, familia_id(), hoy)
+        proximas = svc.proximas_notas_calendario(notas_todas, hoy)
         if proximas:
             st.markdown(f"<div class='ht-ini-dia'>Próximos {svc.DIAS_PROXIMOS_CALENDARIO} días</div>",
                         unsafe_allow_html=True)

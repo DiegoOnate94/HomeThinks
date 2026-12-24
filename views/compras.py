@@ -453,10 +453,11 @@ def opciones_tarjeta(lid: int, cuenta, etiquetas: list[str], valor: float) -> tu
 
 def datos_pago(db) -> dict:
     """Cuentas, subcategorías de gasto y preselecciones para `selector_pago`."""
-    principal = svc.obtener_cuenta_principal(db, familia_id())
-    despensa = svc.obtener_subcategoria_despensa(db, familia_id())
-    return {"cuentas": svc.listar_cuentas(db, familia_id()),
-            "subcategorias": svc.listar_subcategorias(db, familia_id(), "Gasto"),
+    cuentas = svc.listar_cuentas(db, familia_id())
+    subcategorias = svc.listar_subcategorias(db, familia_id(), "Gasto")
+    principal, despensa = svc.cuenta_principal(cuentas), svc.subcategoria_despensa(subcategorias)
+    return {"cuentas": cuentas,
+            "subcategorias": subcategorias,
             "principal_id": principal.CuentaId if principal else None,
             "despensa_id": despensa.SubCategoriaId if despensa else None,
             "mapa": svc.mapa_pasillos(db, familia_id()),
@@ -949,7 +950,7 @@ def render(db) -> None:
     encabezado_compras(bool(articulos))
     mostrar_flash()
 
-    marcados = svc.listar_por_comprar(db, familia_id())
+    marcados = svc.listar_por_comprar(db, familia_id(), activos=articulos)
     listas = svc.listar_listas_compra(db, familia_id())
     panel_marcados(marcados)
 

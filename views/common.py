@@ -101,7 +101,7 @@ def selector_pais(zona: str, key: str) -> str:
 
 
 def solo_lectura(db) -> bool:
-    return svc.rol_en_familia(db, usuario_id(), familia_id()) == svc.ROL_LECTURA
+    return svc.rol_para_mostrar(db, usuario_id(), familia_id()) == svc.ROL_LECTURA
 
 
 def abrir_sesion(usuario: int, familia: int | None) -> None:

@@ -488,10 +488,10 @@ def seccion_cerrados(tipo: str, prestamos: list, t: dict) -> None:
                 ejecutar(svc.reactivar_prestamo, familia_id(), pid, ok="Préstamo reactivado.")
 
 
-def panel_tipo(db, tipo: str):
-    """Dibuja la pestaña; devuelve (acción, préstamo) si se pulsó una acción de un préstamo."""
+def panel_tipo(todos: list, tipo: str):
+    """Dibuja la pestaña con los préstamos de ese tipo; devuelve (acción, préstamo) si se pulsó una acción de uno."""
     t = TEXTOS[tipo]
-    prestamos = svc.listar_prestamos(db, familia_id(), incluir_cerrados=True, tipo=tipo)
+    prestamos = [p for p in todos if p.PrestamoTipo == tipo]
     activos = [p for p in prestamos if p.PrestamoEstado == "A"]
     seccion_metricas(tipo, prestamos, t)
     pedida = None
@@ -581,11 +581,12 @@ def render(db) -> None:
     todas = svc.listar_cuentas(db, familia_id(), tipo="AHO")
     if len([c for c in todas if svc.saldo_visible(c)]) < len(todas):
         st.caption(":material/lock: No se muestran los préstamos de las cuentas privadas de otra persona.")
+    prestamos = svc.listar_prestamos(db, familia_id(), incluir_cerrados=True, tipo=None)
     tab_me_deben, tab_debo = st.tabs([":material/call_made: Me deben", ":material/call_received: Debo"])
     with tab_me_deben:
-        pedida = panel_tipo(db, svc.PRESTAMO_OTORGADO)
+        pedida = panel_tipo(prestamos, svc.PRESTAMO_OTORGADO)
     with tab_debo:
         st.caption("Préstamos de familiares o amigos. Los créditos con bancos se manejan en 'Créditos'.")
-        pedida = panel_tipo(db, svc.PRESTAMO_RECIBIDO) or pedida
+        pedida = panel_tipo(prestamos, svc.PRESTAMO_RECIBIDO) or pedida
     if pedida:
         ventana_accion(*pedida)

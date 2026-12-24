@@ -339,11 +339,15 @@ def render(db) -> None:
     filtro = None if sel == TODOS_PASILLOS else ("" if sel == SIN_PASILLO else sel)
 
     orden, desc = st.session_state["art_orden"]
-    articulos = svc.listar_articulos(db, familia_id(), pasillo=filtro, solo_bajo_stock=solo_bajo,
-                                     solo_con_inventario=solo_inv,
-                                     frecuencia=None if sel_frec == TODAS_FREC else sel_frec,
-                                     orden=orden, descendente=desc, nombre=busqueda)
-    bajos = [v for v in svc.listar_articulos(db, familia_id()) if v.bajo_stock]
+    todos = svc.listar_articulos(db, familia_id())
+    if filtro is None and sel_frec == TODAS_FREC and not (solo_bajo or solo_inv or busqueda.strip()):
+        articulos = svc.ordenar_articulos(todos, orden, desc)  # sin filtros: no hace falta otra consulta
+    else:
+        articulos = svc.listar_articulos(db, familia_id(), pasillo=filtro, solo_bajo_stock=solo_bajo,
+                                         solo_con_inventario=solo_inv,
+                                         frecuencia=None if sel_frec == TODAS_FREC else sel_frec,
+                                         orden=orden, descendente=desc, nombre=busqueda)
+    bajos = [v for v in todos if v.bajo_stock]
     if bajos:
         st.warning(
             f":material/warning: {plural(len(bajos), 'artículo')} con bajo stock: "

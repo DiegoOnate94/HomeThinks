@@ -29,14 +29,6 @@ revisar_archivo_db()  # tras publicar una base nueva en la nube, no seguir usand
 reloj.definir_zona_activa(zona_activa)  # reloj.hoy() y reloj.ahora() dan la hora de la familia de esta sesión
 svc.definir_sesion_activa(sesion_activa)  # services.py exige el rol de esta sesión en cada escritura
 
-# Sin sesión vigente y una familia activa no se dibuja nada más.
-with SessionLocal() as db:
-    familias = acceso.validar(db)
-    invitacion = acceso.invitacion_abierta(db)
-    if not familias or invitacion:
-        acceso.render(db, invitacion)
-        st.stop()
-
 
 def _recurrentes_automaticos() -> None:
     """Registra los recurrentes automáticos vencidos una vez al día por sesión (y al cambiar de familia, que
@@ -55,8 +47,6 @@ def _recurrentes_automaticos() -> None:
         st.toast(f"No se pudo registrar '{nombre}' del {fecha.strftime('%d/%m/%Y')}: "
                  f"{error} Quedó en Recurrentes por registrar.", icon=":material/warning:", duration="long")
 
-
-_recurrentes_automaticos()
 
 # Menú lateral agrupado en módulos: (título del grupo, ícono del grupo, {opción: vista}).
 # Las opciones son texto plano (es lo que guarda st.session_state["nav_<módulo>"]); el ícono solo se
@@ -92,12 +82,10 @@ MODULOS = {
         "Calendario": calendario.render,
     }),
 }
-# Grupo «Administrador»: solo lo ve el administrador de la app (usuario 1).
-with SessionLocal() as db:
-    if svc.es_admin_app(db, usuario_id()):
-        MODULOS["admin"] = ("Administrador", "admin_panel_settings", {
-            "Usuarios": usuarios.render,
-        })
+# Grupo «Administrador»: solo lo ve el administrador de la app (se agrega más abajo, con la sesión validada).
+MODULO_ADMIN = ("Administrador", "admin_panel_settings", {
+    "Usuarios": usuarios.render,
+})
 # No está en los grupos: se abre desde el perfil, al pie del menú (foto y nombre).
 CUENTA = "Mi Cuenta"
 # Íconos de línea (Material Symbols Rounded, incluidos en Streamlit): uno distinto por opción.
@@ -126,18 +114,6 @@ def _etiqueta_menu(opcion: str) -> str:
     return f":material/{ICONOS[opcion]}: **{opcion}**"
 
 
-VISTAS = {nombre: fn for _, _, opciones in MODULOS.values() for nombre, fn in opciones.items()}
-VISTAS[CUENTA] = hogar.render_cuenta
-
-# Un st.radio por módulo; al elegir una opción en uno, los demás quedan sin selección.
-_primero = next(iter(MODULOS))
-for _mod, (_, _, _ops) in MODULOS.items():
-    # Una sesión abierta antes del cambio de íconos puede guardar "📊 Dashboard": se descarta.
-    if st.session_state.get(f"nav_{_mod}") not in (None, *_ops):
-        del st.session_state[f"nav_{_mod}"]
-    st.session_state.setdefault(f"nav_{_mod}", next(iter(_ops)) if _mod == _primero else None)
-
-
 def _elegir_vista(modulo: str) -> None:
     if st.session_state.get(f"nav_{modulo}") is None:
         return
@@ -147,59 +123,80 @@ def _elegir_vista(modulo: str) -> None:
     st.session_state["nav_cuenta"] = None
 
 
-with SessionLocal() as db:
-    perfil = svc.obtener_perfil_sesion(db, st.session_state["UsuarioId"], st.session_state["FamiliaId"])
-
-familia = next(f for f in familias if f.familia_id == st.session_state["FamiliaId"])
-
-
 def _elegir_familia() -> None:
     cambiar_familia(st.session_state["sb_familia"])
 
 
-with st.sidebar:
-    # La marca (logo y nombre) lleva al Dashboard: el botón la cubre sin verse.
-    with st.container(key="sb_marca"):
-        styles.render_sidebar_brand(sidebar=False)
-        st.button("Ir al inicio", key="sb_logo", type="tertiary", on_click=navegar, args=("inicio", INICIO))
-    # «Inicio» es una opción directa que abre el Dashboard. Los demás módulos son grupos plegables; empiezan cerrados.
-    # sb_menu es la única parte del panel con scroll: queda entre la marca y el pie, que nunca la tapan.
-    # Contraído (botón del borde), styles.py lo deja en una tira de íconos, con los mismos grupos plegables.
-    with st.container(key="sb_menu"):
-        for _mod, (_titulo, _icono, _ops) in MODULOS.items():
-            _es_inicio = _mod == "inicio"
-            with st.container(key="sb_inicio" if _es_inicio else f"sb_grupo_{_mod}"):
-                if not _es_inicio:
-                    styles.render_sidebar_group(_titulo, _icono)
-                st.radio(_titulo, list(_ops), key=f"nav_{_mod}", on_change=_elegir_vista, args=(_mod,),
-                         format_func=(lambda _: ":material/home: **Inicio**") if _es_inicio else _etiqueta_menu,
-                         label_visibility="collapsed")
-    iniciales = "".join(p[0] for p in perfil.usuario_nombre.split()[:2]).upper() or "?"
-    with st.container(key="sb_pie"):  # fijo abajo: no se sale de la ventana al abrir grupos
-        with st.container(key="sb_perfil"):  # todo el bloque abre Mi Cuenta (el botón lo cubre, invisible)
-            styles.render_sidebar_profile(iniciales, perfil.usuario_nombre,
-                                          perfil.familia_nombre,
-                                          activo=st.session_state.get("nav_cuenta") == CUENTA)
-            st.button(CUENTA, key="sb_cuenta", type="tertiary", on_click=navegar, args=("cuenta", CUENTA))
-        with st.container(key="sb_sesion"):
-            if len(familias) > 1:
-                nombres = {f.familia_id: f.nombre for f in familias}
-                st.session_state["sb_familia"] = familia.familia_id
-                st.selectbox("Familia activa", list(nombres), format_func=nombres.get, key="sb_familia",
-                             on_change=_elegir_familia)
-            st.button(":material/logout: **Cerrar sesión**", key="sb_salir", on_click=cerrar_sesion, width="stretch")
+# Una sola sesión de base de datos por ejecución: con una base externa, abrir cada una cuesta unos tres viajes por la
+# red (comprobar la conexión, abrir la transacción y cerrarla), y lo ya consultado se reutiliza (svc._memoria).
+with SessionLocal() as db:
+    # Sin sesión vigente y una familia activa no se dibuja nada más.
+    familias = acceso.validar(db)
+    invitacion = acceso.invitacion_abierta(db)
+    if not familias or invitacion:
+        acceso.render(db, invitacion)
+        st.stop()
 
-vista = next((st.session_state[f"nav_{m}"] for m in ("cuenta", *MODULOS) if st.session_state.get(f"nav_{m}") in VISTAS),
-             next(iter(VISTAS)))
-if familia.rol == svc.ROL_LECTURA:
-    st.info("Tienes acceso de solo lectura en esta familia: puedes consultar todo, pero no guardar cambios.",
-            icon=":material/visibility:")
-with SessionLocal() as db, seccion_segura("esta página", db):
-    VISTAS[vista](db)
+    _recurrentes_automaticos()
+    if svc.es_admin_app(db, usuario_id()):
+        MODULOS["admin"] = MODULO_ADMIN
+    VISTAS = {nombre: fn for _, _, opciones in MODULOS.values() for nombre, fn in opciones.items()}
+    VISTAS[CUENTA] = hogar.render_cuenta
 
-# Al cambiar de vista (menú lateral o accesos directos del Dashboard): se muestra desde arriba y, en móvil,
-# se cierra el sidebar. Las claves no empiezan por "nav_": views.common.navegar() pone esas en None.
-if st.session_state.get("_vista_anterior", vista) != vista:
-    st.session_state["_cambios_vista"] = st.session_state.get("_cambios_vista", 0) + 1
-    styles.cerrar_sidebar_movil(st.session_state["_cambios_vista"])
-st.session_state["_vista_anterior"] = vista
+    # Un st.radio por módulo; al elegir una opción en uno, los demás quedan sin selección.
+    _primero = next(iter(MODULOS))
+    for _mod, (_, _, _ops) in MODULOS.items():
+        # Una sesión abierta antes del cambio de íconos puede guardar "📊 Dashboard": se descarta.
+        if st.session_state.get(f"nav_{_mod}") not in (None, *_ops):
+            del st.session_state[f"nav_{_mod}"]
+        st.session_state.setdefault(f"nav_{_mod}", next(iter(_ops)) if _mod == _primero else None)
+
+    perfil = svc.obtener_perfil_sesion(db, st.session_state["UsuarioId"], st.session_state["FamiliaId"])
+    familia = next(f for f in familias if f.familia_id == st.session_state["FamiliaId"])
+
+    with st.sidebar:
+        # La marca (logo y nombre) lleva al Dashboard: el botón la cubre sin verse.
+        with st.container(key="sb_marca"):
+            styles.render_sidebar_brand(sidebar=False)
+            st.button("Ir al inicio", key="sb_logo", type="tertiary", on_click=navegar, args=("inicio", INICIO))
+        # «Inicio» es una opción directa que abre el Dashboard. Los demás módulos son grupos plegables; empiezan cerrados.
+        # sb_menu es la única parte del panel con scroll: queda entre la marca y el pie, que nunca la tapan.
+        # Contraído (botón del borde), styles.py lo deja en una tira de íconos, con los mismos grupos plegables.
+        with st.container(key="sb_menu"):
+            for _mod, (_titulo, _icono, _ops) in MODULOS.items():
+                _es_inicio = _mod == "inicio"
+                with st.container(key="sb_inicio" if _es_inicio else f"sb_grupo_{_mod}"):
+                    if not _es_inicio:
+                        styles.render_sidebar_group(_titulo, _icono)
+                    st.radio(_titulo, list(_ops), key=f"nav_{_mod}", on_change=_elegir_vista, args=(_mod,),
+                             format_func=(lambda _: ":material/home: **Inicio**") if _es_inicio else _etiqueta_menu,
+                             label_visibility="collapsed")
+        iniciales = "".join(p[0] for p in perfil.usuario_nombre.split()[:2]).upper() or "?"
+        with st.container(key="sb_pie"):  # fijo abajo: no se sale de la ventana al abrir grupos
+            with st.container(key="sb_perfil"):  # todo el bloque abre Mi Cuenta (el botón lo cubre, invisible)
+                styles.render_sidebar_profile(iniciales, perfil.usuario_nombre,
+                                              perfil.familia_nombre,
+                                              activo=st.session_state.get("nav_cuenta") == CUENTA)
+                st.button(CUENTA, key="sb_cuenta", type="tertiary", on_click=navegar, args=("cuenta", CUENTA))
+            with st.container(key="sb_sesion"):
+                if len(familias) > 1:
+                    nombres = {f.familia_id: f.nombre for f in familias}
+                    st.session_state["sb_familia"] = familia.familia_id
+                    st.selectbox("Familia activa", list(nombres), format_func=nombres.get, key="sb_familia",
+                                 on_change=_elegir_familia)
+                st.button(":material/logout: **Cerrar sesión**", key="sb_salir", on_click=cerrar_sesion, width="stretch")
+
+    vista = next((st.session_state[f"nav_{m}"] for m in ("cuenta", *MODULOS) if st.session_state.get(f"nav_{m}") in VISTAS),
+                 next(iter(VISTAS)))
+    if familia.rol == svc.ROL_LECTURA:
+        st.info("Tienes acceso de solo lectura en esta familia: puedes consultar todo, pero no guardar cambios.",
+                icon=":material/visibility:")
+    with seccion_segura("esta página", db):
+        VISTAS[vista](db)
+
+    # Al cambiar de vista (menú lateral o accesos directos del Dashboard): se muestra desde arriba y, en móvil,
+    # se cierra el sidebar. Las claves no empiezan por "nav_": views.common.navegar() pone esas en None.
+    if st.session_state.get("_vista_anterior", vista) != vista:
+        st.session_state["_cambios_vista"] = st.session_state.get("_cambios_vista", 0) + 1
+        styles.cerrar_sidebar_movil(st.session_state["_cambios_vista"])
+    st.session_state["_vista_anterior"] = vista
