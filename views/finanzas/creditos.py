@@ -511,7 +511,7 @@ def tarjeta_credito(credito, cuentas: list) -> str | None:
 @st.dialog("Nuevo crédito", width="medium", position="right", icon=":material/add:")
 def ventana_nuevo() -> None:
     with st.container(key="cred_drawer_nuevo"), SessionLocal() as db:
-        form_nuevo_credito(svc.listar_cuentas(db, familia_id()))
+        form_nuevo_credito(svc.listar_cuentas(db, familia_id(), con_bolsillos=False))
 
 
 # acción: (título, ícono)
@@ -537,17 +537,19 @@ def _contenido_accion(accion: str, credito_id: int) -> None:
         if credito is None:
             st.info("Este crédito ya no está disponible. Cierra la ventana para actualizar la página.")
             return
-        cuentas = svc.listar_cuentas(db, familia_id())
+        if accion == "extracto":
+            form_extracto(credito)
+            return
+        if accion == "seguros":
+            form_seguros(credito)
+            return
+        cuentas = svc.listar_cuentas(db, familia_id(), con_bolsillos=False)  # solo estas acciones las usan
         if accion == "pagar":
             if svc.proxima_cuota_credito(credito) is None:
                 st.info("Este crédito no tiene cuotas pendientes.")
             form_pagar(credito, cuentas, svc.listar_subcategorias(db, familia_id(), "Gasto"))
         elif accion == "abono":
             form_abono(credito, cuentas, svc.listar_subcategorias(db, familia_id(), "Gasto"))
-        elif accion == "extracto":
-            form_extracto(credito)
-        elif accion == "seguros":
-            form_seguros(credito)
         else:
             form_editar(credito, cuentas)
 
@@ -586,7 +588,7 @@ def render(db) -> None:
     creditos = svc.listar_creditos(db, familia_id(), incluir_pagados=True)
     activos = [c for c in creditos if c.CreditoEstado == "ACT"]
     seccion_metricas(activos)
-    cuentas = svc.listar_cuentas(db, familia_id())
+    cuentas = svc.listar_cuentas(db, familia_id(), con_bolsillos=False)
     if any(not svc.saldo_visible(c) for c in cuentas):
         st.caption(":material/lock: No se muestran los créditos asociados a cuentas privadas de otra persona.")
     pedida = None
