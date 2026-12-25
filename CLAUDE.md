@@ -111,6 +111,10 @@
 - `_asentar_reparto()` en `services.py` crea, además de cada Gasto, su `CompraTarjeta` enlazada (`MovimientoId`), así sale en Tarjetas y se edita desde «Editar compra». Si el gasto se reparte por pasillo queda una compra por subcategoría, todas con las mismas cuotas y tasa, y las etiquetas se prorratean entre ellas (`_prorratear_etiquetas`).
 - Como son compras con tarjeta, esos gastos se anulan desde Tarjetas (`anular_compra_tarjeta`), que también los desvincula de la lista (`_desvincular_de_listas`); si no queda ninguno, la lista vuelve a ofrecer «Asentar este gasto».
 
+## Cargos del corte de la tarjeta
+
+- Los intereses y la cuota de manejo de cada corte se cargan como dos Gastos (`registrar_cargos_tarjeta()`). `CuentaUltimoCargoCorte` anota el corte, pero no basta: un cargo cuenta como cargado solo si su Gasto sigue activo (`EstadoTarjeta.intereses_cargados`, `manejo_cargado`), porque pudo anularse o eliminarse. `estados_cuenta_tarjetas()` lo reconoce por la descripción (`_texto_cargo()`), en la misma consulta de los pagos: no cambiar ese texto ni permitir editarlo. Volver a cargar registra solo el que falta. Lo ya cargado y sin pagar es `cargados_por_pagar`.
+
 ## Gastos con tarjeta desde Transacciones
 
 - En «Ingreso / gasto» (`form_movimiento()`), un Gasto en una tarjeta de crédito se guarda con `svc.registrar_compra_tarjeta()` (nunca solo con `registrar_movimiento`, que no crea la `CompraTarjeta` y no saldría en Tarjetas). Muestra las mismas opciones que «Nueva compra»: `opciones_compra()` (cuotas, saldo pendiente, tasa, etiquetas, afecta el cupo, registrar como gasto) y `guardar_compra()` son comunes a los dos formularios; una opción nueva va ahí. Sin descripción se usa el nombre de la subcategoría.

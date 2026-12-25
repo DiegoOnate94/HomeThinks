@@ -1256,7 +1256,7 @@ def avisos_tarjeta(tarjeta, activas: list, estado=None) -> None:
     cuota de manejo del corte ya cargados (como en svc.cargos_cargados_tarjeta)."""
     deuda = num(tarjeta.CuentaCupoTotal) - num(tarjeta.CuentaCupoDisponible)
     compras = sum(num(x.CompraTarjetaSaldo) for x in activas)
-    cargos = num(estado.cargos_por_pagar) if estado is not None and estado.cargos_registrados else 0.0
+    cargos = num(estado.cargados_por_pagar) if estado is not None else 0.0
     detallado = compras + cargos
     texto_cargos = f" más {moneda(cargos)} de intereses y cuota de manejo cargados" if cargos else ""
     altas = [x.CompraTarjetaDescripcion for x in activas
@@ -1486,6 +1486,14 @@ def panel_etiquetas(db, rubros: set[str] = frozenset()) -> None:
                     st.rerun()
 
 
+def texto_cargos_faltantes(estado, con_monto: bool = False) -> str:
+    """«intereses y cuota de manejo», o solo el que falta por cargar en este corte."""
+    partes = [(art, nombre, monto) for art, nombre, monto, cargado in (
+        ("los ", "intereses", estado.intereses, estado.intereses_cargados),
+        ("la ", "cuota de manejo", estado.cuota_manejo, estado.manejo_cargado)) if monto > 0 and not cargado]
+    return " y ".join(f"{art}{nombre} ({moneda(monto)})" if con_monto else nombre for art, nombre, monto in partes)
+
+
 def resumen_estado(estado) -> None:
     """Estado de cuenta vigente: fechas, pago mínimo, intereses, cuota de manejo y pago total."""
     st.markdown(f"<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
@@ -1512,11 +1520,11 @@ def resumen_estado(estado) -> None:
     if estado.cargos > 0:
         if estado.cargos_registrados:
             st.caption(":material/credit_card: Los intereses y la cuota de manejo de este corte ya están cargados a la tarjeta.")
-        elif st.button(":material/add: Cargar intereses y cuota de manejo a la tarjeta", key=f"fin_cargos_{estado.cuenta.CuentaId}",
+        elif st.button(f":material/add: Cargar {texto_cargos_faltantes(estado)} a la tarjeta", key=f"fin_cargos_{estado.cuenta.CuentaId}",
                        help="Regístralos si pagas la tarjeta por fuera de 'Pagar tarjeta' (al pagar desde aquí "
                             "se cargan solos). Se registran como gasto y aumentan la deuda."):
             ejecutar(svc.registrar_cargos_tarjeta, familia_id(), estado.cuenta.CuentaId, usuario_id=usuario_id(),
-                     ok=f"Cargos del corte registrados: {moneda(estado.cargos)}.")
+                     ok=f"Cargos del corte registrados: {moneda(estado.cargos_sin_registrar)}.")
 
 
 def fila_compra(x, estado) -> dict:
@@ -1617,8 +1625,7 @@ def form_pagar_tarjeta(db, tarjeta, estado) -> None:
         tabla_reparto_pago(*svc.reparto_pago_tarjeta(db, estado, modo, monto))
     with zona_pagar:
         if not estado.cargos_registrados and estado.cargos > 0:
-            st.caption(f"Al pagar se cargan a la tarjeta los intereses ({moneda(estado.intereses)}) y la cuota de "
-                       f"manejo ({moneda(estado.cuota_manejo)}) de este corte.")
+            st.caption(f"Al pagar se cargan a la tarjeta {texto_cargos_faltantes(estado, con_monto=True)} de este corte.")
         if st.button("Pagar", type="primary", disabled=importe <= 0 or (cambio and not monto_origen),
                      key=f"{k}_guardar"):
             with SessionLocal() as s:

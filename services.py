@@ -6707,7 +6707,8 @@ class EstadoTarjeta:
     cuota_manejo: Decimal
     pagado: Decimal             # pagos a la tarjeta en la ventana de este estado de cuenta
     deuda: Decimal              # cupo total − disponible (ya incluye cargos registrados)
-    cargos_registrados: bool    # intereses y cuota de manejo de este corte ya cargados como Gasto
+    intereses_cargados: bool    # los intereses de este corte ya tienen su Gasto activo
+    manejo_cargado: bool        # igual, la cuota de manejo
     n_compras: int              # compras activas de la tarjeta, también las ya pagadas
     saldo_compras: Decimal      # lo que falta por pagar de esas compras
 
@@ -6733,7 +6734,13 @@ class EstadoTarjeta:
 
     @property
     def cargos_sin_registrar(self) -> Decimal:
-        return _CERO if self.cargos_registrados else self.cargos
+        return ((_CERO if self.intereses_cargados else self.intereses)
+                + (_CERO if self.manejo_cargado else self.cuota_manejo))
+
+    @property
+    def cargos_registrados(self) -> bool:
+        """No falta cargar nada de este corte."""
+        return self.cargos_sin_registrar <= 0
 
     @property
     def pago_total(self) -> Decimal:
@@ -6745,6 +6752,11 @@ class EstadoTarjeta:
         abonó a compras cubre primero los cargos)."""
         abonado = sum((l.abonado for l in self.lineas), _CERO)
         return max(self.cargos - max(self.pagado - abonado, _CERO), _CERO)
+
+    @property
+    def cargados_por_pagar(self) -> Decimal:
+        """De los cargos por pagar, los que ya están en la deuda (cargados como Gasto)."""
+        return max(self.cargos_por_pagar - self.cargos_sin_registrar, _CERO)
 
     def linea(self, compra_id: int):
         return next((l for l in self.lineas if l.compra.CompraTarjetaId == compra_id), None)
@@ -6762,6 +6774,14 @@ def estado_cuenta_tarjeta(db: Session, familia_id: int, cuenta_id: int, hoy: Opt
         raise ServiceError("El estado de cuenta solo aplica a tarjetas de crédito.")
     periodo_tarjeta(cuenta, hoy)  # avisa si faltan los días de corte y de pago
     return estados_cuenta_tarjetas(db, [cuenta], hoy, compras=compras)[cuenta.CuentaId]
+
+
+CARGO_INTERESES, CARGO_MANEJO = "Intereses", "Cuota de manejo"
+
+
+def _texto_cargo(tipo: str, corte: date) -> str:
+    """Descripción del Gasto de un cargo del corte. Con ella se reconoce si ya se cargó: no se puede editar."""
+    return f"💳 {tipo} · corte {corte.strftime('%d/%m/%Y')}"
 
 
 def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[date] = None, *,
@@ -6784,11 +6804,22 @@ def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[d
             Transferencia.TransferenciaFecha > primera)):
         if t.TransferenciaFecha > periodos[t.CuentaDestinoId][2]:
             transferencias[t.CuentaDestinoId].append(t)
+    # En la misma consulta, los gastos de los cargos del corte: la marca CuentaUltimoCargoCorte no basta, porque el
+    # gasto pudo anularse o eliminarse después.
+    textos = {t.CuentaId: {_texto_cargo(tipo, t.CuentaUltimoCargoCorte): tipo for tipo in (CARGO_INTERESES, CARGO_MANEJO)}
+              for t in tarjetas if t.CuentaUltimoCargoCorte == periodos[t.CuentaId][0]}
+    buscados = and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID, Movimiento.MovimientoFecha > primera)
+    if textos:
+        buscados = or_(buscados, and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID,
+                                      Movimiento.MovimientoDescripcion.in_({x for d in textos.values() for x in d})))
     ingresos: dict[int, list[Movimiento]] = {i: [] for i in ids}
+    cargados: dict[int, set[str]] = {i: set() for i in ids}
     for m in db.scalars(select(Movimiento).where(
-            Movimiento.CuentaId.in_(ids), Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID,
-            Movimiento.MovimientoEstado == "A", Movimiento.MovimientoFecha > primera)):
-        if m.MovimientoFecha > periodos[m.CuentaId][2]:
+            Movimiento.CuentaId.in_(ids), Movimiento.MovimientoEstado == "A", buscados)):
+        if m.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID:
+            if tipo := textos.get(m.CuentaId, {}).get(m.MovimientoDescripcion):
+                cargados[m.CuentaId].add(tipo)
+        elif m.MovimientoFecha > periodos[m.CuentaId][2]:
             ingresos[m.CuentaId].append(m)
 
     # Pagos de cada tarjeta cuyas aplicaciones a compras cuentan como abonos.
@@ -6843,11 +6874,12 @@ def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[d
     return {t.CuentaId: _estado_tarjeta(
         t, periodos[t.CuentaId], por_tarjeta[t.CuentaId], abonos[t.CuentaId],
         sum((monto_destino_transferencia(x) for x in transferencias[t.CuentaId]), _CERO)
-        + sum((Decimal(m.MovimientoMonto) for m in ingresos[t.CuentaId]), _CERO)) for t in tarjetas}
+        + sum((Decimal(m.MovimientoMonto) for m in ingresos[t.CuentaId]), _CERO), cargados[t.CuentaId])
+        for t in tarjetas}
 
 
 def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: list, abonos: dict[int, Decimal],
-                    pagado: Decimal) -> EstadoTarjeta:
+                    pagado: Decimal, cargados: set[str]) -> EstadoTarjeta:
     """Calcula el estado de cuenta con lo que ya consultó `estados_cuenta_tarjetas`."""
     corte, fecha_pago, desde = periodo
     lineas = []
@@ -6874,7 +6906,7 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
         cuenta=cuenta, corte=corte, fecha_pago=fecha_pago, desde=desde, lineas=lineas,
         cuota_manejo=Decimal(cuenta.CuentaCuotaManejo or 0), pagado=pagado,
         deuda=Decimal(cuenta.CuentaCupoTotal or 0) - Decimal(cuenta.CuentaCupoDisponible or 0),
-        cargos_registrados=cuenta.CuentaUltimoCargoCorte == corte,
+        intereses_cargados=CARGO_INTERESES in cargados, manejo_cargado=CARGO_MANEJO in cargados,
         n_compras=len(compras), saldo_compras=sum((Decimal(c.CompraTarjetaSaldo or 0) for c in compras), _CERO),
     )
 
@@ -6882,18 +6914,19 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
 def registrar_cargos_tarjeta(db: Session, familia_id: int, cuenta_id: int, *, usuario_id: Optional[int] = None,
                              hoy: Optional[date] = None, confirmar: bool = True) -> list[Movimiento]:
     """Carga a la tarjeta, como Gasto, los intereses y la cuota de manejo del corte vigente (una sola vez
-    por corte): aumentan la deuda y consumen cupo."""
+    por corte; si uno se anuló o eliminó, solo ese): aumentan la deuda y consumen cupo."""
     estado = estado_cuenta_tarjeta(db, familia_id, cuenta_id, hoy)
     if estado.cargos_registrados:
         return []
     fecha = min(estado.corte, hoy or reloj.hoy())
     movs = []
     with (_transaccion(db) if confirmar else nullcontext()):
-        for monto, texto in ((estado.intereses, "Intereses"), (estado.cuota_manejo, "Cuota de manejo")):
-            if monto > 0:
+        for monto, tipo, cargado in ((estado.intereses, CARGO_INTERESES, estado.intereses_cargados),
+                                     (estado.cuota_manejo, CARGO_MANEJO, estado.manejo_cargado)):
+            if monto > 0 and not cargado:
                 movs.append(registrar_movimiento(
                     db, familia_id, cuenta_id, "Gasto", monto, fecha, usuario_id=usuario_id, confirmar=False,
-                    descripcion=f"💳 {texto} · corte {estado.corte.strftime('%d/%m/%Y')}"))
+                    descripcion=_texto_cargo(tipo, estado.corte)))
         estado.cuenta.CuentaUltimoCargoCorte = estado.corte
         db.flush()
     return movs
@@ -6914,7 +6947,7 @@ def cargos_cargados_tarjeta(db: Session, familia_id: int, cuenta_id: int) -> Dec
         estado = estado_cuenta_tarjeta(db, familia_id, cuenta_id)
     except ServiceError:
         return _CERO
-    return estado.cargos_por_pagar if estado.cargos_registrados else _CERO
+    return estado.cargados_por_pagar
 
 
 def recalcular_cupo_tarjeta(db: Session, familia_id: int, cuenta_id: int) -> Cuenta:
@@ -7059,7 +7092,7 @@ def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int,
         raise ServiceError(
             f"El pago ({_fmt_moneda(importe)}) supera la deuda registrada de '{estado.cuenta.CuentaNombre}' "
             f"({_fmt_moneda(estado.pago_total)}): hay compras cuyo saldo no está descontado del cupo disponible. "
-            "Usa 'Sincronizar deuda con las compras' o ajusta el cupo disponible de la tarjeta.")
+            "Usa 'Recalcular cupo' en Tarjetas o ajusta el cupo disponible de la tarjeta.")
     if modo == "total":
         plan, a_compras = None, None
     else:
