@@ -4209,6 +4209,17 @@ def _anotar_cuentas_ocultas(db: Session, familia_id: int, filas: list) -> list[i
     return list(ids)
 
 
+def _topes_presupuesto(db: Session, familia_id: int) -> set[tuple[int, int, int]]:
+    """(año, mes, SubCategoriaId) de los topes activos de la familia, consultados una vez por sesión."""
+    memoria, clave = _memoria(db), ("topes_presupuesto", familia_id)
+    if clave not in memoria:
+        memoria[clave] = {tuple(f) for f in db.execute(
+            select(Presupuesto.PresupuestoAnio, Presupuesto.PresupuestoMes, Presupuesto.SubCategoriaId)
+            .where(Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoEstado == "A",
+                   Presupuesto.SubCategoriaId.is_not(None)))}
+    return memoria[clave]
+
+
 def _filtro_movimientos(db: Session, familia_id: int):
     """Condición para los `Movimiento` que puede ver quien usa la app: todos los de las cuentas que ve y, de las
     privadas de otra persona, solo los gastos que cuentan en un presupuesto (subcategoría con tope en ese mes).
@@ -4220,10 +4231,7 @@ def _filtro_movimientos(db: Session, familia_id: int):
     if clave in memoria:
         return memoria[clave]
     subs_por_mes: dict[tuple[int, int], list[int]] = {}
-    for anio, mes, sub_id in db.execute(
-            select(Presupuesto.PresupuestoAnio, Presupuesto.PresupuestoMes, Presupuesto.SubCategoriaId)
-            .where(Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoEstado == "A",
-                   Presupuesto.SubCategoriaId.is_not(None))).all():
+    for anio, mes, sub_id in sorted(_topes_presupuesto(db, familia_id)):
         subs_por_mes.setdefault((anio, mes), []).append(sub_id)
     en_presupuesto = []
     for (anio, mes), subs in subs_por_mes.items():
@@ -5527,9 +5535,7 @@ def estado_presupuesto_movimientos(db: Session, familia_id: int, movimientos: It
     if not gastos:
         return {}
     dia = dia_inicio_mes(db, familia_id)
-    topes = set(db.execute(select(Presupuesto.PresupuestoAnio, Presupuesto.PresupuestoMes, Presupuesto.SubCategoriaId)
-                           .where(Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoEstado == "A",
-                                  Presupuesto.SubCategoriaId.is_not(None))).all())
+    topes = _topes_presupuesto(db, familia_id)
     resultado = {}
     for m in gastos:
         if not m.MovimientoAfectaPresupuesto:
@@ -6523,7 +6529,8 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
 
     El Gasto que genera una compra con tarjeta (`CompraTarjeta.MovimientoId`) no se lista aparte: la
     compra ya lo representa, así no aparece dos veces. Con `cuenta_id`, las transferencias se incluyen si la
-    cuenta es origen o destino. `limite` se aplica al resultado combinado.
+    cuenta es origen o destino. `limite` se aplica al resultado combinado. Las compras van sin su reparto entre
+    etiquetas (`distribucion`): la ventana de editar lo carga aparte.
     """
     from models import CompraTarjeta
 
@@ -6581,8 +6588,7 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
             select(CompraTarjeta)
             .options(joinedload(CompraTarjeta.cuenta).joinedload(Cuenta.moneda),
                      joinedload(CompraTarjeta.movimiento).joinedload(Movimiento.subcategoria)
-                     .joinedload(SubCategoria.categoria),
-                     selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
+                     .joinedload(SubCategoria.categoria))
             .where(CompraTarjeta.FamiliaId == familia_id)
             .order_by(CompraTarjeta.CompraTarjetaFecha.desc(), CompraTarjeta.CompraTarjetaId.desc())
             .execution_options(populate_existing=True)

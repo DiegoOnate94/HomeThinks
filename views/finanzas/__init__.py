@@ -1921,7 +1921,9 @@ def historial_transacciones(db) -> None:
         periodo = c[1].selectbox("Periodo", [None, *meses], key="fin_trx_periodo",
                                  format_func=lambda p: f"Últimas {MOV_RECIENTES}" if p is None
                                  else f"{MESES[p[1] - 1]} {p[0]}")
-        cuentas = svc.listar_cuentas(db, familia_id())
+        # También las inactivas: así ya se sabe qué cuentas están ocultas y listar_transacciones() no lo consulta.
+        cuentas = [x for x in svc.listar_cuentas(db, familia_id(), incluir_inactivas=True, con_bolsillos=False)
+                   if x.CuentaEstado == "A"]
         por_cta = {cta.CuentaId: cta for cta in cuentas}
         cuenta_id = c[2].selectbox("Cuenta", [None, *por_cta], key="fin_trx_cuenta",
                                    format_func=lambda i: "Todas" if i is None else svc.nombre_cuenta(por_cta[i]))
@@ -1930,6 +1932,8 @@ def historial_transacciones(db) -> None:
         if periodo and dia_inicio != 1:
             st.caption(f"{MESES[periodo[1] - 1]}: {rango_periodo(svc.periodo_mes(*periodo, dia_inicio))}")
         filtro = {"anio": periodo[0], "mes": periodo[1], "limite": None} if periodo else {"limite": MOV_RECIENTES}
+        if cuenta_id is not None and por_cta[cuenta_id].CuentaTipo != "TCR":
+            tipos = [x for x in tipos if x != "C"]  # solo las tarjetas tienen compras
         transacciones = svc.listar_transacciones(db, familia_id(), tipos=tipos, cuenta_id=cuenta_id,
                                                  incluir_inactivas=ver_inactivas, **filtro)
         if any(not svc.saldo_visible(x) for x in cuentas):
