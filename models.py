@@ -512,7 +512,8 @@ class CDT(Base):
 
     cuenta: Mapped[Optional["Cuenta"]] = relationship()
     moneda: Mapped["Moneda"] = relationship()
-    pagos: Mapped[List["CDTPago"]] = relationship(back_populates="cdt", cascade="all, delete-orphan")
+    pagos: Mapped[List["CDTPago"]] = relationship(back_populates="cdt", cascade="all, delete-orphan",
+                                                  order_by="CDTPago.CDTPagoId")
 
 
 class CDTPago(Base):

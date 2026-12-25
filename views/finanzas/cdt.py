@@ -324,7 +324,7 @@ def seccion_cerrados(cdts: list) -> None:
 # ---------------------------------------------------------------------------
 def _cuentas_cdt(db) -> list:
     """Cuentas de ahorro (no bolsillos) que ve quien usa la app: de ellas sale el capital del CDT."""
-    return [c for c in svc.listar_cuentas(db, familia_id(), tipo="AHO")
+    return [c for c in svc.listar_cuentas(db, familia_id(), tipo="AHO", con_bolsillos=False)
             if c.CuentaPadreId is None and svc.saldo_visible(c)]
 
 
@@ -396,7 +396,7 @@ def render(db) -> None:
     mostrar_flash()
     cdts = svc.listar_cdts(db, familia_id(), incluir_cerrados=True)
     activos = [c for c in cdts if c.CDTEstado == "A"]
-    if any(not svc.saldo_visible(c) for c in svc.listar_cuentas(db, familia_id(), tipo="AHO")):
+    if any(not svc.saldo_visible(c) for c in svc.listar_cuentas(db, familia_id(), tipo="AHO", con_bolsillos=False)):
         st.caption(":material/lock: No se muestran los CDT de las cuentas privadas de otra persona.")
     seccion_metricas(activos)
     pedida = None

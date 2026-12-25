@@ -8376,13 +8376,13 @@ def calcular_pagos_cdt(monto, tasa_ea, fecha_apertura, plazo_dias, periodicidad:
 
 
 def _get_cdt(db: Session, familia_id: int, cdt_id: int):
-    from models import CDT, CDTPago
+    from models import CDT
 
     cdt = db.scalars(
-        select(CDT).options(selectinload(CDT.pagos).selectinload(CDTPago.movimiento),
-                            selectinload(CDT.cuenta).selectinload(Cuenta.moneda), selectinload(CDT.moneda))
+        select(CDT).options(joinedload(CDT.pagos), joinedload(CDT.cuenta).joinedload(Cuenta.moneda),
+                            joinedload(CDT.cuenta).joinedload(Cuenta.padre), joinedload(CDT.moneda))
         .where(CDT.CDTId == cdt_id, CDT.FamiliaId == familia_id)
-    ).first()
+    ).unique().first()
     if cdt is None:
         raise ServiceError("El CDT no existe.")
     if cdt.cuenta is not None:
@@ -8396,13 +8396,14 @@ def obtener_cdt(db: Session, familia_id: int, cdt_id: int):
 
 def listar_cdts(db: Session, familia_id: int, incluir_cerrados: bool = False, *, con_pagos: bool = True) -> list:
     """CDT de la familia (activos primero, por fecha de vencimiento) con pagos, cuenta y moneda cargados.
-    No incluye los de cuentas privadas de otra persona. `con_pagos=False` ahorra la consulta de los pagos: solo si
-    no se van a usar."""
-    from models import CDT, CDTPago
+    No incluye los de cuentas privadas de otra persona. `con_pagos=False` no trae los pagos: solo si no se van a
+    usar."""
+    from models import CDT
 
     q = (
         select(CDT)
-        .options(*([selectinload(CDT.pagos).joinedload(CDTPago.movimiento)] if con_pagos else []),
+        # Los pagos son pocos por CDT: van en la misma consulta (exige unique()).
+        .options(*([joinedload(CDT.pagos)] if con_pagos else []),
                  joinedload(CDT.cuenta).joinedload(Cuenta.moneda),
                  joinedload(CDT.cuenta).joinedload(Cuenta.padre), joinedload(CDT.moneda))
         .where(CDT.FamiliaId == familia_id)
@@ -8411,7 +8412,7 @@ def listar_cdts(db: Session, familia_id: int, incluir_cerrados: bool = False, *,
     )
     if not incluir_cerrados:
         q = q.where(CDT.CDTEstado == "A")
-    return [c for c in db.scalars(q) if c.cuenta is None or saldo_visible(c.cuenta)]
+    return [c for c in db.scalars(q).unique() if c.cuenta is None or saldo_visible(c.cuenta)]
 
 
 def pagos_cdt_ordenados(cdt) -> list:
