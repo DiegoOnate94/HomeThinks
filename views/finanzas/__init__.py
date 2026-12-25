@@ -1449,9 +1449,7 @@ def panel_etiquetas(db, rubros: set[str] = frozenset()) -> None:
     """Catálogo de etiquetas del reparto de compras con tarjeta, con opción de eliminarlas.
 
     No lista los rubros de las categorías (misma tabla) salvo que también se usen en compras."""
-    uso = svc.uso_etiquetas(db, familia_id())
-    etiquetas = [e for e in svc.listar_etiquetas(db, familia_id())
-                 if e.EtiquetaNombre not in rubros or uso.get(e.EtiquetaId)]
+    etiquetas = [(e, n) for e, n in svc.etiquetas_con_uso(db, familia_id()) if e.EtiquetaNombre not in rubros or n]
     with st.container(border=True):
         st.markdown("#### :material/sell: Etiquetas de compras")
         st.caption("Reparten una compra con tarjeta entre personas o bolsillos (Alex, Diego…). Las categorías "
@@ -1459,8 +1457,7 @@ def panel_etiquetas(db, rubros: set[str] = frozenset()) -> None:
         if not etiquetas:
             st.caption("Aún no hay etiquetas. Se crean al escribirlas en el reparto de una compra.")
             return
-        for e in etiquetas:
-            n = uso.get(e.EtiquetaId, 0)
+        for e, n in etiquetas:
             with st.container(key=f"etq_row_{e.EtiquetaId}"):
                 c = st.columns([4, 1], vertical_alignment="center")
             c[0].markdown(f"**{escape(e.EtiquetaNombre)}** <small>· {plural(n, 'compra')}</small>", unsafe_allow_html=True)
@@ -1785,9 +1782,9 @@ def render_categorias(db) -> None:
 def seccion_categorias(db) -> None:
     categorias = svc.listar_categorias(db, familia_id())
     etiquetas = _rubros(categorias)
-    por_pasillo = svc.pasillos_presupuesto(db, familia_id())
+    por_pasillo = svc.pasillos_con_subcategoria(db, familia_id())
     pasillos = svc.pasillos_por_subcategoria(por_pasillo)
-    libres = [p for p, sub in por_pasillo if sub is None]
+    libres = [p for p, sub_id in por_pasillo if sub_id is None]
     if libres:
         st.caption(":material/signpost: Pasillos sin categoría del presupuesto (su gasto va a la subcategoría elegida al "
                    f"cerrar la compra): {', '.join(libres)}. Asígnala en Artículos y Despensa › Pasillos.")

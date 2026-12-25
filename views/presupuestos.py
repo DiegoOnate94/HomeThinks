@@ -275,7 +275,7 @@ def render(db) -> None:
                            "Solo cuentan gastos activos; las transferencias no suman.")
                 etiqueta_actual = object()
                 editar = None
-                pasillos = svc.pasillos_de_subcategorias(db, familia_id())
+                pasillos = svc.pasillos_por_subcategoria(svc.pasillos_con_subcategoria(db, familia_id()))
                 for e in ejecucion:  # ya viene ordenada por etiqueta
                     if e.etiqueta_nombre != etiqueta_actual:
                         etiqueta_actual = e.etiqueta_nombre

@@ -5115,16 +5115,17 @@ def listar_categorias(db: Session, familia_id: int, tipo=None, incluir_inactivas
     """Categorías con sus subcategorías y etiqueta cargadas; `tipo` = "Ingreso" / "Gasto" / None (todas)."""
     q = (
         select(Categoria)
-        .options(selectinload(Categoria.subcategorias), joinedload(Categoria.etiqueta))
+        # joinedload también para las subcategorías: son pocas y así van en la misma consulta (exige unique()).
+        .options(joinedload(Categoria.subcategorias), joinedload(Categoria.etiqueta))
         .where(Categoria.FamiliaId == familia_id)
-        .order_by(Categoria.TipoMovimientoId, func.lower(Categoria.CategoriaNombre))
+        .order_by(Categoria.TipoMovimientoId, func.lower(Categoria.CategoriaNombre), Categoria.CategoriaId)
         .execution_options(populate_existing=True)
     )
     if not incluir_inactivas:
         q = q.where(Categoria.CategoriaEstado == "A")
     if tipo is not None:
         q = q.where(Categoria.TipoMovimientoId == _tipo_movimiento(tipo))
-    return list(db.scalars(q))
+    return list(db.scalars(q).unique())
 
 
 def subcategorias_activas(categoria: Categoria) -> list[SubCategoria]:
@@ -5292,8 +5293,8 @@ def pasillos_presupuesto(db: Session, familia_id: int) -> list[tuple[str, Option
     return [(p, mapa.get(clave_pasillo(p))) for p in listar_pasillos(db, familia_id)]
 
 
-def pasillos_de_subcategorias(db: Session, familia_id: int) -> dict[int, list[str]]:
-    """`pasillos_por_subcategoria(pasillos_presupuesto(...))` en una sola consulta, sin cargar las subcategorías."""
+def pasillos_con_subcategoria(db: Session, familia_id: int) -> list[tuple[str, Optional[int]]]:
+    """`pasillos_presupuesto()` en una sola consulta, con el SubCategoriaId en vez de la subcategoría."""
     filas = db.execute(union_all(
         select(PasilloSubCategoria.PasilloNombre.label("pasillo"), PasilloSubCategoria.SubCategoriaId.label("sub_id"))
         .join(SubCategoria, SubCategoria.SubCategoriaId == PasilloSubCategoria.SubCategoriaId)
@@ -5305,19 +5306,15 @@ def pasillos_de_subcategorias(db: Session, familia_id: int) -> dict[int, list[st
         .where(Articulo.FamiliaId == familia_id, Articulo.ArticuloPasillo.is_not(None)).distinct(),
     ).order_by("pasillo")).all()
     mapa = {clave_pasillo(pasillo): sub_id for pasillo, sub_id in filas if sub_id is not None}
-    res: dict[int, list[str]] = {}
-    for pasillo, sub_id in filas:
-        if sub_id is None and (destino := mapa.get(clave_pasillo(pasillo))) is not None:
-            res.setdefault(destino, []).append(pasillo)
-    return res
+    return [(pasillo, mapa.get(clave_pasillo(pasillo))) for pasillo, sub_id in filas if sub_id is None]
 
 
-def pasillos_por_subcategoria(pasillos: list[tuple[str, Optional[SubCategoria]]]) -> dict[int, list[str]]:
-    """{SubCategoriaId: [pasillos asociados]} a partir de `pasillos_presupuesto()`."""
+def pasillos_por_subcategoria(pasillos: list[tuple[str, Optional[int]]]) -> dict[int, list[str]]:
+    """{SubCategoriaId: [pasillos asociados]} a partir de `pasillos_con_subcategoria()`."""
     res: dict[int, list[str]] = {}
-    for pasillo, sub in pasillos:
-        if sub is not None:
-            res.setdefault(sub.SubCategoriaId, []).append(pasillo)
+    for pasillo, sub_id in pasillos:
+        if sub_id is not None:
+            res.setdefault(sub_id, []).append(pasillo)
     return res
 
 
@@ -6182,15 +6179,21 @@ def texto_distribucion(compra) -> str:
     return " · ".join(partes)
 
 
-def uso_etiquetas(db: Session, familia_id: int) -> dict[int, int]:
-    """{EtiquetaId: número de compras con tarjeta activas que la usan en su reparto}."""
+def etiquetas_con_uso(db: Session, familia_id: int) -> list[tuple[Etiqueta, int]]:
+    """`listar_etiquetas` con el número de compras con tarjeta activas que usan cada una en su reparto."""
     from models import CompraTarjeta
 
-    return dict(db.execute(
-        select(CompraTarjetaEtiqueta.EtiquetaId, func.count())
+    uso = (
+        select(CompraTarjetaEtiqueta.EtiquetaId, func.count().label("compras"))
         .join(CompraTarjeta, CompraTarjeta.CompraTarjetaId == CompraTarjetaEtiqueta.CompraTarjetaId)
         .where(CompraTarjeta.FamiliaId == familia_id, CompraTarjeta.CompraTarjetaEstado == "A")
-        .group_by(CompraTarjetaEtiqueta.EtiquetaId)).all())
+        .group_by(CompraTarjetaEtiqueta.EtiquetaId)
+        .subquery()
+    )
+    return [(e, n) for e, n in db.execute(
+        select(Etiqueta, func.coalesce(uso.c.compras, 0)).outerjoin(uso, uso.c.EtiquetaId == Etiqueta.EtiquetaId)
+        .where(Etiqueta.FamiliaId == familia_id, Etiqueta.EtiquetaEstado == "A")
+        .order_by(func.lower(Etiqueta.EtiquetaNombre)))]
 
 
 def eliminar_etiqueta(db: Session, familia_id: int, etiqueta_id: int, *, quitar_de_compras: bool = False) -> bool:
