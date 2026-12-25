@@ -251,8 +251,8 @@ SIN_SUBCATEGORIA = "Sin categoría (la que elijas al cerrar)"
 @st.dialog("Pasillos y presupuesto", width="medium", position="right", icon=":material/signpost:")
 def ventana_pasillos() -> None:
     with st.container(key="art_drawer_pasillos"), SessionLocal() as db:
-        form_pasillos(svc.pasillos_presupuesto(db, familia_id()),
-                      svc.listar_subcategorias(db, familia_id(), "Gasto"))
+        subcategorias, mapa = svc.subcategorias_y_pasillos(db, familia_id())
+        form_pasillos(svc.pasillos_presupuesto(db, familia_id(), mapa), subcategorias)
 
 
 def form_pasillos(pasillos: list, subcategorias: list) -> None:
@@ -312,7 +312,10 @@ def form_nuevo_articulo(pasillos: list[str]) -> None:
 
 
 def render(db) -> None:
-    pasillos = svc.listar_pasillos(db, familia_id())
+    # Una sola consulta para toda la página: con los inactivos, porque sus pasillos también se ofrecen.
+    con_inactivos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)
+    pasillos = svc.pasillos_de_articulos(con_inactivos)
+    todos = [v for v in con_inactivos if v.articulo.ArticuloEstado == "A"]
     encabezado_articulos(pasillos)
     mostrar_flash()
 
@@ -339,14 +342,9 @@ def render(db) -> None:
     filtro = None if sel == TODOS_PASILLOS else ("" if sel == SIN_PASILLO else sel)
 
     orden, desc = st.session_state["art_orden"]
-    todos = svc.listar_articulos(db, familia_id())
-    if filtro is None and sel_frec == TODAS_FREC and not (solo_bajo or solo_inv or busqueda.strip()):
-        articulos = svc.ordenar_articulos(todos, orden, desc)  # sin filtros: no hace falta otra consulta
-    else:
-        articulos = svc.listar_articulos(db, familia_id(), pasillo=filtro, solo_bajo_stock=solo_bajo,
-                                         solo_con_inventario=solo_inv,
-                                         frecuencia=None if sel_frec == TODAS_FREC else sel_frec,
-                                         orden=orden, descendente=desc, nombre=busqueda)
+    articulos = svc.ordenar_articulos(
+        svc.filtrar_articulos(todos, pasillo=filtro, solo_bajo_stock=solo_bajo, solo_con_inventario=solo_inv,
+                              frecuencia=None if sel_frec == TODAS_FREC else sel_frec, nombre=busqueda), orden, desc)
     bajos = [v for v in todos if v.bajo_stock]
     if bajos:
         st.warning(
@@ -413,12 +411,14 @@ def ventana_editar_articulo(articulo_id: int) -> None:
     """Ventana corrediza de "Editar" (como "Nuevo artículo"): editar, agregar a una lista de compras o eliminar.
     Consulta con su propia sesión: la ventana se vuelve a ejecutar sola al cambiar sus campos."""
     with st.container(key="art_drawer_editar"), SessionLocal() as db:
-        v = next((x for x in svc.listar_articulos(db, familia_id()) if x.articulo.ArticuloId == articulo_id), None)
+        articulos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)  # también da los pasillos
+        v = next((x for x in articulos if x.articulo.ArticuloId == articulo_id and x.articulo.ArticuloEstado == "A"),
+                 None)
         if v is None:
             st.info("Este artículo ya no existe. Cierra la ventana para actualizar la lista.")
             return
         panel_acciones_articulo(v, svc.listar_listas_compra(db, familia_id(), estado="P"),
-                                svc.listar_pasillos(db, familia_id()))
+                                svc.pasillos_de_articulos(articulos))
 
 
 def panel_acciones_articulo(v, pendientes: list, pasillos: list[str]) -> None:

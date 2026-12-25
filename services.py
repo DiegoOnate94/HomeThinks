@@ -1393,6 +1393,29 @@ def ordenar_articulos(vistas: list[ArticuloVista], orden: str = "nombre",
     return sorted(con_valor, key=lambda v: clave(v.articulo), reverse=descendente) + sin_valor
 
 
+def filtrar_articulos(vistas: list[ArticuloVista], *, pasillo: Optional[str] = None, solo_bajo_stock: bool = False,
+                      solo_con_inventario: bool = False, frecuencia: Optional[str] = None,
+                      nombre: Optional[str] = None) -> list[ArticuloVista]:
+    """Los mismos filtros de `listar_articulos` sobre una lista ya cargada (sin consultar la BD)."""
+    texto = (nombre or "").strip().casefold()
+
+    def pasa(v: ArticuloVista) -> bool:
+        a = v.articulo
+        return ((pasillo is None or a.ArticuloPasillo == (pasillo or None))
+                and (frecuencia is None or a.ArticuloFrecuenciaCompra == (frecuencia or None))
+                and (not solo_bajo_stock or v.bajo_stock)
+                and (not solo_con_inventario or bool(a.ArticuloManejaInventario))
+                and texto in a.ArticuloNombre.casefold())
+
+    return [v for v in vistas if pasa(v)]
+
+
+def pasillos_de_articulos(vistas: list[ArticuloVista]) -> list[str]:
+    """`listar_pasillos` a partir de `listar_articulos(incluir_inactivos=True)`, sin consultar la BD."""
+    return sorted({v.articulo.ArticuloPasillo for v in vistas if v.articulo.ArticuloPasillo is not None},
+                  key=clave_alfabetica)
+
+
 def listar_pasillos(db: Session, familia_id: int) -> list[str]:
     return list(
         db.scalars(
@@ -5285,10 +5308,11 @@ def subcategorias_y_pasillos(db: Session, familia_id: int) -> tuple[list[SubCate
             {clave_pasillo(pasillo): sub for sub, pasillo in filas if pasillo is not None})
 
 
-def pasillos_presupuesto(db: Session, familia_id: int) -> list[tuple[str, Optional[SubCategoria]]]:
+def pasillos_presupuesto(db: Session, familia_id: int,
+                         mapa: Optional[dict[str, SubCategoria]] = None) -> list[tuple[str, Optional[SubCategoria]]]:
     """Cada pasillo de los artículos con la subcategoría del presupuesto a la que se carga (None = sin
-    asociar), en orden alfabético."""
-    mapa = mapa_pasillos(db, familia_id)
+    asociar), en orden alfabético. `mapa`: el de `subcategorias_y_pasillos`, si ya se consultó."""
+    mapa = mapa_pasillos(db, familia_id) if mapa is None else mapa
     return [(p, mapa.get(clave_pasillo(p))) for p in listar_pasillos(db, familia_id)]
 
 
