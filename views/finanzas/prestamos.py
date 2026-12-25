@@ -515,7 +515,8 @@ def panel_tipo(todos: list, tipo: str):
 # ---------------------------------------------------------------------------
 def _cuentas(db) -> list:
     """Cuentas de ahorro que ve quien usa la app (las privadas de otra persona no se ofrecen)."""
-    return [c for c in svc.listar_cuentas(db, familia_id(), tipo="AHO") if svc.saldo_visible(c)]
+    return [c for c in svc.listar_cuentas(db, familia_id(), tipo="AHO", con_bolsillos=False)
+            if svc.saldo_visible(c)]
 
 
 def ventana_nuevo(tipo: str) -> None:
@@ -578,8 +579,7 @@ def encabezado() -> None:
 def render(db) -> None:
     encabezado()
     mostrar_flash()
-    todas = svc.listar_cuentas(db, familia_id(), tipo="AHO")
-    if len([c for c in todas if svc.saldo_visible(c)]) < len(todas):
+    if any(not svc.saldo_visible(c) for c in svc.listar_cuentas(db, familia_id(), tipo="AHO", con_bolsillos=False)):
         st.caption(":material/lock: No se muestran los préstamos de las cuentas privadas de otra persona.")
     prestamos = svc.listar_prestamos(db, familia_id(), incluir_cerrados=True, tipo=None)
     tab_me_deben, tab_debo = st.tabs([":material/call_made: Me deben", ":material/call_received: Debo"])

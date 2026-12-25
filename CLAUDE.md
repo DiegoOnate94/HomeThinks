@@ -18,7 +18,7 @@
   - Presupuestos usa `ejecucion_y_sin_presupuesto()` (topes y gasto fuera del presupuesto unidos con `union_all`: las dos consultas deben tener las mismas columnas) y `pasillos_con_subcategoria()` (pasillos y su `SubCategoriaId` juntos). `_en_cuenta_visible()` descarta las cuentas privadas de otra persona dentro de la misma consulta; sirve ahí porque lo que está fuera del presupuesto nunca se ve de esas cuentas.
   - Categorías usa `listar_categorias()` (con las subcategorías en la misma consulta), `pasillos_con_subcategoria()` y `etiquetas_con_uso()` (etiquetas con el número de compras de cada una).
   - Recurrentes no pide las cuentas en la página (cada recurrente trae la suya en `recurrentes_visibles()`); solo sus ventanas usan `listar_cuentas(con_bolsillos=False)`.
-  - Créditos pide `listar_cuentas(con_bolsillos=False)` en la página (aviso de cuentas privadas) y en sus ventanas, salvo «Extracto» y «Seguros», que no usan las cuentas.
+  - Créditos y Préstamos piden `listar_cuentas(con_bolsillos=False)` en la página (aviso de cuentas privadas) y en sus ventanas; en Créditos, «Extracto» y «Seguros» no usan las cuentas.
   - Si la página ya tiene la lista, derivar de ella: `cuenta_principal(cuentas)`, `subcategoria_despensa(subcategorias)`, `listar_por_comprar(activos=)`, `pasillos_por_subcategoria(pasillos_con_subcategoria(...))`, `listar_prestamos(tipo=None)` (ambos tipos).
   - Una lista que carga la cuenta de cada registro (CDT, créditos…) con `populate_existing` deja esa cuenta sin sus bolsillos cargados: consultarla antes que `listar_cuentas()` si luego se muestran los bolsillos.
 - `services.py`: Toda la lógica de negocio, validaciones y transacciones recibiendo `db: Session`.

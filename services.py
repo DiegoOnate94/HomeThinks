@@ -9156,7 +9156,7 @@ def describir_prestamo(prestamo) -> str:
 def _opciones_prestamo():
     from models import Prestamo, PrestamoAbono
 
-    return (selectinload(Prestamo.abonos).joinedload(PrestamoAbono.cuenta),
+    return (selectinload(Prestamo.abonos).joinedload(PrestamoAbono.cuenta).joinedload(Cuenta.padre),
             selectinload(Prestamo.abonos).joinedload(PrestamoAbono.movimiento),
             joinedload(Prestamo.cuenta).joinedload(Cuenta.moneda),
             joinedload(Prestamo.cuenta).joinedload(Cuenta.padre),
