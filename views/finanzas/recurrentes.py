@@ -113,7 +113,7 @@ def form_registrar(o, cuentas: list, etiquetas: list[str]) -> None:
                  ok=f"'{rec.MovimientoRecurrenteDescripcion}' del {o.fecha.strftime('%d/%m/%Y')} registrado.")
 
 
-def seccion_pendientes(pendientes: list, cuentas: list) -> None:
+def seccion_pendientes(pendientes: list) -> None:
     with st.container(border=True):
         with st.container(key="rcr_cab_pend"):
             c = st.columns([3, 1], vertical_alignment="center")
@@ -318,7 +318,7 @@ def tabla_recurrentes(recurrentes: list):
     return recurrentes[sel[0]] if sel and sel[0] < len(recurrentes) else None
 
 
-def panel_acciones(db, rec, cuentas: list) -> None:
+def panel_acciones(db, rec) -> None:
     if rec is None:
         st.caption("Selecciona un recurrente de la tabla para editarlo, pausarlo, eliminarlo o ver su historial.")
         return
@@ -369,7 +369,7 @@ def panel_acciones(db, rec, cuentas: list) -> None:
 @st.dialog("Nuevo movimiento recurrente", width="medium", position="right", icon=":material/add:")
 def ventana_nuevo() -> None:
     with st.container(key="rcr_drawer_nuevo"), SessionLocal() as db:
-        form_nuevo(db, svc.listar_cuentas(db, familia_id()))
+        form_nuevo(db, svc.listar_cuentas(db, familia_id(), con_bolsillos=False))
 
 
 def _recurrente_en_ventana(db, recurrente_id: int):
@@ -391,7 +391,7 @@ def _contenido_editar(recurrente_id: int) -> None:
         if rec is None:
             return
         k = f"rec_edit_{rec.MovimientoRecurrenteId}"
-        v = campos_recurrente(db, svc.listar_cuentas(db, familia_id()), k, rec)
+        v = campos_recurrente(db, svc.listar_cuentas(db, familia_id(), con_bolsillos=False), k, rec)
         st.caption("Los movimientos ya registrados no cambian.")
         if st.button("Guardar cambios", type="primary", disabled=v["monto"] <= 0, key=f"{k}_ok"):
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
@@ -410,7 +410,7 @@ def ventana_registrar(recurrente_id: int, fecha: date) -> None:
         if o is None:
             st.info("Esta fecha ya no está pendiente. Cierra la ventana para actualizar la página.")
             return
-        form_registrar(o, svc.listar_cuentas(db, familia_id()),
+        form_registrar(o, svc.listar_cuentas(db, familia_id(), con_bolsillos=False),
                        [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())])
 
 
@@ -432,9 +432,8 @@ def render(db) -> None:
     mostrar_flash()
     recurrentes = svc.recurrentes_visibles(db, familia_id())
     pendientes = svc.pendientes_recurrentes(recurrentes)
-    cuentas = svc.listar_cuentas(db, familia_id())
     seccion_metricas(recurrentes, pendientes)
-    seccion_pendientes(pendientes, cuentas)
+    seccion_pendientes(pendientes)
     seccion_proximos(recurrentes)
     if not recurrentes:
         with st.container(border=True):
@@ -443,4 +442,4 @@ def render(db) -> None:
         with st.container(border=True):
             with st.container(key="rcr_cab_mis"):
                 st.markdown("#### :material/event_repeat: Mis recurrentes")
-            panel_acciones(db, tabla_recurrentes(recurrentes), cuentas)
+            panel_acciones(db, tabla_recurrentes(recurrentes))

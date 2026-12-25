@@ -4269,9 +4269,8 @@ def recurrentes_visibles(db: Session, familia_id: int) -> list[MovimientoRecurre
     if all(saldo_visible(r.cuenta) for r in recs):
         return recs
     periodo = periodo_de_fecha(reloj.hoy(), dia_inicio_mes(db, familia_id))
-    subs = set(db.scalars(select(Presupuesto.SubCategoriaId).where(
-        Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoEstado == "A",
-        Presupuesto.PresupuestoAnio == periodo.anio, Presupuesto.PresupuestoMes == periodo.mes)))
+    subs = {sub_id for anio, mes, sub_id in _topes_presupuesto(db, familia_id)
+            if (anio, mes) == (periodo.anio, periodo.mes)}
     return [r for r in recs if saldo_visible(r.cuenta)
             or (r.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID and r.SubCategoriaId is not None
                 and r.SubCategoriaId in subs)]
@@ -9075,7 +9074,7 @@ def eliminar_recurrente(db: Session, familia_id: int, recurrente_id: int) -> boo
 
 def ultimos_movimientos_recurrente(db: Session, familia_id: int, recurrente_id: int, limite: int = 12) -> list[Movimiento]:
     return list(db.scalars(
-        select(Movimiento).options(selectinload(Movimiento.cuenta).selectinload(Cuenta.moneda))
+        select(Movimiento).options(joinedload(Movimiento.cuenta).joinedload(Cuenta.moneda))
         .where(Movimiento.FamiliaId == familia_id, Movimiento.MovimientoRecurrenteId == recurrente_id,
                _filtro_movimientos(db, familia_id))
         .order_by(Movimiento.MovimientoFecha.desc(), Movimiento.MovimientoId.desc()).limit(limite)))
