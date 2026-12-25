@@ -1,6 +1,8 @@
 """Configuración del motor SQLAlchemy, sesión y semilla inicial de HomeThinks."""
 import os
+import sys
 from pathlib import Path
+from types import ModuleType
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -10,6 +12,10 @@ DB_PATH = Path(__file__).resolve().parent / "homethinks.db"
 # Streamlit Community Cloud, desde Settings › Secrets; ahí el disco es temporal y homethinks.db vuelve a la copia de
 # GitHub en cada reinicio). Sin la variable, la app usa homethinks.db.
 VARIABLE_DB_URL = "HOMETHINKS_DB_URL"
+# Conexiones con una base externa: pocas, porque su servidor admite un número limitado entre todos los que la usan.
+# Hasta 5 a la vez (3 quedan abiertas), y 10 s para conseguir una libre o conectarse antes de avisar.
+OPCIONES_EXTERNA = dict(pool_size=3, max_overflow=2, pool_timeout=10, pool_recycle=300, pool_pre_ping=True,
+                        connect_args={"connect_timeout": 10})
 
 
 def url_base_datos(url: str | None = None) -> str:
@@ -29,12 +35,29 @@ def crear_motor(url: str):
         return create_engine(url, connect_args={"check_same_thread": False}, echo=False)
     # pool_pre_ping / pool_recycle: los servidores en la nube cierran las conexiones inactivas.
     # hide_parameters: un error de la BD no escribe los datos del hogar en los registros de la nube.
-    return create_engine(url, pool_pre_ping=True, pool_recycle=300, hide_parameters=True, echo=False)
+    return create_engine(url, **OPCIONES_EXTERNA, hide_parameters=True, echo=False)
+
+
+def _motor_del_proceso(url: str):
+    """El motor de la app. Al publicar una versión nueva, Streamlit vuelve a importar este módulo sin reiniciar el
+    proceso, y el motor anterior seguiría vivo con sus conexiones abiertas (lo retienen los `event.listens_for` de
+    services.py) hasta agotar las del servidor. Por eso se anota en un módulo propio, que Streamlit no descarta:
+    con una base externa se reutiliza el mismo motor; si cambió la dirección o las opciones, y siempre con SQLite
+    (el archivo pudo ser reemplazado), se cierran las conexiones del anterior."""
+    registro = sys.modules.setdefault("_homethinks_motor", ModuleType("_homethinks_motor"))
+    clave = (url, repr(OPCIONES_EXTERNA))
+    anterior = getattr(registro, "motor", None)
+    if anterior is not None:
+        if registro.clave == clave and not url.startswith("sqlite"):
+            return anterior
+        anterior.dispose()
+    registro.motor, registro.clave = crear_motor(url), clave
+    return registro.motor
 
 
 DATABASE_URL = url_base_datos()
 ES_SQLITE = DATABASE_URL.startswith("sqlite")
-engine = crear_motor(DATABASE_URL)
+engine = _motor_del_proceso(DATABASE_URL)
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 

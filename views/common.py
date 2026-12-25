@@ -7,6 +7,7 @@ from decimal import Decimal
 from html import escape
 
 import streamlit as st
+from sqlalchemy.exc import OperationalError, TimeoutError as SinConexionLibre
 from streamlit.logger import get_logger
 
 import reloj
@@ -211,6 +212,26 @@ def seccion_segura(nombre: str, db=None):
             f"<span>Recarga la página. Si se repite, avisa al administrador con el código "
             f"<code>{ref}</code>.</span></div></div>",
             unsafe_allow_html=True)
+
+
+@contextmanager
+def aviso_sin_conexion():
+    """Si la base de datos no responde al abrir la página, muestra un aviso con «Reintentar» y no dibuja nada más.
+    La causa va a la consola del servidor con el código de referencia."""
+    try:
+        yield
+    except (OperationalError, SinConexionLibre):
+        ref = secrets.token_hex(3).upper()
+        _log.exception("Sin conexión con la base de datos (ref. %s)", ref)
+        with st.container(border=True):
+            st.markdown(
+                f"<div class='ht-error-card' role='alert'>{icono_html('cloud_off')}"
+                f"<div><strong>No se pudo conectar con la base de datos.</strong>"
+                f"<span>Espera un momento y reintenta. Si continúa, avisa al "
+                f"administrador con el código <code>{ref}</code>.</span></div></div>",
+                unsafe_allow_html=True)
+            st.button("Reintentar", type="primary", icon=":material/refresh:", key="ht_reintentar")
+        st.stop()
 
 
 def flash(msg: str, tipo: str = "success", toast: str | None = None) -> None:

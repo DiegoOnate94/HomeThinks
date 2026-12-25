@@ -10,7 +10,7 @@ import services as svc
 import styles
 from database import SessionLocal, init_db, revisar_archivo_db
 from views import acceso, calendario, compras, despensa, finanzas, hogar, inicio, menu, presupuestos, recetario, usuarios
-from views.common import (cambiar_familia, cerrar_sesion, familia_id, navegar, plural, seccion_segura,
+from views.common import (aviso_sin_conexion, cambiar_familia, cerrar_sesion, familia_id, navegar, plural, seccion_segura,
                           sesion_activa, usuario_id, zona_activa)
 from views.finanzas import cdt, creditos, prestamos, recurrentes
 
@@ -24,7 +24,8 @@ def _arranque() -> bool:
     return True
 
 
-_arranque()
+with aviso_sin_conexion():
+    _arranque()
 revisar_archivo_db()  # tras publicar una base nueva en la nube, no seguir usando conexiones al archivo anterior
 reloj.definir_zona_activa(zona_activa)  # reloj.hoy() y reloj.ahora() dan la hora de la familia de esta sesión
 svc.definir_sesion_activa(sesion_activa)  # services.py exige el rol de esta sesión en cada escritura
@@ -131,11 +132,12 @@ def _elegir_familia() -> None:
 # red (comprobar la conexión, abrir la transacción y cerrarla), y lo ya consultado se reutiliza (svc._memoria).
 with SessionLocal() as db:
     # Sin sesión vigente y una familia activa no se dibuja nada más.
-    familias = acceso.validar(db)
-    invitacion = acceso.invitacion_abierta(db)
-    if not familias or invitacion:
-        acceso.render(db, invitacion)
-        st.stop()
+    with aviso_sin_conexion():
+        familias = acceso.validar(db)
+        invitacion = acceso.invitacion_abierta(db)
+        if not familias or invitacion:
+            acceso.render(db, invitacion)
+            st.stop()
 
     _recurrentes_automaticos()
     if svc.es_admin_app(db, usuario_id()):
