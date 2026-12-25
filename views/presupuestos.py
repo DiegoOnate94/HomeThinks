@@ -176,9 +176,8 @@ def encabezado(anio: int, mes: int) -> None:
         ventana_copiar(anio, mes)
 
 
-def gasto_fuera(db, anio: int, mes: int) -> None:
+def gasto_fuera(fuera: list) -> None:
     """Gastos del mes que no suman a ningún tope: así el Ejecutado cuadra con los gastos del Dashboard."""
-    fuera = svc.gasto_sin_presupuesto(db, familia_id(), anio, mes)
     if not fuera:
         return
     total = sum(num(g.total) for g in fuera)
@@ -262,21 +261,21 @@ def render(db) -> None:
     encabezado(*preparar_periodo(db))
     mostrar_flash()
     anio, mes = selector_periodo(db)
-    ejecucion = svc.obtener_ejecucion_presupuesto(db, familia_id(), anio, mes)
+    ejecucion, fuera = svc.ejecucion_y_sin_presupuesto(db, familia_id(), anio, mes)
     # Con key: si no caben lado a lado, la columna derecha baja debajo de la izquierda (ver styles.py).
     with st.container(key="pre_cols"):
         izq, der = st.columns([3, 2])
     with izq:
         if ejecucion:
             resumen(ejecucion)
-            gasto_fuera(db, anio, mes)
+            gasto_fuera(fuera)
             with st.container(border=True):
                 st.markdown("#### :material/trending_up: Ejecución por rubro")
                 st.caption(f":green[:material/check_circle:] bajo {UMBRAL_ALERTA} % · :orange[:material/warning:] desde {UMBRAL_ALERTA} % · :red[:material/error:] más de 100 %. "
                            "Solo cuentan gastos activos; las transferencias no suman.")
                 etiqueta_actual = object()
                 editar = None
-                pasillos = svc.pasillos_por_subcategoria(svc.pasillos_presupuesto(db, familia_id()))
+                pasillos = svc.pasillos_de_subcategorias(db, familia_id())
                 for e in ejecucion:  # ya viene ordenada por etiqueta
                     if e.etiqueta_nombre != etiqueta_actual:
                         etiqueta_actual = e.etiqueta_nombre
@@ -289,7 +288,7 @@ def render(db) -> None:
             with st.container(border=True):
                 st.info(f"No hay presupuesto definido para {MESES[mes - 1]} {anio}. Usa «Definir presupuesto» o "
                         "«Copiar mes anterior», arriba.")
-            gasto_fuera(db, anio, mes)
+            gasto_fuera(fuera)
     with der:
         if ejecucion:
             resumen_etiquetas(ejecucion)

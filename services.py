@@ -24,8 +24,9 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from sqlalchemy import and_, case, event, false, func, inspect as sa_inspect, or_, select, true, update
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import (Integer, and_, case, cast, event, false, func, inspect as sa_inspect, literal, null, or_, select,
+                        true, union_all, update)
+from sqlalchemy.orm import Session, aliased, joinedload, selectinload
 
 import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
@@ -4209,6 +4210,21 @@ def _anotar_cuentas_ocultas(db: Session, familia_id: int, filas: list) -> list[i
     return list(ids)
 
 
+def _en_cuenta_visible(familia_id: int):
+    """Condición para los `Movimiento` de cuentas que ve quien usa la app (el criterio de `_ids_cuentas_ocultas`
+    dentro de la misma consulta). No basta para listas ni totales: esos usan `_filtro_movimientos`."""
+    if _sesion_activa is None:
+        return true()
+    sesion = _sesion_activa()
+    ajena = (true() if sesion is None
+             else or_(Cuenta.CuentaTitularId.is_(None), Cuenta.CuentaTitularId != sesion[0]))
+    raices = select(Cuenta.CuentaId).where(Cuenta.FamiliaId == familia_id, Cuenta.CuentaPadreId.is_(None),
+                                           Cuenta.CuentaPrivada.is_(True), ajena)
+    bolsillo = aliased(Cuenta)
+    return Movimiento.CuentaId.not_in(select(bolsillo.CuentaId).where(
+        bolsillo.FamiliaId == familia_id, func.coalesce(bolsillo.CuentaPadreId, bolsillo.CuentaId).in_(raices)))
+
+
 def _topes_presupuesto(db: Session, familia_id: int) -> set[tuple[int, int, int]]:
     """(año, mes, SubCategoriaId) de los topes activos de la familia, consultados una vez por sesión."""
     memoria, clave = _memoria(db), ("topes_presupuesto", familia_id)
@@ -5274,6 +5290,26 @@ def pasillos_presupuesto(db: Session, familia_id: int) -> list[tuple[str, Option
     asociar), en orden alfabético."""
     mapa = mapa_pasillos(db, familia_id)
     return [(p, mapa.get(clave_pasillo(p))) for p in listar_pasillos(db, familia_id)]
+
+
+def pasillos_de_subcategorias(db: Session, familia_id: int) -> dict[int, list[str]]:
+    """`pasillos_por_subcategoria(pasillos_presupuesto(...))` en una sola consulta, sin cargar las subcategorías."""
+    filas = db.execute(union_all(
+        select(PasilloSubCategoria.PasilloNombre.label("pasillo"), PasilloSubCategoria.SubCategoriaId.label("sub_id"))
+        .join(SubCategoria, SubCategoria.SubCategoriaId == PasilloSubCategoria.SubCategoriaId)
+        .join(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
+        .where(PasilloSubCategoria.FamiliaId == familia_id, Categoria.FamiliaId == familia_id,
+               Categoria.CategoriaEstado == "A", SubCategoria.SubCategoriaEstado == "A",
+               Categoria.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID),
+        select(Articulo.ArticuloPasillo, cast(null(), Integer))
+        .where(Articulo.FamiliaId == familia_id, Articulo.ArticuloPasillo.is_not(None)).distinct(),
+    ).order_by("pasillo")).all()
+    mapa = {clave_pasillo(pasillo): sub_id for pasillo, sub_id in filas if sub_id is not None}
+    res: dict[int, list[str]] = {}
+    for pasillo, sub_id in filas:
+        if sub_id is None and (destino := mapa.get(clave_pasillo(pasillo))) is not None:
+            res.setdefault(destino, []).append(pasillo)
+    return res
 
 
 def pasillos_por_subcategoria(pasillos: list[tuple[str, Optional[SubCategoria]]]) -> dict[int, list[str]]:
@@ -7297,13 +7333,8 @@ class EjecucionPresupuesto:
         return (self.ejecutado * 100 / self.presupuesto).quantize(Decimal("0.01"))
 
 
-def obtener_ejecucion_presupuesto(db: Session, familia_id: int, anio: int, mes: int) -> list[EjecucionPresupuesto]:
-    """Por cada subcategoría presupuestada en el mes: tope, gasto real, saldo restante y % de ejecución.
-
-    El gasto real suma solo `Movimiento` activos de tipo Gasto de esa subcategoría con fecha en el mes
-    y `MovimientoAfectaPresupuesto` (las transferencias no cuentan).
-    """
-    anio, mes = _mes_valido(anio, mes)
+def _consulta_ejecucion(db: Session, familia_id: int, anio: int, mes: int):
+    """Una fila por tope del mes. Mismas columnas que `_consulta_sin_presupuesto`, para unirlas."""
     inicio, fin = _rango_mes(db, familia_id, anio, mes)
     gasto = (
         select(Movimiento.SubCategoriaId, func.sum(Movimiento.MovimientoMonto).label("total"))
@@ -7314,24 +7345,38 @@ def obtener_ejecucion_presupuesto(db: Session, familia_id: int, anio: int, mes: 
         .group_by(Movimiento.SubCategoriaId)
         .subquery()
     )
-    filas = db.execute(
-        select(Presupuesto, SubCategoria.SubCategoriaNombre, Categoria.CategoriaNombre,
-               func.coalesce(gasto.c.total, 0), Etiqueta.EtiquetaNombre)
+    return (
+        select(Presupuesto.PresupuestoId.label("presupuesto_id"), Presupuesto.SubCategoriaId.label("subcategoria_id"),
+               SubCategoria.SubCategoriaNombre.label("subcategoria"), Categoria.CategoriaNombre.label("categoria"),
+               Etiqueta.EtiquetaNombre.label("etiqueta"), Presupuesto.PresupuestoMonto.label("tope"),
+               gasto.c.total.label("total"), literal(0).label("cantidad"))
         .join(SubCategoria, SubCategoria.SubCategoriaId == Presupuesto.SubCategoriaId)
         .join(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
         .outerjoin(Etiqueta, Etiqueta.EtiquetaId == Categoria.EtiquetaId)
         .outerjoin(gasto, gasto.c.SubCategoriaId == Presupuesto.SubCategoriaId)
         .where(Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoAnio == anio,
                Presupuesto.PresupuestoMes == mes, Presupuesto.PresupuestoEstado == "A")
-    ).all()
+    )
+
+
+def _ejecucion_de_filas(filas) -> list[EjecucionPresupuesto]:
     resultado = [
-        EjecucionPresupuesto(p.PresupuestoId, p.SubCategoriaId, sub_nombre, cat_nombre,
-                             Decimal(p.PresupuestoMonto), Decimal(str(total or 0)).quantize(_Q4), etiqueta)
-        for p, sub_nombre, cat_nombre, total, etiqueta in filas
+        EjecucionPresupuesto(f.presupuesto_id, f.subcategoria_id, f.subcategoria, f.categoria, Decimal(f.tope),
+                             Decimal(str(f.total or 0)).quantize(_Q4), f.etiqueta)
+        for f in filas
     ]
     return sorted(resultado, key=lambda e: (clave_alfabetica(e.etiqueta_nombre or "~"),
                                             clave_alfabetica(e.categoria_nombre),
                                             clave_alfabetica(e.subcategoria_nombre)))
+
+
+def obtener_ejecucion_presupuesto(db: Session, familia_id: int, anio: int, mes: int) -> list[EjecucionPresupuesto]:
+    """Por cada subcategoría presupuestada en el mes: tope, gasto real, saldo restante y % de ejecución.
+
+    El gasto real suma solo `Movimiento` activos de tipo Gasto de esa subcategoría con fecha en el mes
+    y `MovimientoAfectaPresupuesto` (las transferencias no cuentan).
+    """
+    return _ejecucion_de_filas(db.execute(_consulta_ejecucion(db, familia_id, *_mes_valido(anio, mes))).all())
 
 
 @dataclass
@@ -7341,19 +7386,23 @@ class GastoSinPresupuesto:
     cantidad: int
 
 
-def gasto_sin_presupuesto(db: Session, familia_id: int, anio: int, mes: int) -> list[GastoSinPresupuesto]:
-    """Gastos activos del mes que no suman a ningún presupuesto: sin subcategoría o de una subcategoría
-    sin tope en el mes. Mismo criterio que `totales_mes` (las transferencias no cuentan). Mayor total primero."""
-    anio, mes = _mes_valido(anio, mes)
+def _consulta_sin_presupuesto(db: Session, familia_id: int, anio: int, mes: int):
+    """Una fila por subcategoría con gastos del mes fuera del presupuesto. De las cuentas privadas de otra persona
+    solo se ven los gastos que cuentan en un tope: aquí, ninguno."""
     inicio, fin = _rango_mes(db, familia_id, anio, mes)
     presupuestadas = (
         select(Presupuesto.SubCategoriaId)
         .where(Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoAnio == anio,
                Presupuesto.PresupuestoMes == mes, Presupuesto.PresupuestoEstado == "A")
     )
-    filas = db.execute(
-        select(Categoria.CategoriaNombre, SubCategoria.SubCategoriaNombre,
-               func.sum(Movimiento.MovimientoMonto), func.count(Movimiento.MovimientoId))
+    return (
+        select(cast(null(), Integer).label("presupuesto_id"), cast(null(), Integer).label("subcategoria_id"),
+               SubCategoria.SubCategoriaNombre.label("subcategoria"), Categoria.CategoriaNombre.label("categoria"),
+               cast(null(), Etiqueta.EtiquetaNombre.type).label("etiqueta"),
+               cast(null(), Presupuesto.PresupuestoMonto.type).label("tope"),
+               func.sum(Movimiento.MovimientoMonto).label("total"),
+               func.count(Movimiento.MovimientoId).label("cantidad"))
+        .select_from(Movimiento)
         .outerjoin(SubCategoria, SubCategoria.SubCategoriaId == Movimiento.SubCategoriaId)
         .outerjoin(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
         .where(Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
@@ -7361,15 +7410,35 @@ def gasto_sin_presupuesto(db: Session, familia_id: int, anio: int, mes: int) -> 
                Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin,
                or_(Movimiento.SubCategoriaId.is_(None), Movimiento.SubCategoriaId.not_in(presupuestadas),
                    Movimiento.MovimientoAfectaPresupuesto.is_(False)),
-               _filtro_movimientos(db, familia_id))
+               _en_cuenta_visible(familia_id))
         .group_by(Categoria.CategoriaNombre, SubCategoria.SubCategoriaNombre)
-    ).all()
+    )
+
+
+def _sin_presupuesto_de_filas(filas) -> list[GastoSinPresupuesto]:
     resultado = [
-        GastoSinPresupuesto(f"{cat} › {sub}" if sub else "Sin categoría",
-                            Decimal(str(total or 0)).quantize(_Q4), cantidad)
-        for cat, sub, total, cantidad in filas
+        GastoSinPresupuesto(f"{f.categoria} › {f.subcategoria}" if f.subcategoria else "Sin categoría",
+                            Decimal(str(f.total or 0)).quantize(_Q4), f.cantidad)
+        for f in filas
     ]
-    return sorted(resultado, key=lambda g: g.total, reverse=True)
+    return sorted(resultado, key=lambda g: (-g.total, clave_alfabetica(g.nombre)))
+
+
+def gasto_sin_presupuesto(db: Session, familia_id: int, anio: int, mes: int) -> list[GastoSinPresupuesto]:
+    """Gastos activos del mes que no suman a ningún presupuesto: sin subcategoría o de una subcategoría
+    sin tope en el mes. Mismo criterio que `totales_mes` (las transferencias no cuentan). Mayor total primero."""
+    return _sin_presupuesto_de_filas(
+        db.execute(_consulta_sin_presupuesto(db, familia_id, *_mes_valido(anio, mes))).all())
+
+
+def ejecucion_y_sin_presupuesto(db: Session, familia_id: int, anio: int,
+                                mes: int) -> tuple[list[EjecucionPresupuesto], list[GastoSinPresupuesto]]:
+    """(`obtener_ejecucion_presupuesto`, `gasto_sin_presupuesto`) del mes en una sola consulta."""
+    anio, mes = _mes_valido(anio, mes)
+    filas = db.execute(union_all(_consulta_ejecucion(db, familia_id, anio, mes),
+                                 _consulta_sin_presupuesto(db, familia_id, anio, mes))).all()
+    return (_ejecucion_de_filas(f for f in filas if f.presupuesto_id is not None),
+            _sin_presupuesto_de_filas(f for f in filas if f.presupuesto_id is None))
 
 
 def copiar_presupuesto_mes(db: Session, familia_id: int, origen_anio: int, origen_mes: int,
