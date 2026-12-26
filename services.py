@@ -626,19 +626,26 @@ def _miembro_editable(db: Session, familia: Familia, usuario_id: int) -> Familia
 
 def listar_familias(db: Session, usuario_id: int, *, archivadas: bool = False) -> list[FamiliaVista]:
     """Familias a las que pertenece el usuario. Con `archivadas`, solo las archivadas de las que es propietario.
-    Ambas listas salen de la misma consulta: la segunda que se pida en la sesión no consulta."""
+    Ambas listas salen de la misma consulta, que trae también al usuario: después, la otra lista y
+    `obtener_usuario_activo` no consultan en esta sesión."""
     memoria, clave = _memoria(db), ("familias", usuario_id, archivadas)
     if clave in memoria:
         return list(memoria[clave])
-    q = (select(Familia, FamiliaMiembro.RolFamilia, FamiliaUbicacion.ZonaHoraria)
-         .join(FamiliaMiembro, FamiliaMiembro.FamiliaId == Familia.FamiliaId)
+    # Desde el usuario y con outerjoin: así llega aunque no tenga familias (una fila, con la familia en None).
+    q = (select(Usuario, Familia, FamiliaMiembro.RolFamilia, FamiliaUbicacion.ZonaHoraria)
+         .outerjoin(FamiliaMiembro, and_(FamiliaMiembro.UsuarioMiembroFamiliaId == Usuario.UsuarioId,
+                                         FamiliaMiembro.FamiliaMiembroEstado == "A"))
+         .outerjoin(Familia, and_(Familia.FamiliaId == FamiliaMiembro.FamiliaId,
+                                  or_(Familia.FamiliaEstado == "A",
+                                      and_(Familia.FamiliaEstado == "I", Familia.UsuarioId == Usuario.UsuarioId))))
          .outerjoin(FamiliaUbicacion, FamiliaUbicacion.FamiliaId == Familia.FamiliaId)
-         .where(FamiliaMiembro.UsuarioMiembroFamiliaId == usuario_id, FamiliaMiembro.FamiliaMiembroEstado == "A",
-                or_(Familia.FamiliaEstado == "A",
-                    and_(Familia.FamiliaEstado == "I", Familia.UsuarioId == usuario_id)))
+         .where(Usuario.UsuarioId == usuario_id)
          .order_by(Familia.FamiliaId))
     activas, inactivas = [], []
-    for f, rol, zona in db.execute(q):
+    for u, f, rol, zona in db.execute(q):
+        memoria["usuario", usuario_id] = u  # mientras esté aquí, db.get(Usuario) no consulta
+        if f is None:
+            continue
         memoria["familia", f.FamiliaId] = f
         activa = f.FamiliaEstado == "A"
         if activa:

@@ -41,6 +41,7 @@ def validar(db) -> list[svc.FamiliaVista]:
     uid = st.session_state.get("UsuarioId")
     if uid is None:
         return []
+    familias = svc.listar_familias(db, uid)  # primero: su consulta trae también al usuario
     usuario = svc.obtener_usuario_activo(db, uid)
     if usuario is None:
         cerrar_sesion()
@@ -60,7 +61,6 @@ def validar(db) -> list[svc.FamiliaVista]:
         styles.guardar_cookie(COOKIE_SESION, svc.token_sesion(usuario, vence), vence)
     if svc.estado_seguridad(usuario).pendiente:
         return []  # render() le pide renovar la contraseña o el código antes de seguir
-    familias = svc.listar_familias(db, uid)
     actual = st.session_state.get("FamiliaId")
     if not familias and actual is None:
         return []  # sigue sin familia: no vaciar el estado, que guarda lo enviado en "Crear familia"
