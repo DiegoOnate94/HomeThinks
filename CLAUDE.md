@@ -25,6 +25,7 @@
   - Recurrentes no pide las cuentas en la página (cada recurrente trae la suya en `recurrentes_visibles()`); solo sus ventanas usan `listar_cuentas(con_bolsillos=False)`.
   - Familia y Miembros: `listar_familias()` trae en una consulta las activas y las archivadas propias (la segunda lista que se pida en la sesión no consulta) y también al usuario: por eso `acceso.validar()` la pide antes que `obtener_usuario_activo()`, y el acceso de cada pantalla es una sola consulta. `_invitaciones_vigentes()` y `puede_administrar_usuario()` comprueban los roles dentro de su consulta, no fila por fila.
   - Calendario: `listar_calendario(..., dia=)` trae en la misma consulta el mes y el día elegido, que puede ser de otro mes; la ventana de editar recibe la nota ya cargada y no consulta.
+  - Usuarios: `listar_usuarios_admin()` trae usuarios, familias y solicitudes de ayuda en una consulta (pedirla antes que `listar_solicitudes_clave()`, que ya no consulta); sus ventanas reciben lo que cargó la página.
   - CDT: `listar_cdts()` trae los pagos en la misma consulta (son pocos por CDT) y ordenados por `CDTPagoId`.
   - Créditos, Préstamos y CDT piden `listar_cuentas(con_bolsillos=False)` en la página (aviso de cuentas privadas) y en sus ventanas; en Créditos, «Extracto» y «Seguros» no usan las cuentas.
   - Si la página ya tiene la lista, derivar de ella: `cuenta_principal(cuentas)`, `subcategoria_despensa(subcategorias)`, `listar_por_comprar(activos=)`, `pasillos_por_subcategoria(pasillos_con_subcategoria(...))`, `listar_prestamos(tipo=None)` (ambos tipos).

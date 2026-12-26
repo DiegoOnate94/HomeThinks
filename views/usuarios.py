@@ -88,9 +88,9 @@ def _generar(u: svc.UsuarioAdminVista | svc.SolicitudClaveVista) -> None:
     st.rerun()
 
 
-def _nuevo_usuario(db) -> None:
-    """Alta de un usuario por el administrador de la app, con o sin familia. Contraseña temporal escrita o al azar."""
-    familias = svc.familias_para_nuevo_usuario(db, usuario_id())
+def _nuevo_usuario(familias: list[svc.FamiliaVista]) -> None:
+    """Alta de un usuario por el administrador de la app, con o sin familia. Contraseña temporal escrita o al azar.
+    `familias`: las de `svc.familias_para_nuevo_usuario()`."""
     nombres_familia = {f.familia_id: f.nombre for f in familias}
     # Sin clear_on_submit: si hay un error se conserva lo escrito. Al guardar, el nonce vacía el formulario.
     n = st.session_state.get("usr_nonce", 0)
@@ -240,31 +240,27 @@ def _opciones(u: svc.UsuarioAdminVista) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Ventanas corredizas (como en Familia y Miembros): nuevo usuario y las opciones de cada uno. Abren su propia sesión
-# de BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la ventana se cierra (una contraseña
-# generada se muestra arriba de la página). styles.py les pone fondo blanco (st-key-usr_drawer_*).
+# Ventanas corredizas (como en Familia y Miembros): nuevo usuario y las opciones de cada uno. No consultan: reciben lo
+# que ya cargó la página y guardar abre su propia sesión de BD; después la página se recarga y la ventana se cierra (una
+# contraseña generada se muestra arriba de la página). styles.py les pone fondo blanco (st-key-usr_drawer_*).
 # ---------------------------------------------------------------------------
 @st.dialog("Nuevo usuario", width="medium", position="right", icon=":material/person_add:")
-def ventana_nuevo() -> None:
-    with st.container(key="usr_drawer_nuevo"), SessionLocal() as db:
-        _nuevo_usuario(db)
+def ventana_nuevo(familias: list[svc.FamiliaVista]) -> None:
+    with st.container(key="usr_drawer_nuevo"):
+        _nuevo_usuario(familias)
 
 
-def ventana_opciones(uid: int, nombre: str) -> None:
-    st.dialog(f"Opciones: {nombre}", width="medium", position="right",
-              icon=":material/manage_accounts:")(_contenido_opciones)(uid)
+def ventana_opciones(u: svc.UsuarioAdminVista) -> None:
+    st.dialog(f"Opciones: {u.nombre}", width="medium", position="right",
+              icon=":material/manage_accounts:")(_contenido_opciones)(u)
 
 
-def _contenido_opciones(uid: int) -> None:
-    with st.container(key="usr_drawer_opciones"), SessionLocal() as db:
-        u = next((x for x in svc.listar_usuarios_admin(db, usuario_id()) if x.usuario_id == uid), None)
-        if u is None:
-            st.info("Este usuario ya no está en la lista. Cierra la ventana para actualizar la página.")
-            return
+def _contenido_opciones(u: svc.UsuarioAdminVista) -> None:
+    with st.container(key="usr_drawer_opciones"):
         _opciones(u)
 
 
-def encabezado() -> None:
+def encabezado(db) -> None:
     """Título a la izquierda y "Nuevo usuario" a la derecha, que abre su ventana corrediza."""
     with st.container(key="usr_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
@@ -274,7 +270,7 @@ def encabezado() -> None:
         nuevo = st.button(":material/person_add: Nuevo usuario", type="primary", key="usr_btn_nuevo",
                           help="Con contraseña temporal y, si quieres, en una familia tuya")
     if nuevo:
-        ventana_nuevo()
+        ventana_nuevo(svc.familias_para_nuevo_usuario(db, usuario_id()))  # ya las trajo el acceso: no consulta
 
 
 def _filtrar(usuarios: list[svc.UsuarioAdminVista], texto: str, filtro: str) -> list[svc.UsuarioAdminVista]:
@@ -306,7 +302,7 @@ def render(db) -> None:
         styles.render_page_header("Administrador de Usuarios", "Contraseñas, roles y acceso de todos")
         st.error("Solo el administrador de la app puede ver esta sección.", icon=":material/error:")
         return
-    encabezado()
+    encabezado(db)
     mostrar_flash()
     usuarios = svc.listar_usuarios_admin(db, usuario_id())
     solicitudes = svc.listar_solicitudes_clave(db, usuario_id())
@@ -342,4 +338,4 @@ def render(db) -> None:
         st.caption(f"{plural(len(lista), 'usuario')} · Las contraseñas temporales se cambian al entrar. "
                    "Nadie, ni el administrador, puede ver las contraseñas guardadas.")
     if opciones is not None:
-        ventana_opciones(opciones.usuario_id, opciones.nombre)
+        ventana_opciones(opciones)

@@ -1021,27 +1021,38 @@ def login_bloqueado(u: Usuario) -> bool:
 
 
 def listar_usuarios_admin(db: Session, actor_id: int, hoy: Optional[date] = None) -> list[UsuarioAdminVista]:
-    """Todos los usuarios de la app con el estado de su contraseña y su código. Activos primero, por nombre."""
+    """Todos los usuarios de la app con el estado de su contraseña y su código. Activos primero, por nombre.
+
+    Una sola consulta con sus familias y sus solicitudes de ayuda: después, `listar_solicitudes_clave` no consulta en
+    esta sesión. Cada usuario llega una vez por familia y solicitud; los diccionarios quitan lo repetido."""
     _exigir_admin_app(db, actor_id)
-    familias: dict[int, list[RolFamiliaVista]] = {}
-    for uid, rol, fid, nombre, dueno in db.execute(
-            select(FamiliaMiembro.UsuarioMiembroFamiliaId, FamiliaMiembro.RolFamilia, Familia.FamiliaId,
-                   Familia.FamiliaNombre, Familia.UsuarioId)
-            .join(Familia, Familia.FamiliaId == FamiliaMiembro.FamiliaId)
-            .where(FamiliaMiembro.FamiliaMiembroEstado == "A", Familia.FamiliaEstado == "A")).all():
-        familias.setdefault(uid, []).append(RolFamiliaVista(fid, nombre, rol, uid == dueno))
-    con_solicitud = {v.usuario_id for v in _solicitudes_pendientes(db)}
-    usuarios = list(db.scalars(select(Usuario)))
-    nombres = {u.UsuarioId: u.UsuarioNombre for u in usuarios}
+    usuarios: dict[int, Usuario] = {}
+    familias: dict[int, dict[int, RolFamiliaVista]] = {}
+    solicitudes: dict[int, tuple[Notificacion, Usuario]] = {}
+    for u, rol, fid, nombre, dueno, aviso in db.execute(
+            select(Usuario, FamiliaMiembro.RolFamilia, Familia.FamiliaId, Familia.FamiliaNombre, Familia.UsuarioId,
+                   Notificacion)
+            .outerjoin(FamiliaMiembro, and_(FamiliaMiembro.UsuarioMiembroFamiliaId == Usuario.UsuarioId,
+                                            FamiliaMiembro.FamiliaMiembroEstado == "A"))
+            .outerjoin(Familia, and_(Familia.FamiliaId == FamiliaMiembro.FamiliaId, Familia.FamiliaEstado == "A"))
+            .outerjoin(Notificacion, and_(Notificacion.NotificacionRefId == Usuario.UsuarioId, *_es_solicitud()))
+            .order_by(Usuario.UsuarioId, FamiliaMiembro.FamiliaMiembroId)):
+        usuarios[u.UsuarioId] = u
+        if fid is not None:
+            familias.setdefault(u.UsuarioId, {})[fid] = RolFamiliaVista(fid, nombre, rol, u.UsuarioId == dueno)
+        if aviso is not None:
+            solicitudes[aviso.NotificacionId] = (aviso, u)
+    con_solicitud = {v.usuario_id for v in _recordar_solicitudes(db, solicitudes.values())}
+    nombres = {uid: u.UsuarioNombre for uid, u in usuarios.items()}
     vistas = []
-    for u in usuarios:
+    for u in usuarios.values():
         estado = estado_seguridad(u, hoy)
         vistas.append(UsuarioAdminVista(
             u.UsuarioId, u.UsuarioNombre, u.UsuarioUser, u.UsuarioEmail, u.UsuarioEstado == "A",
             u.UsuarioId == DEFAULT_USUARIO_ID, not u.UsuarioClave, bool(u.UsuarioClave) and u.UsuarioClaveFecha is None,
             estado.clave_vence, estado.codigo_vence, estado.pendiente, recuperacion_bloqueada(u.UsuarioUser),
-            tuple(sorted(familias.get(u.UsuarioId, []), key=lambda f: clave_alfabetica(f.nombre))), u.UsuarioFechaCrea,
-            u.UsuarioId in con_solicitud, nombres.get(u.UsuarioInvitadoPorId), login_bloqueado(u)))
+            tuple(sorted(familias.get(u.UsuarioId, {}).values(), key=lambda f: clave_alfabetica(f.nombre))),
+            u.UsuarioFechaCrea, u.UsuarioId in con_solicitud, nombres.get(u.UsuarioInvitadoPorId), login_bloqueado(u)))
     return sorted(vistas, key=lambda v: (not v.activo, not v.es_admin_app, clave_alfabetica(v.nombre)))
 
 
@@ -1136,20 +1147,27 @@ class SolicitudClaveVista:
     fecha: datetime
 
 
+def _es_solicitud() -> tuple:
+    """Condiciones de una solicitud de ayuda sin atender."""
+    return (Notificacion.NotificacionTipo == TIPO_AYUDA_CLAVE, Notificacion.NotificacionRefTabla == "Usuario",
+            Notificacion.NotificacionLeida.is_(False))
+
+
+def _recordar_solicitudes(db: Session, filas) -> list[SolicitudClaveVista]:
+    """Guarda en la sesión las solicitudes ya consultadas (`filas`: aviso y usuario), la más reciente primero."""
+    vistas = [SolicitudClaveVista(n.NotificacionId, u.UsuarioId, u.UsuarioNombre, u.UsuarioUser, u.UsuarioEstado == "A",
+                                  n.NotificacionMensaje, n.NotificacionFecha) for n, u in filas]
+    _memoria(db)["solicitudes"] = sorted(vistas, key=lambda v: v.fecha, reverse=True)
+    return list(_memoria(db)["solicitudes"])
+
+
 def _solicitudes_pendientes(db: Session) -> list[SolicitudClaveVista]:
     memoria = _memoria(db)
     if "solicitudes" in memoria:
         return list(memoria["solicitudes"])
-    filas = db.execute(
-        select(Notificacion, Usuario)
-        .join(Usuario, Usuario.UsuarioId == Notificacion.NotificacionRefId)
-        .where(Notificacion.NotificacionTipo == TIPO_AYUDA_CLAVE, Notificacion.NotificacionRefTabla == "Usuario",
-               Notificacion.NotificacionLeida.is_(False))
-        .order_by(Notificacion.NotificacionFecha.desc())).all()
-    memoria["solicitudes"] = [
-        SolicitudClaveVista(n.NotificacionId, u.UsuarioId, u.UsuarioNombre, u.UsuarioUser, u.UsuarioEstado == "A",
-                            n.NotificacionMensaje, n.NotificacionFecha) for n, u in filas]
-    return list(memoria["solicitudes"])
+    return _recordar_solicitudes(db, db.execute(
+        select(Notificacion, Usuario).join(Usuario, Usuario.UsuarioId == Notificacion.NotificacionRefId)
+        .where(*_es_solicitud())).all())
 
 
 def _cerrar_solicitudes(db: Session, usuario_id: int) -> None:
