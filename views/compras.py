@@ -264,6 +264,68 @@ def toggle_agrupar(lista_id: int) -> bool:
                           "Apagado: todos en orden alfabético.")
 
 
+def _plegar_pasillo(clave: str, pasillo: str) -> None:
+    st.session_state[clave] = st.session_state.get(clave, set()) ^ {pasillo}
+
+
+def _plegar_todos(clave: str, abiertos: set) -> None:
+    st.session_state[clave] = abiertos
+
+
+def pasillos_plegables(contenedor, lista_id: int, grupos: dict[str, list], detalle):
+    """Recorre los grupos de `agrupar_por_pasillo` dibujando el título de cada pasillo, y entrega (pasillo, ítems,
+    abierto): quien llama dibuja los artículos solo si está abierto. Empiezan plegados, y lo que no se dibuja no se
+    envía al navegador. `detalle(dets)` = texto junto al nombre. Va dentro de un st.fragment. El título es un botón y no
+    un st.expander: con `on_change`, un expander se recrea (y se pierde el foco del campo en uso) cuando cambia su
+    texto. Sin agrupar (clave "") no hay título."""
+    clave = f"lc_abiertos_{lista_id}"
+    if "" in grupos:
+        yield "", grupos[""], True
+        return
+    abiertos = st.session_state.setdefault(clave, set())
+    if len(grupos) > 1:
+        todos = abiertos >= set(grupos)
+        contenedor.button(":material/unfold_less: Plegar todos" if todos else ":material/unfold_more: Abrir todos",
+                          key=f"lc_todos_pas_{lista_id}", type="tertiary", on_click=_plegar_todos,
+                          args=(clave, set() if todos else set(grupos)))
+    for pasillo, dets in grupos.items():
+        abierto = pasillo in abiertos
+        contenedor.button(f":material/{'expand_more' if abierto else 'chevron_right'}: **{escape(pasillo)}** · "
+                          f"{detalle(dets)}", key=f"lc_pas_{lista_id}_{pasillo}", type="tertiary", width="stretch",
+                          on_click=_plegar_pasillo, args=(clave, pasillo))
+        yield pasillo, dets, abierto
+
+
+CABECERA_TABLA = ("<span class='ht-lc-cab'><span></span><span></span><span>Cantidad</span><span>Unidad</span>"
+                  "<span>Total pagado</span><span>Precio por unidad</span><span>Recetas</span><span></span></span>")
+
+
+def descartar_marcas(listas: list) -> None:
+    """Olvida lo marcado de las listas que ya no están pendientes (compradas o eliminadas)."""
+    vigentes = {f"lc_marcas_{l.ListaCompraId}" for l in listas if l.ListaEstado == "P"}
+    for clave in [c for c in st.session_state if str(c).startswith("lc_marcas_") and c not in vigentes]:
+        del st.session_state[clave]
+
+
+def leer_marca(marcas: dict, det) -> dict:
+    """Lo marcado y escrito de un artículo de la lista pendiente. Streamlit olvida los campos que no se dibujan (pasillo
+    plegado, otra pantalla), así que se guarda aparte, en `marcas` ({ListaCompraDetalleId: ...}); si el campo está a la
+    vista vale lo suyo. `total` en None = nunca se marcó."""
+    k, estado = det.ListaCompraDetalleId, st.session_state
+    antes = marcas.get(k, {})
+    # La cantidad guardada va en la clave: si cambia (Recalcular, Agregar marcados o el mismo artículo agregado otra
+    # vez), el campo se recrea con ella. Borrar la clave no basta: el navegador seguiría mostrando y enviando la
+    # cantidad anterior.
+    cant_bd = num(det.ListaCompraDetalleCantidadComprada or det.ListaCompraDetalleCantidad)
+    cant_key = f"lc_cant_{k}_{cant_bd:g}"
+    m = {"comprado": estado.get(f"lc_chk_{k}", antes.get("comprado", det.ListaCompraDetalleComprado)),
+         "total": estado.get(f"lc_total_{k}", antes.get("total")), "cant_key": cant_key,
+         "cantidad": estado.get(cant_key, antes["cantidad"] if antes.get("cant_key") == cant_key else cant_bd)}
+    if m["comprado"] or m["total"] is not None:
+        marcas[k] = m
+    return m
+
+
 def texto_gastos(movs) -> str:
     """Una línea por gasto asentado: '- #12 · Mercado › Carnes: $ 50.000'."""
     return "\n".join(
@@ -520,25 +582,41 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     # cantidad, unidad, total y precio en un solo st.markdown (.ht-lc-datos); al marcarlo pasa a ocho, con sus campos.
     tabla = st.container(key=f"lc_tabla_{lid}")
     ver_recetas = None  # artículo cuyo botón de recetas se pulsó: su ventana se abre al terminar
-    cab = tabla.container(key=f"lc_cab_{lid}").columns([1, 4, 2, 1, 2, 3, 1, 1])
-    for col, titulo in zip(cab[2:7], ["Cantidad", "Unidad", "Total pagado", "Precio por unidad", "Recetas"]):
-        col.caption(f"**{titulo}**")
-    for pasillo, dets in agrupar_por_pasillo(lista.detalles, agrupar).items():
-        if pasillo:
-            tabla.markdown(f"#### :material/signpost: {escape(pasillo)}")
+    ids = {d.ListaCompraDetalleId for d in lista.detalles}
+    marcas = {k: m for k, m in st.session_state.get(f"lc_marcas_{lid}", {}).items() if k in ids}
+    st.session_state[f"lc_marcas_{lid}"] = marcas
+    leidas = {d.ListaCompraDetalleId: leer_marca(marcas, d) for d in lista.detalles}
+
+    def cuantos(dets: list) -> str:
+        n = sum(1 for d in dets if leidas[d.ListaCompraDetalleId]["comprado"])
+        total = plural(len(dets), "artículo")
+        return f"{total} · {plural(n, 'marcado')}" if n else total
+
+    for pasillo, dets, abierto in pasillos_plegables(tabla, lid, agrupar_por_pasillo(lista.detalles, agrupar), cuantos):
+        if abierto:
+            tabla.markdown(CABECERA_TABLA, unsafe_allow_html=True)
         for det in dets:
             a = det.articulo
             k = det.ListaCompraDetalleId
             unidad = det.ListaCompraDetalleUnidad or a.ArticuloUnidad
-            chk_key, total_key = f"lc_chk_{k}", f"lc_total_{k}"
+            marca = leidas[k]
+            comprado, cantidad, total = marca["comprado"], marca["cantidad"], marca["total"] or 0.0
+            subtotal = Decimal(str(cantidad)) * Decimal(det.ListaCompraDetallePrecio or 0)
+            if comprado:  # también los de un pasillo plegado
+                items.append({"detalle_id": k, "cantidad": cantidad, "total": total or None})
+                estimado += subtotal
+                pagado_items += Decimal(str(total or 0))
+            if not abierto:
+                continue
+            chk_key, total_key, cant_key = f"lc_chk_{k}", f"lc_total_{k}", marca["cant_key"]
             # Los campos salen al marcar el artículo: cada st.number_input recorre todo el estado de la sesión, y dos
             # por fila hacían lenta una lista larga. Si se desmarca quedan (deshabilitados), con lo ya escrito.
-            con_campos = (st.session_state.get(chk_key, det.ListaCompraDetalleComprado)
-                          or total_key in st.session_state)
+            con_campos = comprado or marca["total"] is not None
+            # El valor va por st.session_state (sin `value=`): así vuelve lo marcado al abrir otra vez el pasillo.
+            st.session_state.setdefault(chk_key, comprado)
             c = tabla.container(key=f"lc_row_{k}").columns([1, 4, 2, 1, 2, 3, 1, 1] if con_campos else [1, 4, 8, 1, 1],
                                                            vertical_alignment="center")
-            comprado = c[0].checkbox("Comprado", value=det.ListaCompraDetalleComprado, key=chk_key,
-                                     label_visibility="collapsed")
+            c[0].checkbox("Comprado", key=chk_key, label_visibility="collapsed")
             extra = (f"stock {num(a.ArticuloStock):g}" if a.ArticuloManejaInventario else ":material/shopping_cart: compra manual")
             manual = num(det.ListaCompraDetalleCantidadManual)
             if manual > 0:
@@ -549,21 +627,14 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
             c[1].markdown(f"{'~~' if comprado else ''}**{escape(a.ArticuloNombre)}**{'~~' if comprado else ''}"
                           f"  \n<small>Sugerido: {num(det.ListaCompraDetalleCantidad):g} "
                           f"{escape(unidad)} · {extra}</small>", unsafe_allow_html=True)
-            # La cantidad guardada va en la clave: si cambia (Recalcular, Agregar marcados o el mismo artículo
-            # agregado otra vez), el campo se recrea con ella. Borrar la clave no basta: el navegador seguiría
-            # mostrando y enviando la cantidad anterior.
-            cant_bd = num(det.ListaCompraDetalleCantidadComprada or det.ListaCompraDetalleCantidad)
-            cant_key = f"lc_cant_{k}_{cant_bd:g}"
             if con_campos:
-                cantidad = c[2].number_input(
-                    "Cantidad comprada", value=cant_bd, min_value=0.0, step=1.0, format="%.2f", key=cant_key,
-                    label_visibility="collapsed", disabled=not comprado)
-                total = c[4].number_input("Total pagado", min_value=0.0, step=100.0, format="%.0f",
-                                          key=total_key, label_visibility="collapsed", disabled=not comprado,
-                                          help="Lo que pagaste por este artículo (cantidad completa)")
-            else:
-                cantidad, total = cant_bd, 0.0
-            subtotal = Decimal(str(cantidad)) * Decimal(det.ListaCompraDetallePrecio or 0)
+                st.session_state.setdefault(cant_key, cantidad)
+                st.session_state.setdefault(total_key, total)
+                c[2].number_input("Cantidad comprada", min_value=0.0, step=1.0, format="%.2f", key=cant_key,
+                                  label_visibility="collapsed", disabled=not comprado)
+                c[4].number_input("Total pagado", min_value=0.0, step=100.0, format="%.0f",
+                                  key=total_key, label_visibility="collapsed", disabled=not comprado,
+                                  help="Lo que pagaste por este artículo (cantidad completa)")
             pu = svc.precio_unitario(total, cantidad) if comprado else None
             barato = svc.mas_barato(precios_sup.get(a.ArticuloId, []), unidad)
             if pu is not None:
@@ -581,7 +652,7 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
                 c[3].write(unidad)
                 c[5].markdown(precio, unsafe_allow_html=True)
             else:
-                cant_txt = f"{cant_bd:g}".replace(".", ",")
+                cant_txt = f"{cantidad:g}".replace(".", ",")
                 c[2].markdown(f"<span class='ht-lc-datos'><span>{cant_txt}</span><span>{escape(unidad)}</span>"
                               f"<span>—</span><span>{precio}</span></span>", unsafe_allow_html=True)
             usos = recetas.get(a.ArticuloId, [])
@@ -589,10 +660,6 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
                 ver_recetas = (a, usos)
             if c[-1].button(":material/close:", key=f"lc_quitar_{k}", help="Quitar de la lista"):
                 ejecutar(svc.quitar_item_lista, familia_id(), k, ok=f"'{a.ArticuloNombre}' quitado de la lista.")
-            if comprado:
-                items.append({"detalle_id": k, "cantidad": cantidad, "total": total or None})
-                estimado += subtotal
-                pagado_items += Decimal(str(total or 0))
 
     st.divider()
     costo_key = f"lc_costo_{lid}_{num(lista.ListaCompraTotal):.0f}"  # se recrea si cambia el estimado de la lista
@@ -746,13 +813,27 @@ def detalle_lista_comprada(lista, anteriores: dict, pago: dict, recetas: dict, s
     agrupar = toggle_agrupar(lista.ListaCompraId)
     compartir_lista(lista, agrupar)
     editar_supermercados_lista(lista, supers)
-    for pasillo, dets in agrupar_por_pasillo(lista.detalles, agrupar).items():
-        if pasillo:
-            st.markdown(f"#### :material/signpost: {escape(pasillo)}")
-        for det in dets:
+    with st.container(key="lc_comprada"):  # styles.py: sin tarjeta propia dentro de esta
+        filas_lista_comprada(lista, anteriores, recetas, {x.SupermercadoId: x.SupermercadoNombre for x in supers}, agrupar)
+
+
+@st.fragment
+def filas_lista_comprada(lista, anteriores: dict, recetas: dict, supers: dict[int, str], agrupar: bool) -> None:
+    """Artículos de una lista comprada por pasillo. Es un fragmento para abrir y plegar sin consultar la BD: al repetirse
+    la sesión ya está cerrada, no usar relaciones que no se hayan cargado antes."""
+    con_rango = lista.ListaCompraFechaDesde is not None
+
+    def cuantos(dets: list) -> str:
+        n = sum(1 for d in dets if d.ListaCompraDetalleComprado)
+        return plural(n, "comprado") if n == len(dets) else f"{n} de {plural(len(dets), 'comprado')}"
+
+    cuerpo = st.container(key=f"lc_hist_tabla_{lista.ListaCompraId}")
+    for _, dets, abierto in pasillos_plegables(cuerpo, lista.ListaCompraId,
+                                               agrupar_por_pasillo(lista.detalles, agrupar), cuantos):
+        for det in dets if abierto else ():
             a = det.articulo
             unidad = det.ListaCompraDetalleUnidad or a.ArticuloUnidad
-            with st.container(key=f"lc_hist_row_{det.ListaCompraDetalleId}"):
+            with cuerpo.container(key=f"lc_hist_row_{det.ListaCompraDetalleId}"):
                 fila, col_rec = st.columns([12, 1], vertical_alignment="center")
             boton_recetas(col_rec, a, recetas.get(a.ArticuloId, []), con_rango)
             if det.ListaCompraDetalleComprado:
@@ -767,7 +848,7 @@ def detalle_lista_comprada(lista, anteriores: dict, pago: dict, recetas: dict, s
                         var = texto_variacion(svc.variacion_precio(pu, previo.precio_unitario),
                                               f"compra del {fecha} ({moneda_unitaria(previo.precio_unitario)})")
                         precio += f" · {var}"
-                lugar = f" · en {escape(det.supermercado.SupermercadoNombre)}" if det.supermercado else ""
+                lugar = f" · en {escape(supers[det.SupermercadoId])}" if det.SupermercadoId in supers else ""
                 fila.markdown(f":material/check_circle: **{escape(a.ArticuloNombre)}** — "
                             f"{num(det.ListaCompraDetalleCantidadComprada):g} {escape(unidad)} "
                             f"<small>(sugerido {num(det.ListaCompraDetalleCantidad):g}){lugar}{precio}</small>",
@@ -1009,6 +1090,7 @@ def render(db) -> None:
     marcados = svc.listar_por_comprar(db, familia_id(), activos=articulos)
     listas = svc.listar_listas_compra(db, familia_id())
     panel_marcados(marcados)
+    descartar_marcas(listas)
 
     if not listas:
         st.info("Aún no hay listas de compras. Genera una con «Generar lista» o agrega un artículo con "

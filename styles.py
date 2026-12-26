@@ -186,7 +186,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
   font-weight: 600;
 }
 /* El detalle de una lista pendiente es un st.fragment: su contenedor no lleva key y se vería como otra tarjeta */
-[data-testid="stMain"] .st-key-lc_pendiente > [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]) {
+[data-testid="stMain"] :is(.st-key-lc_pendiente, .st-key-lc_comprada) > [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]) {
   background-color: transparent;
   border: none !important;
   box-shadow: none;
@@ -2250,23 +2250,32 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
    con sus rótulos visibles porque el encabezado de columnas se oculta. ---------- */
 /* ---------- Listas de Compras: tabla de la lista pendiente (ancha). Casilla, unidad, recetas y quitar con
    ancho fijo para que Cantidad (con − / +) muestre su número completo; el encabezado usa las mismas columnas. ---------- */
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"] {
+[class*="st-key-lc_row_"] [data-testid="stColumn"] {
   min-width: 0 !important;
   width: auto !important;
 }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(1) { flex: 0 0 1.5rem !important; }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(2) { flex: 4 1 0 !important; }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(3) { flex: 3 1 0 !important; }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(4) { flex: 0 0 4.5rem !important; }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(5) { flex: 2 1 0 !important; }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(6) { flex: 3 1 0 !important; }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(7) { flex: 0 0 4rem !important; }
-:is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(8) { flex: 0 0 2.75rem !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(1) { flex: 0 0 1.5rem !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(2) { flex: 4 1 0 !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(3) { flex: 3 1 0 !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(4) { flex: 0 0 4.5rem !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(5) { flex: 2 1 0 !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(6) { flex: 3 1 0 !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(7) { flex: 0 0 4rem !important; }
+[class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(8) { flex: 0 0 2.75rem !important; }
 /* Artículo sin marcar: cinco columnas. La tercera reúne cantidad, unidad, total y precio en una grilla con los mismos
    anchos que esas cuatro columnas (7.5rem = los 4.5rem de Unidad y las tres separaciones de 1rem). */
 [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(3) { flex: 8 1 7.5rem !important; }
 [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(4) { flex: 0 0 4rem !important; }
 [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(5) { flex: 0 0 2.75rem !important; }
+/* Encabezado de la tabla: una sola pieza, con los anchos de las ocho columnas de arriba */
+.ht-lc-cab {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 4fr) minmax(0, 3fr) 4.5rem minmax(0, 2fr) minmax(0, 3fr) 4rem 2.75rem;
+  gap: 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--subtitle-color);
+}
 .ht-lc-datos {
   display: grid;
   grid-template-columns: minmax(0, 3fr) 4.5rem minmax(0, 2fr) minmax(0, 3fr);
@@ -2276,8 +2285,32 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 [class*="st-key-lc_tabla_"] {
   container-type: inline-size;
 }
+/* Título de cada pasillo (plegable): botón a todo el ancho, con el nombre a la izquierda */
+[class*="st-key-lc_pas_"] button {
+  justify-content: flex-start;
+  min-height: 44px;
+  padding: 0.5rem 0.25rem !important;
+  border-bottom: 1px solid var(--border) !important;
+  border-radius: 0 !important;
+  text-align: left;
+}
+[class*="st-key-lc_pas_"] button > div {
+  width: 100%;
+  justify-content: flex-start;
+}
+[class*="st-key-lc_pas_"] button p {
+  font-size: 1rem;
+}
+[class*="st-key-lc_todos_pas_"] {
+  align-self: flex-end;
+}
+@media (hover: hover) and (pointer: fine) {
+  [class*="st-key-lc_pas_"] button:hover {
+    background-color: var(--antique-white) !important;
+  }
+}
 @container (max-width: 50rem) {
-  [class*="st-key-lc_cab_"] {
+  [class*="st-key-lc_tabla_"] > div:has(.ht-lc-cab) {
     display: none !important;
   }
   [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"] {
