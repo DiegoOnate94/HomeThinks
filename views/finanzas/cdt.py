@@ -7,9 +7,9 @@ import streamlit as st
 import reloj
 import services as svc
 import styles
-from database import SessionLocal
 from views.common import ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje, usuario_id
 from views.finanzas import input_monto
+from views.sesion import sesion_ventana
 
 NONCE = "cdt_form_nonce"
 PLAZOS_RAPIDOS = {90: "90 días", 180: "180 días", 360: "360 días", 540: "540 días", 720: "720 días"}
@@ -76,7 +76,7 @@ def seccion_metricas(cdts: list) -> None:
 def dialogo_nuevo_cdt(cuenta_id: int) -> None:
     """Apertura de un CDT con la cuenta fija ('Mis Cuentas' y página 'CDT'), en ventana corrediza desde la
     derecha (fondo blanco por st-key-cta_drawer_cdt, en styles.py)."""
-    with st.container(key="cta_drawer_cdt"), SessionLocal() as db:
+    with st.container(key="cta_drawer_cdt"), sesion_ventana() as db:
         try:
             cuenta = svc.obtener_cuenta(db, familia_id(), cuenta_id)
         except svc.ServiceError as e:
@@ -318,8 +318,8 @@ def seccion_cerrados(cdts: list) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Ventanas corredizas (como en Mis Cuentas): abrir un CDT y las acciones de cada CDT. Abren su propia sesión de
-# BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la ventana se cierra.
+# Ventanas corredizas (como en Mis Cuentas): abrir un CDT y las acciones de cada CDT. Leen con `sesion_ventana()` porque
+# se vuelven a ejecutar solas; al guardar, la página se recarga y la ventana se cierra.
 # styles.py les pone fondo blanco (st-key-cdt_drawer_*).
 # ---------------------------------------------------------------------------
 def _cuentas_cdt(db) -> list:
@@ -333,7 +333,7 @@ def ventana_abrir() -> None:
     """Apertura desde esta vista: primero se elige la cuenta de la que sale el capital."""
     from views.finanzas import indice_principal
 
-    with st.container(key="cdt_drawer_abrir"), SessionLocal() as db:
+    with st.container(key="cdt_drawer_abrir"), sesion_ventana() as db:
         cuentas = _cuentas_cdt(db)
         if not cuentas:
             st.info("Para abrir un CDT primero crea una cuenta de ahorro en 'Mis Cuentas'.")
@@ -361,7 +361,7 @@ def ventana_accion(accion: str, cdt_id: int, nombre: str) -> None:
 
 
 def _contenido_accion(accion: str, cdt_id: int) -> None:
-    with st.container(key=f"cdt_drawer_{accion}"), SessionLocal() as db:
+    with st.container(key=f"cdt_drawer_{accion}"), sesion_ventana() as db:
         cdt = next((c for c in svc.listar_cdts(db, familia_id()) if c.CDTId == cdt_id and c.CDTEstado == "A"), None)
         if cdt is None:
             st.info("Este CDT ya no está activo. Cierra la ventana para actualizar la página.")

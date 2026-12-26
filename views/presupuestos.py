@@ -6,9 +6,9 @@ import streamlit as st
 import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
-from database import SessionLocal
 from views.common import (MESES, ajuste_inicio_mes, ejecutar, familia_id, icono_html, mostrar_flash, moneda, num,
                           porcentaje, rango_periodo)
+from views.sesion import sesion_ventana
 
 UMBRAL_ALERTA = 85
 AYUDA_PASILLOS = ("Pasillos de Artículos y Despensa cuyo costo se carga a esta subcategoría al cerrar una lista de "
@@ -106,7 +106,7 @@ def fila_ejecucion(e, pasillos: list[str] = ()) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Ventanas corredizas (como en Mis Cuentas): definir, copiar y editar. Abren su propia sesión de BD porque se
+# Ventanas corredizas (como en Mis Cuentas): definir, copiar y editar. Leen con `sesion_ventana()` porque se
 # vuelven a ejecutar solas; al guardar, ejecutar() recarga la página y la ventana se cierra.
 # styles.py les pone fondo blanco (st-key-pre_drawer_*).
 # ---------------------------------------------------------------------------
@@ -116,7 +116,7 @@ def ventana_editar(presupuesto_id: int, nombre: str, anio: int, mes: int) -> Non
 
 
 def _contenido_editar(presupuesto_id: int, anio: int, mes: int) -> None:
-    with st.container(key="pre_drawer_editar"), SessionLocal() as db:
+    with st.container(key="pre_drawer_editar"), sesion_ventana() as db:
         e = next((x for x in svc.obtener_ejecucion_presupuesto(db, familia_id(), anio, mes)
                   if x.presupuesto_id == presupuesto_id), None)
         if e is None:
@@ -144,7 +144,7 @@ def ventana_definir(anio: int, mes: int) -> None:
 
 
 def _contenido_definir(anio: int, mes: int) -> None:
-    with st.container(key="pre_drawer_definir"), SessionLocal() as db:
+    with st.container(key="pre_drawer_definir"), sesion_ventana() as db:
         form_presupuesto(db, anio, mes, svc.obtener_ejecucion_presupuesto(db, familia_id(), anio, mes))
 
 

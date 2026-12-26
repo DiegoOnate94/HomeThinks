@@ -10,6 +10,7 @@ import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import color_ui, ejecutar, familia_id, flash, icono_html, mostrar_flash, num, plural, usuario_id
+from views.sesion import sesion_ventana
 
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 ICONO_MOMENTO = {"D": "coffee", "A": "lunch_dining", "C": "dinner_dining", "S": "nutrition"}
@@ -332,14 +333,14 @@ def grilla_semana(desde: date, hasta: date, hoy: date, por_dia: dict) -> str:
 
 
 # Ventanas corredizas (como en Artículos y Despensa y el Recetario): st.dialog con position="right", panel a
-# todo el alto que entra desde la derecha. Consultan con su propia sesión porque se vuelven a ejecutar solas
+# todo el alto que entra desde la derecha. Leen con `sesion_ventana()` porque se vuelven a ejecutar solas
 # al cambiar sus campos; al guardar, ejecutar() / asignar_receta() recargan la página y la ventana se cierra.
 # styles.py les pone fondo blanco por el contenedor st-key-menu_drawer_*.
 
 @st.dialog("Asignar receta", width="medium", position="right", icon=":material/add:")
 def ventana_asignar(desde: date, hasta: date) -> None:
     hoy = reloj.hoy()
-    with st.container(key="menu_drawer_asignar"), SessionLocal() as db:
+    with st.container(key="menu_drawer_asignar"), sesion_ventana() as db:
         por_nombre = {r.RecetaNombre: r for r in svc.listar_recetas(db, familia_id(), con_ingredientes=False)}
         # El contenedor con key mantiene las 7 columnas del calendario en el móvil (ver styles.py).
         with st.container(key="menu_cal_grid"):
@@ -370,19 +371,19 @@ def ventana_asignar(desde: date, hasta: date) -> None:
 
 @st.dialog("Copiar comidas a otro rango", width="medium", position="right", icon=":material/content_copy:")
 def ventana_copiar(desde: date, hasta: date) -> None:
-    with st.container(key="menu_drawer_copiar"), SessionLocal() as db:
+    with st.container(key="menu_drawer_copiar"), sesion_ventana() as db:
         copiar_rango(db, reloj.hoy(), desde, hasta)
 
 
 @st.dialog("Eliminar comidas de un rango", width="medium", position="right", icon=":material/delete:")
 def ventana_eliminar(desde: date, hasta: date) -> None:
-    with st.container(key="menu_drawer_eliminar"), SessionLocal() as db:
+    with st.container(key="menu_drawer_eliminar"), sesion_ventana() as db:
         eliminar_rango(db, desde, hasta)
 
 
 @st.dialog("Editar comida", width="medium", position="right", icon=":material/edit:")
 def ventana_editar_comida(menu_dia_id: int) -> None:
-    with st.container(key="menu_drawer_editar"), SessionLocal() as db:
+    with st.container(key="menu_drawer_editar"), sesion_ventana() as db:
         try:
             m = svc.obtener_menu_dia(db, familia_id(), menu_dia_id)
         except svc.ServiceError as e:

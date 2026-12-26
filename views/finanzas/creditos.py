@@ -10,6 +10,7 @@ import styles
 from database import SessionLocal
 from views.common import (ejecutar, familia_id, firma_filas, flash, moneda, mostrar_flash, num, plural, porcentaje,
                           selector_id, usuario_id)
+from views.sesion import sesion_ventana
 
 NONCE = "cre_form_nonce"
 
@@ -534,13 +535,13 @@ def tarjeta_credito(credito, cuentas: list) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Ventanas corredizas (como en Mis Cuentas): nuevo crédito y las acciones de cada crédito. Abren su propia sesión
-# de BD porque se vuelven a ejecutar solas; al guardar, ejecutar() recarga la página y la ventana se cierra.
+# Ventanas corredizas (como en Mis Cuentas): nuevo crédito y las acciones de cada crédito. Leen con `sesion_ventana()`
+# porque se vuelven a ejecutar solas; al guardar, ejecutar() recarga la página y la ventana se cierra.
 # styles.py les pone fondo blanco (st-key-cred_drawer_*).
 # ---------------------------------------------------------------------------
 @st.dialog("Nuevo crédito", width="medium", position="right", icon=":material/add:")
 def ventana_nuevo() -> None:
-    with st.container(key="cred_drawer_nuevo"), SessionLocal() as db:
+    with st.container(key="cred_drawer_nuevo"), sesion_ventana() as db:
         form_nuevo_credito(svc.listar_cuentas(db, familia_id(), con_bolsillos=False))
 
 
@@ -562,7 +563,7 @@ def ventana_accion(accion: str, credito_id: int, nombre: str) -> None:
 
 
 def _contenido_accion(accion: str, credito_id: int) -> None:
-    with st.container(key=f"cred_drawer_{accion}"), SessionLocal() as db:
+    with st.container(key=f"cred_drawer_{accion}"), sesion_ventana() as db:
         # Un crédito pagado solo se puede eliminar.
         credito = next((c for c in svc.listar_creditos(db, familia_id(), incluir_pagados=accion == "eliminar")
                         if c.CreditoId == credito_id), None)

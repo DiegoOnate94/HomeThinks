@@ -10,6 +10,7 @@ from database import SessionLocal
 from views.common import (plural, color_ui, icono_html, ejecutar, etiqueta_articulo, familia_id, moneda, mostrar_flash, num,
                           nombre_frecuencia, panel_carga_masiva, usuario_id)
 from views.despensa import OPC_FRECUENCIA, UNIDADES, selector_pasillo
+from views.sesion import sesion_ventana
 
 
 def vista_previa_recetas(validos: list[dict]) -> list[dict]:
@@ -184,7 +185,7 @@ def dialogo_receta(receta_id: int, nombre: str) -> None:
 
 def _contenido_dialogo_receta(receta_id: int) -> None:
     """Ventana para editar los datos de la receta y sus ingredientes sin que se cierre al guardar."""
-    with st.container(key="rec_drawer_editar"), SessionLocal() as db:
+    with st.container(key="rec_drawer_editar"), sesion_ventana() as db:
         try:
             r = svc.obtener_receta(db, familia_id(), receta_id)
         except svc.ServiceError as e:
@@ -244,7 +245,7 @@ def ventana_nueva_receta() -> None:
 @st.dialog("Importar recetas desde Excel", width="medium", position="right", icon=":material/upload_file:")
 def ventana_importar_recetas() -> None:
     # Sesión propia: la ventana se vuelve a ejecutar sola (sin el resto de la página) al subir el archivo.
-    with st.container(key="rec_drawer_importar"), SessionLocal() as db:
+    with st.container(key="rec_drawer_importar"), sesion_ventana() as db:
         panel_carga_masiva(
             db, clave="rec", entidad="recetas", plantilla=svc.plantilla_recetas,
             analizar=svc.analizar_importacion_recetas, importar=svc.importar_recetas,

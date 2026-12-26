@@ -16,6 +16,7 @@ from views.acceso import PARAM_INVITACION
 from views.common import (MESES, cambiar_familia, campos_codigo, campos_nueva_clave, ejecutar, familia_id,
                           familias_archivadas, form_crear_familia,
                           guardar_seguridad, mostrar_flash, selector_pais, usuario_id)
+from views.sesion import sesion_ventana
 
 AYUDA_ROLES = ("Administrador: registra y gestiona a los miembros. Miembro: registra y edita todo. "
                "Solo lectura: consulta, sin guardar cambios.")
@@ -241,7 +242,7 @@ def _mis_familias(familias: list[svc.FamiliaVista]) -> None:
 
 
 # Ventanas corredizas (como en Mis Cuentas): agregar persona, editar la familia, crear otra y las opciones de cada
-# miembro. Abren su propia sesión de BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la
+# miembro. Leen con `sesion_ventana()` porque se vuelven a ejecutar solas; al guardar, la página se recarga y la
 # ventana se cierra (salvo al crear una invitación: el QR se muestra en la misma ventana).
 # styles.py les pone fondo blanco (st-key-hog_drawer_*).
 
@@ -251,7 +252,7 @@ def _familia_activa(db) -> svc.FamiliaVista | None:
 
 @st.dialog("Agregar persona", width="medium", position="right", icon=":material/group_add:")
 def ventana_agregar() -> None:
-    with st.container(key="hog_drawer_agregar"), SessionLocal() as db:
+    with st.container(key="hog_drawer_agregar"), sesion_ventana() as db:
         familia = _familia_activa(db)
         if familia is None or not familia.es_propietario or familia.es_personal:
             st.info("Solo el propietario puede invitar o agregar personas a esta familia.")
@@ -261,7 +262,7 @@ def ventana_agregar() -> None:
 
 @st.dialog("Editar familia", width="medium", position="right", icon=":material/edit:")
 def ventana_editar_familia() -> None:
-    with st.container(key="hog_drawer_familia"), SessionLocal() as db:
+    with st.container(key="hog_drawer_familia"), sesion_ventana() as db:
         familia = _familia_activa(db)
         if familia is None or familia.rol != svc.ROL_ADMIN:
             st.info("Solo un administrador puede editar la familia.")
@@ -283,7 +284,7 @@ def ventana_miembro(miembro_id: int, nombre: str) -> None:
 
 
 def _contenido_miembro(miembro_id: int) -> None:
-    with st.container(key="hog_drawer_miembro"), SessionLocal() as db:
+    with st.container(key="hog_drawer_miembro"), sesion_ventana() as db:
         familia = _familia_activa(db)
         m = next((x for x in svc.listar_miembros(db, familia_id()) if x.usuario_id == miembro_id), None)
         if familia is None or m is None:
@@ -340,11 +341,11 @@ def render_familia(db) -> None:
 # Mi Cuenta
 # ---------------------------------------------------------------------------
 # Ventanas corredizas (como en Familia y Miembros): editar mis datos, cambiar la contraseña o el código y cerrar las
-# sesiones. Abren su propia sesión de BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la
+# sesiones. Leen con `sesion_ventana()` porque se vuelven a ejecutar solas; al guardar, la página se recarga y la
 # ventana se cierra. styles.py les pone fondo blanco (st-key-mic_drawer_*).
 @st.dialog("Editar mis datos", width="medium", position="right", icon=":material/person:")
 def ventana_datos() -> None:
-    with st.container(key="mic_drawer_datos"), SessionLocal() as db:
+    with st.container(key="mic_drawer_datos"), sesion_ventana() as db:
         u = svc.obtener_usuario_activo(db, usuario_id())
         with st.form("form_perfil", border=False):
             nombre = st.text_input("Nombre", value=u.UsuarioNombre, max_chars=150)

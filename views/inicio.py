@@ -10,11 +10,11 @@ import streamlit as st
 import reloj
 import services as svc
 import styles
-from database import SessionLocal
 from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga, fila_nota_html
 from views.common import (MESES, ajuste_inicio_mes, color_ui, familia_id, icono_html, moneda, mostrar_flash, navegar, num, plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
 from views.menu import CLAVE_RANGO, MOMENTOS_GRILLA, desmarcar_comida, preparar_comida
+from views.sesion import sesion_ventana
 
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 ICONO_VENCIMIENTO = {"Recurrente": "event_repeat", "Crédito": "request_quote", "Tarjeta": "credit_card",
@@ -369,7 +369,7 @@ def _ventana_comida(menu_id: int, fecha: date, momento: str, receta: str, comens
 
 @st.dialog("Calendario", width="small", icon=":material/event_note:")
 def _ventana_dia(d: date, lectura: bool) -> None:
-    with st.container(key="ini_drawer_dia"), SessionLocal() as db:
+    with st.container(key="ini_drawer_dia"), sesion_ventana() as db:
         notas = svc.listar_calendario(db, familia_id(), d, d)
         st.markdown(f"#### {fecha_larga(d)}")
         _filas([fila_nota_html(n) for n in notas], "No hay notas ni eventos este día.")
@@ -387,16 +387,9 @@ def _mover_menu(dias: int | None) -> None:
 
 
 @st.fragment
-def _menu_dias(hoy: date, lectura: bool, prestada: list) -> None:
-    """Tarjeta del menú. Es un fragmento: al cambiar de día solo se vuelve a consultar el menú, no todo el Dashboard.
-    `prestada` trae la sesión de la página para la primera vez (abrir otra son unos tres viajes más a la base); al
-    repetirse solo, la lista ya está vacía y abre la suya."""
-    if prestada:
-        db = prestada.pop()
-        with seccion_segura("el menú", db):
-            _grilla_menu(db, hoy, lectura)
-        return
-    with SessionLocal() as db, seccion_segura("el menú", db):
+def _menu_dias(hoy: date, lectura: bool) -> None:
+    """Tarjeta del menú. Es un fragmento: al cambiar de día solo se vuelve a consultar el menú, no todo el Dashboard."""
+    with sesion_ventana() as db, seccion_segura("el menú", db):
         _grilla_menu(db, hoy, lectura)
 
 
@@ -521,7 +514,7 @@ def render(db) -> None:
     lectura = solo_lectura(db)
     c = st.columns([3, 2])
     with c[0]:
-        _menu_dias(r.hoy, lectura, [db])
+        _menu_dias(r.hoy, lectura)
     with c[1], seccion_segura("el calendario", db):
         _calendario(db, r.hoy, lectura)
 

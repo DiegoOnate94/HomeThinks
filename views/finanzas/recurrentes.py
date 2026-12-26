@@ -10,6 +10,7 @@ import styles
 from database import SessionLocal
 from views.common import ejecutar, familia_id, firma_filas, flash, mostrar_flash, num, plural, usuario_id
 from views.finanzas import editor_reparto, etiqueta_cuenta, input_monto, input_tasa, monto_cuenta
+from views.sesion import sesion_ventana
 
 NONCE = "rec_form_nonce"
 TABLA_NONCE = "rec_tabla_nonce"
@@ -362,13 +363,13 @@ def panel_acciones(db, rec) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Ventanas corredizas (como en Mis Cuentas): nuevo, editar y registrar una ocurrencia. Abren su propia sesión de
-# BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la ventana se cierra.
+# Ventanas corredizas (como en Mis Cuentas): nuevo, editar y registrar una ocurrencia. Leen con `sesion_ventana()` porque
+# se vuelven a ejecutar solas; al guardar, la página se recarga y la ventana se cierra.
 # styles.py les pone fondo blanco (st-key-rcr_drawer_*).
 # ---------------------------------------------------------------------------
 @st.dialog("Nuevo movimiento recurrente", width="medium", position="right", icon=":material/add:")
 def ventana_nuevo() -> None:
-    with st.container(key="rcr_drawer_nuevo"), SessionLocal() as db:
+    with st.container(key="rcr_drawer_nuevo"), sesion_ventana() as db:
         form_nuevo(db, svc.listar_cuentas(db, familia_id(), con_bolsillos=False))
 
 
@@ -386,7 +387,7 @@ def ventana_editar(recurrente_id: int, nombre: str) -> None:
 
 
 def _contenido_editar(recurrente_id: int) -> None:
-    with st.container(key="rcr_drawer_editar"), SessionLocal() as db:
+    with st.container(key="rcr_drawer_editar"), sesion_ventana() as db:
         rec = _recurrente_en_ventana(db, recurrente_id)
         if rec is None:
             return
@@ -403,7 +404,7 @@ def _contenido_editar(recurrente_id: int) -> None:
 
 @st.dialog("Registrar recurrente", width="medium", position="right", icon=":material/check_circle:")
 def ventana_registrar(recurrente_id: int, fecha: date) -> None:
-    with st.container(key="rcr_drawer_registrar"), SessionLocal() as db:
+    with st.container(key="rcr_drawer_registrar"), sesion_ventana() as db:
         pendientes = svc.pendientes_recurrentes(svc.recurrentes_visibles(db, familia_id()))
         o = next((x for x in pendientes
                   if x.recurrente.MovimientoRecurrenteId == recurrente_id and x.fecha == fecha), None)

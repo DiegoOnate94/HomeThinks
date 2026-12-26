@@ -15,6 +15,7 @@ from views import acceso, calendario, compras, despensa, finanzas, hogar, inicio
 from views.common import (aviso_sin_conexion, cambiar_familia, cerrar_sesion, familia_id, navegar, plural, seccion_segura,
                           sesion_activa, usuario_id, zona_activa)
 from views.finanzas import cdt, creditos, prestamos, recurrentes
+from views.sesion import sesion_pagina
 
 st.set_page_config(page_title="HomeThinks", page_icon=styles.FAVICON, layout="wide")
 styles.aplicar_estilos()
@@ -145,7 +146,7 @@ def _elegir_familia() -> None:
 
 # Una sola sesión de base de datos por ejecución: con una base externa, abrir cada una cuesta unos tres viajes por la
 # red (comprobar la conexión, abrir la transacción y cerrarla), y lo ya consultado se reutiliza (svc._memoria).
-with SessionLocal() as db:
+with SessionLocal() as db, sesion_pagina(db):  # las ventanas que se abren en esta ejecución usan la misma
     # Sin sesión vigente y una familia activa no se dibuja nada más.
     with aviso_sin_conexion():
         familias = acceso.validar(db)

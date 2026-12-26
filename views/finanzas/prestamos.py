@@ -15,6 +15,7 @@ import styles
 from database import SessionLocal
 from views.common import ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje, usuario_id
 from views.finanzas import input_monto
+from views.sesion import sesion_ventana
 
 SIN_CUENTA = 0
 SOLO_VALOR, CON_TASA = "valor", "tasa"
@@ -509,8 +510,8 @@ def panel_tipo(todos: list, tipo: str):
 
 
 # ---------------------------------------------------------------------------
-# Ventanas corredizas (como en Mis Cuentas): nuevo préstamo de cada tipo y las acciones de cada préstamo. Abren
-# su propia sesión de BD porque se vuelven a ejecutar solas; al guardar, la página se recarga y la ventana se
+# Ventanas corredizas (como en Mis Cuentas): nuevo préstamo de cada tipo y las acciones de cada préstamo. Leen con
+# `sesion_ventana()` porque se vuelven a ejecutar solas; al guardar, la página se recarga y la ventana se
 # cierra. styles.py les pone fondo blanco (st-key-prs_drawer_*).
 # ---------------------------------------------------------------------------
 def _cuentas(db) -> list:
@@ -525,7 +526,7 @@ def ventana_nuevo(tipo: str) -> None:
 
 
 def _contenido_nuevo(tipo: str) -> None:
-    with st.container(key=f"prs_drawer_nuevo_{tipo}"), SessionLocal() as db:
+    with st.container(key=f"prs_drawer_nuevo_{tipo}"), sesion_ventana() as db:
         form_nuevo_prestamo(tipo, _cuentas(db), svc.listar_contrapartes(db, familia_id(), tipo))
 
 
@@ -545,7 +546,7 @@ def ventana_accion(accion: str, prestamo) -> None:
 
 def _contenido_accion(accion: str, prestamo_id: int, tipo: str) -> None:
     t = TEXTOS[tipo]
-    with st.container(key=f"prs_drawer_{accion}"), SessionLocal() as db:
+    with st.container(key=f"prs_drawer_{accion}"), sesion_ventana() as db:
         prestamo = next((p for p in svc.listar_prestamos(db, familia_id(), tipo=tipo)
                          if p.PrestamoId == prestamo_id and p.PrestamoEstado == "A"), None)
         if prestamo is None:

@@ -11,6 +11,7 @@ import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import (MESES, ejecutar, familia_id, flash, moneda, mostrar_flash, navegar, num, plural, porcentaje,
                           firma_filas, rango_periodo, restaurar_seleccion, selector_id, usuario_id)
+from views.sesion import sesion_ventana
 
 # Texto exacto de la opción del menú lateral (app.py) para los botones que llevan a Tarjetas.
 OPCION_TARJETAS = "Tarjetas"
@@ -289,7 +290,7 @@ def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict
 
 
 # Ventanas corredizas (como en Cocina): st.dialog con position="right", panel a todo el alto que entra desde la
-# derecha. Consultan con su propia sesión porque se vuelven a ejecutar solas al cambiar sus campos; al guardar,
+# derecha. Leen con `sesion_ventana()` porque se vuelven a ejecutar solas al cambiar sus campos; al guardar,
 # ejecutar() recarga la página y la ventana se cierra. styles.py les pone fondo blanco (st-key-cta_drawer_*).
 
 def _cuenta_en_ventana(db, cuenta_id: int):
@@ -304,7 +305,7 @@ def ventana_opciones_cuenta(cuenta_id: int, nombre: str) -> None:
 
 
 def _contenido_opciones_cuenta(cuenta_id: int) -> None:
-    with st.container(key="cta_drawer_opciones"), SessionLocal() as db:
+    with st.container(key="cta_drawer_opciones"), sesion_ventana() as db:
         c = _cuenta_en_ventana(db, cuenta_id)
         if c is None or not svc.saldo_visible(c):
             st.info("Esta cuenta ya no está disponible. Cierra la ventana para actualizar la página.")
@@ -370,7 +371,7 @@ def ventana_opciones_bolsillo(bolsillo_id: int, nombre: str) -> None:
 
 
 def _contenido_opciones_bolsillo(bolsillo_id: int) -> None:
-    with st.container(key="cta_drawer_bolsillo"), SessionLocal() as db:
+    with st.container(key="cta_drawer_bolsillo"), sesion_ventana() as db:
         b = _cuenta_en_ventana(db, bolsillo_id)
         padre = _cuenta_en_ventana(db, b.CuentaPadreId) if b is not None and b.CuentaPadreId else None
         if padre is None:
@@ -459,7 +460,7 @@ def form_mover_a_bolsillo(cuenta, cuentas_raiz) -> None:
 @st.dialog("Nueva cuenta", width="medium", position="right", icon=":material/add:")
 def ventana_nueva_cuenta() -> None:
     with st.container(key="cta_drawer_nueva"):
-        with SessionLocal() as db:
+        with sesion_ventana() as db:
             monedas = svc.listar_monedas(db)
             titulares = svc.opciones_titular(db, familia_id())
         form_nueva_cuenta(monedas, titulares)
@@ -549,7 +550,7 @@ def _ordenar_en_ventana(fn, *args, ok: str | None = None) -> None:
 @st.dialog("Ordenar cuentas", width="medium", position="right", icon=":material/swap_vert:", on_dismiss="rerun")
 def ventana_orden_cuentas() -> None:
     with st.container(key="cta_drawer_orden"):
-        with SessionLocal() as db:
+        with sesion_ventana() as db:
             raiz = [x for x in svc.listar_cuentas(db, familia_id()) if x.CuentaPadreId is None]
         panel_orden_cuentas(raiz)
         st.divider()
@@ -1213,7 +1214,7 @@ def panel_compra(compra) -> None:
 
 @st.dialog("Editar compra", width="medium", position="right", icon=":material/edit:")
 def ventana_editar_compra(tarjeta_id: int, compra_id: int) -> None:
-    with st.container(key="tcr_drawer_editar"), SessionLocal() as db:
+    with st.container(key="tcr_drawer_editar"), sesion_ventana() as db:
         compra = next((x for x in svc.listar_compras_tarjeta(db, familia_id(), tarjeta_id, incluir_anuladas=False)
                        if x.CompraTarjetaId == compra_id), None)
         if compra is None:
@@ -1395,7 +1396,7 @@ def ventana_nueva_compra(tarjeta_id: int, nombre: str) -> None:
 
 
 def _contenido_nueva_compra(tarjeta_id: int) -> None:
-    with st.container(key="tcr_drawer_compra"), SessionLocal() as db:
+    with st.container(key="tcr_drawer_compra"), sesion_ventana() as db:
         t = _tarjeta_en_ventana(db, tarjeta_id)
         if t is not None:
             form_nueva_compra(t, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
@@ -1408,7 +1409,7 @@ def ventana_pagar_tarjeta(tarjeta_id: int, nombre: str) -> None:
 
 
 def _contenido_pagar_tarjeta(tarjeta_id: int) -> None:
-    with st.container(key="tcr_drawer_pagar"), SessionLocal() as db:
+    with st.container(key="tcr_drawer_pagar"), sesion_ventana() as db:
         t = _tarjeta_en_ventana(db, tarjeta_id)
         if t is None:
             return
@@ -1756,7 +1757,7 @@ def form_editar_categoria(cat, etiquetas: list[str]) -> None:
         ejecutar_baja(svc.eliminar_categoria, familia_id(), cat.CategoriaId, nombre=cat.CategoriaNombre)
 
 
-# Ventanas corredizas de Categorías (como en Mis Cuentas): nueva y editar. Abren su propia sesión de BD; al
+# Ventanas corredizas de Categorías (como en Mis Cuentas): nueva y editar. Leen con `sesion_ventana()`; al
 # guardar, ejecutar() recarga la página y la ventana se cierra. styles.py les pone fondo blanco
 # (st-key-cat_drawer_*).
 
@@ -1771,7 +1772,7 @@ def ventana_editar_categoria(categoria_id: int, nombre: str) -> None:
 
 
 def _contenido_editar_categoria(categoria_id: int) -> None:
-    with st.container(key="cat_drawer_editar"), SessionLocal() as db:
+    with st.container(key="cat_drawer_editar"), sesion_ventana() as db:
         categorias = svc.listar_categorias(db, familia_id())
         cat = next((c for c in categorias if c.CategoriaId == categoria_id), None)
         if cat is None:
@@ -1784,7 +1785,7 @@ def _contenido_editar_categoria(categoria_id: int) -> None:
 
 @st.dialog("Nueva categoría", width="medium", position="right", icon=":material/add:")
 def ventana_nueva_categoria() -> None:
-    with st.container(key="cat_drawer_nueva"), SessionLocal() as db:
+    with st.container(key="cat_drawer_nueva"), sesion_ventana() as db:
         form_nueva_categoria(_rubros(svc.listar_categorias(db, familia_id())))
 
 
@@ -2027,13 +2028,13 @@ def historial_transacciones(db) -> None:
 
 @st.dialog("Registrar ingreso o gasto", width="medium", position="right", icon=":material/bolt:")
 def ventana_movimiento() -> None:
-    with st.container(key="trx_drawer_movimiento"), SessionLocal() as db:
+    with st.container(key="trx_drawer_movimiento"), sesion_ventana() as db:
         form_movimiento(db)
 
 
 @st.dialog("Transferir o pagar tarjeta", width="medium", position="right", icon=":material/sync_alt:")
 def ventana_transferencia() -> None:
-    with st.container(key="trx_drawer_transferencia"), SessionLocal() as db:
+    with st.container(key="trx_drawer_transferencia"), sesion_ventana() as db:
         form_transferencia(db)
 
 

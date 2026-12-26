@@ -8,6 +8,7 @@ import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, mostrar_flash, nombre_frecuencia,
                           num, panel_carga_masiva)
+from views.sesion import sesion_ventana
 
 UNIDADES = ["und", "g", "kg", "ml", "l", "lb", "paquete"]
 OPC_FRECUENCIA = [None, *svc.FRECUENCIAS]
@@ -235,7 +236,7 @@ def ventana_nuevo_articulo(pasillos: list[str]) -> None:
 @st.dialog("Importar artículos desde Excel", width="medium", position="right", icon=":material/upload_file:")
 def ventana_importar_articulos() -> None:
     # Sesión propia: la ventana se vuelve a ejecutar sola (sin el resto de la página) al subir el archivo.
-    with st.container(key="art_drawer_importar"), SessionLocal() as db:
+    with st.container(key="art_drawer_importar"), sesion_ventana() as db:
         panel_carga_masiva(
             db, clave="art", entidad="artículos", plantilla=svc.plantilla_articulos,
             analizar=svc.analizar_importacion_articulos, importar=svc.importar_articulos,
@@ -250,7 +251,7 @@ SIN_SUBCATEGORIA = "Sin categoría (la que elijas al cerrar)"
 
 @st.dialog("Pasillos y presupuesto", width="medium", position="right", icon=":material/signpost:")
 def ventana_pasillos() -> None:
-    with st.container(key="art_drawer_pasillos"), SessionLocal() as db:
+    with st.container(key="art_drawer_pasillos"), sesion_ventana() as db:
         subcategorias, mapa = svc.subcategorias_y_pasillos(db, familia_id())
         form_pasillos(svc.pasillos_presupuesto(db, familia_id(), mapa), subcategorias)
 
@@ -409,8 +410,8 @@ def controles_pagina_articulos(pagina: int, paginas: int, inicio: int, fin: int,
 @st.dialog("Editar artículo", width="medium", position="right", icon=":material/edit:")
 def ventana_editar_articulo(articulo_id: int) -> None:
     """Ventana corrediza de "Editar" (como "Nuevo artículo"): editar, agregar a una lista de compras o eliminar.
-    Consulta con su propia sesión: la ventana se vuelve a ejecutar sola al cambiar sus campos."""
-    with st.container(key="art_drawer_editar"), SessionLocal() as db:
+    Lee con `sesion_ventana()`: la ventana se vuelve a ejecutar sola al cambiar sus campos."""
+    with st.container(key="art_drawer_editar"), sesion_ventana() as db:
         articulos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)  # también da los pasillos
         v = next((x for x in articulos if x.articulo.ArticuloId == articulo_id and x.articulo.ArticuloEstado == "A"),
                  None)

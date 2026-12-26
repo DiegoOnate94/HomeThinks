@@ -13,6 +13,7 @@ from views.common import (plural, ejecutar, familia_id, flash, form_agregar_comp
                           mostrar_flash, nombre_frecuencia, num, porcentaje, seccion_segura, selector_id, solo_lectura,
                           usuario_id, firma_filas)
 from views.finanzas import editor_reparto, input_tasa
+from views.sesion import sesion_ventana
 
 SIN_PASILLO = "Sin pasillo"
 
@@ -117,7 +118,7 @@ def dialogo_marcar() -> None:
 
     Va en una ventana corrediza: cada clic solo la redibuja, y al cerrarla se actualiza el resto de la vista.
     """
-    with st.container(key="lc_drawer_marcar"), SessionLocal() as db:
+    with st.container(key="lc_drawer_marcar"), sesion_ventana() as db:
         st.caption("Marca lo que se acabó: cada marca se guarda al instante.")
         with st.container(border=True):
             with st.container(key="lc_m_filtros"):
@@ -950,14 +951,14 @@ def vista_previa_lista(previa, todas: bool, frecuencia: str) -> None:
 
 
 # Ventanas corredizas (como en Artículos y Despensa, el Recetario y el Planificador): st.dialog con
-# position="right", panel a todo el alto que entra desde la derecha. Consultan con su propia sesión porque se
+# position="right", panel a todo el alto que entra desde la derecha. Leen con `sesion_ventana()` porque se
 # vuelven a ejecutar solas al cambiar sus campos; al guardar, ejecutar() recarga la página y la ventana se
 # cierra. styles.py les pone fondo blanco por el contenedor st-key-lc_drawer_*.
 
 @st.dialog("Generar lista de compras", width="medium", position="right", icon=":material/add:")
 def ventana_generar() -> None:
     hoy = reloj.hoy()
-    with st.container(key="lc_drawer_generar"), SessionLocal() as db:
+    with st.container(key="lc_drawer_generar"), sesion_ventana() as db:
         marcados = svc.listar_por_comprar(db, familia_id())
         # Tipo de lista = frecuencia de compra del artículo. Fuera de un form para que al cambiarlo se
         # ajuste el rango sugerido: 7 días semanal, 15 quincenal, 30 mensual.
@@ -1003,7 +1004,7 @@ def ventana_generar() -> None:
 
 @st.dialog("Agregar artículo manualmente", width="medium", position="right", icon=":material/edit_note:")
 def ventana_agregar() -> None:
-    with st.container(key="lc_drawer_agregar"), SessionLocal() as db:
+    with st.container(key="lc_drawer_agregar"), sesion_ventana() as db:
         st.caption("Para lo que se te acabó, por ejemplo: 1 bolsa de arroz.")
         articulos = [v.articulo for v in svc.listar_articulos(db, familia_id())]
         pendientes = svc.listar_listas_compra(db, familia_id(), estado="P")
@@ -1012,7 +1013,7 @@ def ventana_agregar() -> None:
 
 @st.dialog("Supermercados", width="medium", position="right", icon=":material/storefront:")
 def ventana_supermercados() -> None:
-    with st.container(key="lc_drawer_supermercados"), SessionLocal() as db:
+    with st.container(key="lc_drawer_supermercados"), sesion_ventana() as db:
         st.caption("Anota dónde compras. Al cerrar una lista eliges en qué supermercado compraste cada artículo, y "
                    "así se comparan sus precios.")
         n = st.session_state.get("lc_sup_nonce", 0)
