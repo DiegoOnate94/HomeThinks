@@ -24,7 +24,7 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from sqlalchemy import (Integer, and_, case, cast, event, false, func, inspect as sa_inspect, literal, null, or_, select,
+from sqlalchemy import (Integer, and_, case, cast, event, exists, false, func, inspect as sa_inspect, literal, null, or_, select,
                         true, union_all, update)
 from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, selectinload
 
@@ -4044,17 +4044,39 @@ def obtener_cuenta(db: Session, familia_id: int, cuenta_id: int) -> Cuenta:
     return _get_cuenta(db, familia_id, cuenta_id)
 
 
+def _columnas_uso(familia_id: int) -> list:
+    """Columnas 1 / 0: si la familia tiene créditos, CDT, préstamos y recurrentes de los que muestran `listar_creditos`,
+    `listar_cdts`, `listar_prestamos` y `listar_recurrentes` (los mismos filtros de estado: si cambian allá, cambiar
+    aquí). Con `case` y no el EXISTS solo, que SQL Server no admite como columna."""
+    from models import CDT, Credito, Prestamo
+
+    condiciones = {
+        "creditos": (Credito.FamiliaId == familia_id, Credito.CreditoEstado == "ACT"),
+        "cdts": (CDT.FamiliaId == familia_id, CDT.CDTEstado == "A"),
+        "prestamos": (Prestamo.FamiliaId == familia_id, Prestamo.PrestamoEstado == "A"),
+        "recurrentes": (MovimientoRecurrente.FamiliaId == familia_id,
+                        MovimientoRecurrente.MovimientoRecurrenteEstado != "I"),
+    }
+    return [case((exists().where(*c), 1), else_=0).label(f"uso_{n}") for n, c in condiciones.items()]
+
+
+def _en_uso(db: Session, familia_id: int, nombre: str) -> bool:
+    """Si la familia usa esa sección, según lo que anotó `listar_cuentas(con_uso=True)`. Sin ese dato (no lo pidió, o
+    la familia no tiene cuentas) responde que sí: se consulta."""
+    return _memoria(db).get(("uso", familia_id), {}).get(nombre, True)
+
+
 def listar_cuentas(db: Session, familia_id: int, incluir_inactivas: bool = False,
                    tipo: Optional[str] = None, incluir_tarjetas_ocultas: bool = False,
-                   con_bolsillos: bool = True) -> list[Cuenta]:
+                   con_bolsillos: bool = True, con_uso: bool = False) -> list[Cuenta]:
     """Cuentas de la familia en el orden personalizado (`CuentaOrden`); a igual orden, la principal
     primero, luego débito/ahorros y tarjetas, por nombre; cada bolsillo va justo después de su cuenta
     (con `padre` y `bolsillos` ya cargados). Sin `incluir_tarjetas_ocultas` omite las tarjetas de crédito
     privadas de otra persona (las cuentas de ahorro privadas sí salen, sin saldo), salvo para el administrador
     si el titular ya no está en la familia. `con_bolsillos=False` no carga `bolsillos` (una consulta menos): solo
-    si no se van a usar."""
+    si no se van a usar. `con_uso` averigua en la misma consulta qué otras secciones usa la familia (`_en_uso`)."""
     q = (
-        select(Cuenta)
+        select(Cuenta, *(_columnas_uso(familia_id) if con_uso else []))
         .options(joinedload(Cuenta.padre), joinedload(Cuenta.moneda), joinedload(Cuenta.titular),
                  *([selectinload(Cuenta.bolsillos)] if con_bolsillos else []))
         .where(Cuenta.FamiliaId == familia_id)
@@ -4066,7 +4088,14 @@ def listar_cuentas(db: Session, familia_id: int, incluir_inactivas: bool = False
         q = q.where(Cuenta.CuentaEstado == "A")
     if tipo is not None:
         q = q.where(Cuenta.CuentaTipo == _tipo_cuenta(tipo))
-    cuentas = list(db.scalars(q))
+    if con_uso:
+        filas = db.execute(q).all()
+        cuentas = [f.Cuenta for f in filas]
+        if filas:
+            _memoria(db)[("uso", familia_id)] = {
+                n: bool(getattr(filas[0], f"uso_{n}")) for n in ("creditos", "cdts", "prestamos", "recurrentes")}
+    else:
+        cuentas = list(db.scalars(q))
     if incluir_inactivas and tipo is None:  # están todas: evita la consulta de `_ids_cuentas_ocultas`
         _anotar_cuentas_ocultas(db, familia_id, [(c.CuentaId, c.CuentaPadreId, c.CuentaPrivada, c.CuentaTitularId)
                                                  for c in cuentas])
@@ -9868,7 +9897,7 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, credito
     limite = hoy + timedelta(days=dias)
     res: list[Vencimiento] = []
 
-    recurrentes = recurrentes_visibles(db, familia_id)
+    recurrentes = recurrentes_visibles(db, familia_id) if _en_uso(db, familia_id, "recurrentes") else []
     for o in pendientes_recurrentes(recurrentes, hoy) + proximas_recurrentes(recurrentes, dias, hoy):
         r = o.recurrente
         res.append(Vencimiento(o.fecha, "Recurrente", r.MovimientoRecurrenteDescripcion,
@@ -9917,13 +9946,15 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
     hoy = hoy or reloj.hoy()
     # Con las inactivas quedan anotadas las cuentas ocultas, y con las ocultas se pueden contar.
     todas = [c for c in listar_cuentas(db, familia_id, incluir_inactivas=True, incluir_tarjetas_ocultas=True,
-                                       con_bolsillos=False) if c.CuentaEstado == "A"]
+                                       con_bolsillos=False, con_uso=True) if c.CuentaEstado == "A"]
     cuentas = [c for c in todas if c.MonedaId == DEFAULT_MONEDA_ID and saldo_visible(c)]
     ahorro = [c for c in cuentas if c.CuentaTipo == "AHO"]  # incluye bolsillos (cada uno con su saldo)
     tarjetas = [c for c in cuentas if c.CuentaTipo == "TCR"]
 
-    lista_creditos, lista_cdts = listar_creditos(db, familia_id), listar_cdts(db, familia_id)
-    todos_prestamos = listar_prestamos(db, familia_id, tipo=None)
+    # Lo que la familia no usa no se consulta (cada consulta es un viaje por la red).
+    lista_creditos = listar_creditos(db, familia_id) if _en_uso(db, familia_id, "creditos") else []
+    lista_cdts = listar_cdts(db, familia_id) if _en_uso(db, familia_id, "cdts") else []
+    todos_prestamos = listar_prestamos(db, familia_id, tipo=None) if _en_uso(db, familia_id, "prestamos") else []
     prestamos = {tipo: [p for p in todos_prestamos if p.PrestamoTipo == tipo]
                  for tipo in (PRESTAMO_OTORGADO, PRESTAMO_RECIBIDO)}
     creditos = resumen_creditos(lista_creditos)
