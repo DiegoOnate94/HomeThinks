@@ -120,11 +120,13 @@ def dialogo_marcar() -> None:
     """
     with st.container(key="lc_drawer_marcar"), sesion_ventana() as db:
         st.caption("Marca lo que se acabó: cada marca se guarda al instante.")
+        todos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)  # también da los pasillos y los marcados
+        activos = [v for v in todos if v.articulo.ArticuloEstado == "A"]
         with st.container(border=True):
             with st.container(key="lc_m_filtros"):
                 f = st.columns(2, vertical_alignment="bottom") + st.columns(2, vertical_alignment="bottom")
             busqueda = f[0].text_input("Nombre", placeholder="Ej: arroz", key="lc_m_f_nombre")
-            pasillo = f[1].selectbox("Pasillo", ["(Todos)", *svc.listar_pasillos(db, familia_id()), "(Sin pasillo)"],
+            pasillo = f[1].selectbox("Pasillo", ["(Todos)", *svc.pasillos_de_articulos(todos), "(Sin pasillo)"],
                                      key="lc_m_f_pasillo")
             frecuencia = f[2].selectbox("Frecuencia", [TODAS_FREC, *svc.FRECUENCIAS, ""], key="lc_m_f_frec",
                                         format_func=lambda c: "(Todas)" if c == TODAS_FREC
@@ -133,11 +135,13 @@ def dialogo_marcar() -> None:
                                    key="lc_m_f_orden")
             solo_manual = st.toggle("Solo compra manual", value=True, key="lc_m_f_manual",
                                     help="Artículos que no manejan inventario. Desactívalo para ver todos.")
-        articulos = [v.articulo for v in svc.listar_articulos(
-            db, familia_id(), nombre=busqueda, orden=orden, solo_compra_manual=solo_manual,
+        vistas = svc.filtrar_articulos(
+            activos, nombre=busqueda,
             pasillo=None if pasillo == "(Todos)" else ("" if pasillo == "(Sin pasillo)" else pasillo),
-            frecuencia=None if frecuencia == TODAS_FREC else frecuencia)]
-        marcados = len(svc.listar_por_comprar(db, familia_id()))
+            frecuencia=None if frecuencia == TODAS_FREC else frecuencia)
+        articulos = [v.articulo for v in svc.ordenar_articulos(vistas, orden)
+                     if not solo_manual or not v.articulo.ArticuloManejaInventario]
+        marcados = sum(bool(v.articulo.ArticuloPorComprar) for v in activos)
         with st.container(key="lc_m_tabla"):
             bloqueada = solo_lectura(db)
             for a in articulos:
@@ -1027,10 +1031,11 @@ def ventana_supermercados() -> None:
         if not supers:
             st.info("Aún no hay supermercados.")
             return
+        n_compras = svc.compras_por_supermercado(db, familia_id())
         for sup in supers:
             sid = sup.SupermercadoId
             activo = sup.SupermercadoEstado == "A"
-            compras = svc.compras_supermercado(db, familia_id(), sid)
+            compras = n_compras.get(sid, 0)
             with st.container(border=True):
                 with st.container(horizontal=True, vertical_alignment="bottom"):
                     nuevo = st.text_input("Nombre", value=sup.SupermercadoNombre, key=f"lc_sup_nom_{sid}",

@@ -293,9 +293,9 @@ def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict
 # derecha. Leen con `sesion_ventana()` porque se vuelven a ejecutar solas al cambiar sus campos; al guardar,
 # ejecutar() recarga la página y la ventana se cierra. styles.py les pone fondo blanco (st-key-cta_drawer_*).
 
-def _cuenta_en_ventana(db, cuenta_id: int):
-    """La cuenta (o bolsillo) con ese id entre las de la familia, o None si ya no está."""
-    return next((x for x in svc.listar_cuentas(db, familia_id()) if x.CuentaId == cuenta_id), None)
+def _cuentas_en_ventana(db) -> dict:
+    """{CuentaId: cuenta o bolsillo} de la familia, para tomar de una sola consulta lo que usa la ventana."""
+    return {x.CuentaId: x for x in svc.listar_cuentas(db, familia_id(), con_bolsillos=False)}
 
 
 def ventana_opciones_cuenta(cuenta_id: int, nombre: str) -> None:
@@ -306,17 +306,18 @@ def ventana_opciones_cuenta(cuenta_id: int, nombre: str) -> None:
 
 def _contenido_opciones_cuenta(cuenta_id: int) -> None:
     with st.container(key="cta_drawer_opciones"), sesion_ventana() as db:
-        c = _cuenta_en_ventana(db, cuenta_id)
+        cuentas = _cuentas_en_ventana(db)
+        c = cuentas.get(cuenta_id)
         if c is None or not svc.saldo_visible(c):
             st.info("Esta cuenta ya no está disponible. Cierra la ventana para actualizar la página.")
             return
-        cuentas_raiz = [x for x in svc.listar_cuentas(db, familia_id()) if x.CuentaPadreId is None]
-        opciones_cuenta(db, c, cuentas_raiz, svc.opciones_titular(db, familia_id(), c),
+        opciones_cuenta(db, c, list(cuentas.values()), svc.opciones_titular(db, familia_id(), c),
                         svc.familias_compartidas(db, c), svc.listar_monedas(db))
 
 
-def opciones_cuenta(db, c, cuentas_raiz: list, titulares: dict, compartida: list, monedas: list) -> None:
-    """Contenido de "Opciones" de una cuenta, una sección tras otra."""
+def opciones_cuenta(db, c, cuentas: list, titulares: dict, compartida: list, monedas: list) -> None:
+    """Contenido de "Opciones" de una cuenta, una sección tras otra. `cuentas`: todas, con sus bolsillos en la lista
+    (no usar `c.bolsillos`, que consultaría)."""
     es_tcr = c.CuentaTipo == "TCR"
     if not c.CuentaEsPrincipal and st.button(":material/star: Marcar como principal", key=f"fin_ppal_{c.CuentaId}",
                                              width="stretch"):
@@ -326,8 +327,8 @@ def opciones_cuenta(db, c, cuentas_raiz: list, titulares: dict, compartida: list
         form_editar_tarjeta(c)
     else:
         form_nuevo_bolsillo(c)
-        if not svc.bolsillos_activos(c):
-            form_mover_a_bolsillo(c, cuentas_raiz)
+        if not any(x.CuentaPadreId == c.CuentaId for x in cuentas):
+            form_mover_a_bolsillo(c, [x for x in cuentas if x.CuentaPadreId is None])
     form_titular_cuenta(c, titulares)
     form_compartir_cuenta(db, c, compartida)
     if not compartida:
@@ -372,8 +373,9 @@ def ventana_opciones_bolsillo(bolsillo_id: int, nombre: str) -> None:
 
 def _contenido_opciones_bolsillo(bolsillo_id: int) -> None:
     with st.container(key="cta_drawer_bolsillo"), sesion_ventana() as db:
-        b = _cuenta_en_ventana(db, bolsillo_id)
-        padre = _cuenta_en_ventana(db, b.CuentaPadreId) if b is not None and b.CuentaPadreId else None
+        cuentas = _cuentas_en_ventana(db)
+        b = cuentas.get(bolsillo_id)
+        padre = cuentas.get(b.CuentaPadreId) if b is not None else None
         if padre is None:
             st.info("Este bolsillo ya no está disponible. Cierra la ventana para actualizar la página.")
             return
@@ -551,7 +553,7 @@ def _ordenar_en_ventana(fn, *args, ok: str | None = None) -> None:
 def ventana_orden_cuentas() -> None:
     with st.container(key="cta_drawer_orden"):
         with sesion_ventana() as db:
-            raiz = [x for x in svc.listar_cuentas(db, familia_id()) if x.CuentaPadreId is None]
+            raiz = [x for x in svc.listar_cuentas(db, familia_id(), con_bolsillos=False) if x.CuentaPadreId is None]
         panel_orden_cuentas(raiz)
         st.divider()
         if st.button("Listo", width="stretch", key="fin_orden_listo"):
@@ -826,7 +828,7 @@ def panel_anulacion(mov) -> None:
 
 def form_movimiento(db) -> None:
     """Registro rápido de un Ingreso o Gasto."""
-    cuentas = svc.listar_cuentas(db, familia_id())
+    cuentas = svc.listar_cuentas(db, familia_id(), con_bolsillos=False)
     nonce_key = "fin_mov_nonce"
     n = st.session_state.get(nonce_key, 0)
     if not cuentas:
@@ -898,7 +900,7 @@ def form_movimiento(db) -> None:
 # ---------------------------------------------------------------------------
 def form_transferencia(db) -> None:
     """Transferencia entre cuentas propias (incluye pago de tarjeta, avance y bolsillos)."""
-    cuentas = svc.listar_cuentas(db, familia_id())
+    cuentas = svc.listar_cuentas(db, familia_id(), con_bolsillos=False)
     nonce_key = "fin_tra_nonce"
     n = st.session_state.get(nonce_key, 0)
     if len(cuentas) < 2:
@@ -1382,8 +1384,8 @@ def seccion_tarjetas(db, tarjetas: list, hay_ocultas: bool) -> None:
 # Ventanas corredizas de Tarjetas (como en Mis Cuentas y Transacciones): actúan sobre la tarjeta elegida en la
 # página. styles.py les pone fondo blanco (st-key-tcr_drawer_*).
 
-def _tarjeta_en_ventana(db, tarjeta_id: int):
-    t = next((x for x in svc.listar_cuentas(db, familia_id(), tipo="TCR") if x.CuentaId == tarjeta_id), None)
+def _tarjeta_en_ventana(cuentas: list, tarjeta_id: int):
+    t = next((x for x in cuentas if x.CuentaId == tarjeta_id and x.CuentaTipo == "TCR"), None)
     if t is None or not svc.saldo_visible(t):
         st.info("Esta tarjeta ya no está disponible. Cierra la ventana para actualizar la página.")
         return None
@@ -1397,7 +1399,7 @@ def ventana_nueva_compra(tarjeta_id: int, nombre: str) -> None:
 
 def _contenido_nueva_compra(tarjeta_id: int) -> None:
     with st.container(key="tcr_drawer_compra"), sesion_ventana() as db:
-        t = _tarjeta_en_ventana(db, tarjeta_id)
+        t = _tarjeta_en_ventana(svc.listar_cuentas(db, familia_id(), tipo="TCR", con_bolsillos=False), tarjeta_id)
         if t is not None:
             form_nueva_compra(t, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
                               svc.listar_subcategorias(db, familia_id(), "Gasto"))
@@ -1410,16 +1412,17 @@ def ventana_pagar_tarjeta(tarjeta_id: int, nombre: str) -> None:
 
 def _contenido_pagar_tarjeta(tarjeta_id: int) -> None:
     with st.container(key="tcr_drawer_pagar"), sesion_ventana() as db:
-        t = _tarjeta_en_ventana(db, tarjeta_id)
+        cuentas = svc.listar_cuentas(db, familia_id(), con_bolsillos=False)  # la tarjeta y de dónde se paga
+        t = _tarjeta_en_ventana(cuentas, tarjeta_id)
         if t is None:
             return
         try:
-            estado = svc.estado_cuenta_tarjeta(db, familia_id(), tarjeta_id)
+            estado = svc.estado_cuenta_tarjeta(db, familia_id(), tarjeta_id, cuenta=t)
         except svc.ServiceError:
             st.info("Completa los días de corte y de pago de la tarjeta (en 'Mis Cuentas' › Opciones) para "
                     "calcular el pago.")
             return
-        form_pagar_tarjeta(db, t, estado)
+        form_pagar_tarjeta(db, t, estado, [c for c in cuentas if c.CuentaTipo == "AHO"])
 
 
 def encabezado_tarjetas(todas: list) -> None:
@@ -1584,8 +1587,7 @@ def tabla_reparto_pago(filas, etiquetas: list[str]) -> None:
                       for e, v in totales.items()], hide_index=True, width="stretch")
 
 
-def form_pagar_tarjeta(db, tarjeta, estado) -> None:
-    origenes = [c for c in svc.listar_cuentas(db, familia_id()) if c.CuentaTipo == "AHO"]
+def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
     if not origenes:
         st.info("Necesitas una cuenta de ahorro / efectivo para pagar la tarjeta.")
         return

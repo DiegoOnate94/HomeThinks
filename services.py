@@ -3485,6 +3485,15 @@ def actualizar_supermercado(db: Session, familia_id: int, supermercado_id: int, 
     return sup
 
 
+def compras_por_supermercado(db: Session, familia_id: int) -> dict[int, int]:
+    """{SupermercadoId: `compras_supermercado`} de los que tienen compras, en una sola consulta."""
+    return {sup_id: n for sup_id, n in db.execute(
+        select(ListaCompraDetalle.SupermercadoId, func.count())
+        .join(ListaCompra, ListaCompra.ListaCompraId == ListaCompraDetalle.ListaCompraId)
+        .where(ListaCompra.FamiliaId == familia_id, ListaCompraDetalle.SupermercadoId.is_not(None))
+        .group_by(ListaCompraDetalle.SupermercadoId)).all()}
+
+
 def compras_supermercado(db: Session, familia_id: int, supermercado_id: int) -> int:
     """Número de artículos comprados registrados en ese supermercado."""
     return db.scalar(select(func.count()).select_from(ListaCompraDetalle)
@@ -5434,7 +5443,11 @@ def pasillos_presupuesto(db: Session, familia_id: int,
 
 
 def pasillos_con_subcategoria(db: Session, familia_id: int) -> list[tuple[str, Optional[int]]]:
-    """`pasillos_presupuesto()` en una sola consulta, con el SubCategoriaId en vez de la subcategoría."""
+    """`pasillos_presupuesto()` en una sola consulta, con el SubCategoriaId en vez de la subcategoría. Se recuerda en
+    la sesión: la página y la ventana que abre la piden una sola vez."""
+    memoria, clave = _memoria(db), ("pasillos_sub", familia_id)
+    if clave in memoria:
+        return list(memoria[clave])
     filas = db.execute(union_all(
         select(PasilloSubCategoria.PasilloNombre.label("pasillo"), PasilloSubCategoria.SubCategoriaId.label("sub_id"))
         .join(SubCategoria, SubCategoria.SubCategoriaId == PasilloSubCategoria.SubCategoriaId)
@@ -5446,7 +5459,8 @@ def pasillos_con_subcategoria(db: Session, familia_id: int) -> list[tuple[str, O
         .where(Articulo.FamiliaId == familia_id, Articulo.ArticuloPasillo.is_not(None)).distinct(),
     ).order_by("pasillo")).all()
     mapa = {clave_pasillo(pasillo): sub_id for pasillo, sub_id in filas if sub_id is not None}
-    return [(pasillo, mapa.get(clave_pasillo(pasillo))) for pasillo, sub_id in filas if sub_id is None]
+    memoria[clave] = [(pasillo, mapa.get(clave_pasillo(pasillo))) for pasillo, sub_id in filas if sub_id is None]
+    return list(memoria[clave])
 
 
 def pasillos_por_subcategoria(pasillos: list[tuple[str, Optional[int]]]) -> dict[int, list[str]]:
@@ -7522,9 +7536,14 @@ def obtener_ejecucion_presupuesto(db: Session, familia_id: int, anio: int, mes: 
     """Por cada subcategoría presupuestada en el mes: tope, gasto real, saldo restante y % de ejecución.
 
     El gasto real suma solo `Movimiento` activos de tipo Gasto de esa subcategoría con fecha en el mes
-    y `MovimientoAfectaPresupuesto` (las transferencias no cuentan).
+    y `MovimientoAfectaPresupuesto` (las transferencias no cuentan). Si la página ya pidió la de ese mes con
+    `ejecucion_y_sin_presupuesto()` en esta sesión, no consulta.
     """
-    return _ejecucion_de_filas(db.execute(_consulta_ejecucion(db, familia_id, *_mes_valido(anio, mes))).all())
+    anio, mes = _mes_valido(anio, mes)
+    recordada = _memoria(db).get(("ejecucion", familia_id, anio, mes))
+    if recordada is not None:
+        return list(recordada)
+    return _ejecucion_de_filas(db.execute(_consulta_ejecucion(db, familia_id, anio, mes)).all())
 
 
 @dataclass
@@ -7585,8 +7604,9 @@ def ejecucion_y_sin_presupuesto(db: Session, familia_id: int, anio: int,
     anio, mes = _mes_valido(anio, mes)
     filas = db.execute(union_all(_consulta_ejecucion(db, familia_id, anio, mes),
                                  _consulta_sin_presupuesto(db, familia_id, anio, mes))).all()
-    return (_ejecucion_de_filas(f for f in filas if f.presupuesto_id is not None),
-            _sin_presupuesto_de_filas(f for f in filas if f.presupuesto_id is None))
+    ejecucion = _ejecucion_de_filas(f for f in filas if f.presupuesto_id is not None)
+    _memoria(db)[("ejecucion", familia_id, anio, mes)] = list(ejecucion)
+    return ejecucion, _sin_presupuesto_de_filas(f for f in filas if f.presupuesto_id is None)
 
 
 def copiar_presupuesto_mes(db: Session, familia_id: int, origen_anio: int, origen_mes: int,
@@ -7780,9 +7800,13 @@ def obtener_credito(db: Session, familia_id: int, credito_id: int):
 
 def listar_creditos(db: Session, familia_id: int, incluir_pagados: bool = False) -> list:
     """Créditos de la familia con sus cuotas cargadas (activos primero). No incluye los asociados a cuentas
-    privadas de otra persona."""
+    privadas de otra persona. La lista con los pagados se recuerda en la sesión: la ventana que abre la página toma de
+    ahí su crédito sin consultar."""
     from models import Credito
 
+    memoria, clave = _memoria(db), ("creditos", familia_id, _sesion_activa and _sesion_activa())
+    if clave in memoria:
+        return [c for c in memoria[clave] if incluir_pagados or c.CreditoEstado == "ACT"]
     q = (select(Credito).options(selectinload(Credito.cuotas),
                                  joinedload(Credito.cuenta).joinedload(Cuenta.padre))
          .where(Credito.FamiliaId == familia_id)
@@ -7790,7 +7814,10 @@ def listar_creditos(db: Session, familia_id: int, incluir_pagados: bool = False)
          .execution_options(populate_existing=True))
     if not incluir_pagados:
         q = q.where(Credito.CreditoEstado == "ACT")
-    return [c for c in db.scalars(q) if c.cuenta is None or saldo_visible(c.cuenta)]
+    creditos = [c for c in db.scalars(q) if c.cuenta is None or saldo_visible(c.cuenta)]
+    if incluir_pagados:
+        memoria[clave] = list(creditos)
+    return creditos
 
 
 def crear_credito(

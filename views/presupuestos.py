@@ -24,23 +24,29 @@ def chip_pasillos(pasillos: list[str]) -> str:
             f"{icono_html('signpost')} {escape(', '.join(pasillos))}</span>")
 
 
-def selector_pasillos(db, sub_id, key: str):
+def selector_pasillos(db, sub_id, key: str, subs: list | None = None):
     """Multiselección de pasillos para la subcategoría `sub_id` (None = nueva). Devuelve None si no hay
-    pasillos (no se cambia nada)."""
-    todos = svc.listar_pasillos(db, familia_id())
+    pasillos (no se cambia nada). `subs`: las subcategorías de gasto, si ya se cargaron; si no, solo se consultan
+    cuando hay que nombrar la de un pasillo que se carga a otra."""
+    por_pasillo = svc.pasillos_con_subcategoria(db, familia_id())
+    todos = [p for p, _ in por_pasillo]
     if not todos:
         st.caption(":material/signpost: Cuando tus artículos tengan pasillo, aquí podrás cargar su gasto a esta "
                    "subcategoría.")
         return None
-    actual = {svc.clave_pasillo(p): sub for p, sub in svc.pasillos_presupuesto(db, familia_id())}
+    if subs is None:
+        subs = (svc.listar_subcategorias(db, familia_id(), "Gasto")
+                if any(s is not None and s != sub_id for _, s in por_pasillo) else [])
+    por_id = {s.SubCategoriaId: s for s in subs}
+    actual = dict(por_pasillo)
 
     def etiqueta(p: str) -> str:
-        sub = actual.get(svc.clave_pasillo(p))
-        if sub is None or sub.SubCategoriaId == sub_id:
+        if actual[p] is None or actual[p] == sub_id:
             return p
+        sub = por_id[actual[p]]
         return f"{p} (hoy en {sub.categoria.CategoriaNombre} › {sub.SubCategoriaNombre})"
 
-    propios = [p for p in todos if (s := actual.get(svc.clave_pasillo(p))) is not None and s.SubCategoriaId == sub_id]
+    propios = [p for p in todos if actual[p] is not None and actual[p] == sub_id]
     return st.multiselect(":material/signpost: Pasillos que se cargan aquí", todos, default=propios,
                           format_func=etiqueta, key=key, placeholder="Ninguno", help=AYUDA_PASILLOS,
                           select_all=False)  # «Select all» saldría en inglés y movería todos los pasillos aquí
@@ -221,7 +227,7 @@ def form_presupuesto(db, anio: int, mes: int, ejecucion) -> None:
         categoria = cats.get(elegida, elegida)
         sub_nueva = c[1].text_input("Nombre de la subcategoría", key="pre_def_sub_nueva",
                                     placeholder="Ej: Mercado, Aseo")
-    pasillos = selector_pasillos(db, sub_id, key=f"pre_def_pas_{sub_id or 'nueva'}")
+    pasillos = selector_pasillos(db, sub_id, key=f"pre_def_pas_{sub_id or 'nueva'}", subs=subs)
     with st.container(key="pre_def_par2_monto"):  # en el teléfono, monto y botón en una línea
         monto = st.number_input("Monto del mes", min_value=0.0, step=10000.0, format="%.0f", key="pre_def_monto")
         guardar = st.button("Guardar", type="primary", key="pre_def_guardar")
