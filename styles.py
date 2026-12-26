@@ -4157,11 +4157,55 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
 [data-testid="stPopover"] > div > button:active {
   transform: scale(0.97);
 }
+/* ---------- Miles en los campos numéricos (ver _MILES_SCRIPT) ----------
+   El campo guarda 1500000; mientras no se escribe en él se dibuja encima 1.500.000, y al escribir el valor con miles
+   va en una etiqueta sobre el campo. data-ht-miles lo pone el script; sin él se ve el número de siempre. */
+[data-testid="stNumberInputContainer"][data-ht-miles] {
+  position: relative;
+}
+[data-testid="stNumberInputContainer"][data-ht-miles]:not(:has(input:focus)) input {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+[data-testid="stNumberInputContainer"][data-ht-miles]:not(:has(input:focus))::before {
+  content: attr(data-ht-miles);
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-left: 0.75rem;
+  color: var(--slate-charcoal);
+  font-family: 'Inter', sans-serif;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+[data-testid="stNumberInputContainer"][data-ht-miles]:has(input:disabled)::before {
+  opacity: 0.5;
+}
+.ht-miles {
+  position: fixed;
+  z-index: 2147483000;  /* sobre las ventanas (st.dialog usa más de 1000000) */
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--slate-charcoal);
+  color: var(--pure-white);
+  font: 600 0.8rem 'Inter', sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ht-miles[hidden] {
+  display: none;
+}
 /* Pantallas táctiles: letra de 16 px en los campos (con menos, iOS amplía la página al tocarlos y no
    vuelve) y áreas táctiles de al menos 44 px. */
 @media (pointer: coarse) {
   .stApp input, .stApp textarea, [role="dialog"] input, [role="dialog"] textarea {
     font-size: 16px !important;
+  }
+  [data-testid="stNumberInputContainer"][data-ht-miles]:not(:has(input:focus))::before {
+    font-size: 16px;
   }
   .stApp [data-testid^="stBaseButton-"], [role="dialog"] [data-testid^="stBaseButton-"] {
     min-height: 44px;
@@ -4456,6 +4500,73 @@ _HOJA_SCRIPT = """<script>(() => {
 })();</script>""".replace("%ESPERA%", str(HOJA_ESPERA_MS)).replace("%CALMA%", str(HOJA_CALMA_MS)).replace("%PASAR%", str(HOJA_PASAR_MS))
 
 
+# Miles en los campos numéricos (st.number_input): el campo del navegador (type="number") no admite puntos, así que
+# el valor no se toca y solo se dibuja con formato, desde 1.000 (CSS en "Miles en los campos numéricos" de _RAW_CSS):
+# encima del campo cuando no se está escribiendo (data-ht-miles) y en una etiqueta sobre él mientras se escribe.
+# No escribir el valor con puntos en el campo: Streamlit leería 1.500.000 como 1,5. React copia el valor al atributo
+# `value` salvo en el campo enfocado: por eso se vigila ese atributo. Se instala una vez por carga (window.__htMiles).
+_MILES_SCRIPT = """<script>(() => {
+  if (window.__htMiles) return;
+  window.__htMiles = true;
+  const CAMPO = '[data-testid="stNumberInputContainer"] input';
+  const conMiles = (valor) => {
+    const partes = /^(-?)([0-9]+)(?:[.]([0-9]+))?$/.exec(valor);
+    if (!partes) return '';
+    const entero = partes[2].replace(/^0+(?=[0-9])/, '');
+    if (entero.length < 4) return '';
+    return partes[1] + entero.replace(/[0-9](?=(?:[0-9]{3})+$)/g, '$&.') + (partes[3] ? ',' + partes[3] : '');
+  };
+  const etiqueta = document.createElement('div');
+  etiqueta.className = 'ht-miles';
+  etiqueta.hidden = true;
+  etiqueta.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(etiqueta);
+
+  const marcar = (campo) => {
+    const caja = campo.closest('[data-testid="stNumberInputContainer"]');
+    const texto = conMiles(campo.value);
+    if (!caja || (caja.getAttribute('data-ht-miles') || '') === texto) return;
+    if (texto) caja.setAttribute('data-ht-miles', texto); else caja.removeAttribute('data-ht-miles');
+  };
+  const ubicar = () => {
+    const campo = document.activeElement;
+    const texto = campo && campo.matches(CAMPO) ? conMiles(campo.value) : '';
+    etiqueta.hidden = !texto;
+    if (!texto) return;
+    const r = campo.closest('[data-testid="stNumberInputContainer"]').getBoundingClientRect();
+    etiqueta.textContent = texto;
+    etiqueta.style.right = (document.documentElement.clientWidth - r.right) + 'px';
+    etiqueta.style.top = (r.top - etiqueta.offsetHeight - 4) + 'px';
+  };
+  let pendiente = false;
+  const revisar = () => {
+    if (pendiente) return;
+    pendiente = true;
+    requestAnimationFrame(() => {
+      pendiente = false;
+      document.querySelectorAll(CAMPO).forEach(marcar);
+      ubicar();
+    });
+  };
+  new MutationObserver((cambios) => {
+    let nuevos = false;
+    for (const c of cambios) {
+      if (c.type === 'childList') nuevos = true;
+      else if (c.target.matches(CAMPO)) marcar(c.target);
+    }
+    if (nuevos) revisar();
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['value'] });
+  document.addEventListener('input', (e) => {
+    if (e.target.matches?.(CAMPO)) { marcar(e.target); ubicar(); }
+  }, true);
+  for (const tipo of ['focusin', 'focusout', 'keyup', 'click']) document.addEventListener(tipo, revisar, true);
+  const mover = () => { if (!etiqueta.hidden) ubicar(); };
+  document.addEventListener('scroll', mover, true);
+  window.addEventListener('resize', mover);
+  revisar();
+})();</script>"""
+
+
 def apply_custom_styles() -> None:
     """Inyecta las fuentes y el CSS global del sistema de diseño. Llamar una vez por ejecución."""
     if hasattr(st, "html"):
@@ -4463,6 +4574,7 @@ def apply_custom_styles() -> None:
         st.html(STYLE_BLOCK)
         st.html(_EXPANDER_SCRIPT, unsafe_allow_javascript=True)
         st.html(_HOJA_SCRIPT, unsafe_allow_javascript=True)
+        st.html(_MILES_SCRIPT, unsafe_allow_javascript=True)
     else:
         st.markdown(STYLE_BLOCK, unsafe_allow_html=True)
 
