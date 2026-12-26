@@ -26,7 +26,7 @@ from typing import Callable, Iterable, Optional
 
 from sqlalchemy import (Integer, and_, case, cast, event, false, func, inspect as sa_inspect, literal, null, or_, select,
                         true, union_all, update)
-from sqlalchemy.orm import Session, aliased, joinedload, selectinload
+from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, selectinload
 
 import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
@@ -1534,10 +1534,10 @@ def eliminar_articulo(db: Session, familia_id: int, articulo_id: int, forzar: bo
 def _get_receta(db: Session, familia_id: int, receta_id: int) -> Receta:
     receta = db.scalars(
         select(Receta)
-        .options(selectinload(Receta.ingredientes).selectinload(RecetaArticulo.articulo))
+        .options(joinedload(Receta.ingredientes).joinedload(RecetaArticulo.articulo))
         .where(Receta.RecetaId == receta_id, Receta.FamiliaId == familia_id)
         .execution_options(populate_existing=True)
-    ).first()
+    ).unique().first()
     if receta is None:
         raise ServiceError("La receta no existe en esta familia.")
     return receta
@@ -1590,12 +1590,15 @@ def crear_receta(
 
 def listar_recetas(db: Session, familia_id: int, incluir_inactivas: bool = False,
                    nombre: Optional[str] = None) -> list[Receta]:
-    """`nombre`: texto que debe contener el nombre de la receta (sin distinguir mayúsculas)."""
+    """`nombre`: texto que debe contener el nombre de la receta (sin distinguir mayúsculas).
+    Los ingredientes y sus artículos van en la misma consulta: son pocos por receta."""
     q = (
         select(Receta)
-        .options(selectinload(Receta.ingredientes).joinedload(RecetaArticulo.articulo))
+        .outerjoin(Receta.ingredientes)
+        .outerjoin(RecetaArticulo.articulo)
+        .options(contains_eager(Receta.ingredientes).contains_eager(RecetaArticulo.articulo))
         .where(Receta.FamiliaId == familia_id)
-        .order_by(Receta.RecetaNombre)
+        .order_by(Receta.RecetaNombre, Receta.RecetaId, RecetaArticulo.RecetaArticuloId)
         .execution_options(populate_existing=True)
     )
     if not incluir_inactivas:
@@ -1604,7 +1607,7 @@ def listar_recetas(db: Session, familia_id: int, incluir_inactivas: bool = False
     if texto:
         q = q.where(Receta.RecetaNombre.icontains(texto, autoescape=True))
     # SQLite ordena por bytes ("Sándwich" quedaría después de "Sopa"): orden final sin tildes en Python.
-    return sorted(db.scalars(q), key=lambda r: clave_alfabetica(r.RecetaNombre))
+    return sorted(db.scalars(q).unique(), key=lambda r: clave_alfabetica(r.RecetaNombre))
 
 
 def actualizar_receta(
