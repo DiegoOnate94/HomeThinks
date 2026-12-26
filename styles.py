@@ -205,7 +205,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
    *Container / *Field de cada widget, o en el [role="group"] de selectbox y multiselect.
    Los selectores data-baseweb cubren versiones anteriores. */
 [data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"],
-[data-testid="stDateInputField"], [data-testid="stTextAreaRootElement"],
+[data-testid="stDateInputField"], [data-testid="stTimeInputTimeDisplay"], [data-testid="stTextAreaRootElement"],
 [data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"],
 [data-baseweb="input"], [data-baseweb="base-input"],
 [data-baseweb="textarea"], [data-baseweb="select"] > div {
@@ -223,7 +223,8 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
   color: var(--slate-charcoal);
 }
 [data-testid="stTextInputRootElement"]:focus-within, [data-testid="stNumberInputContainer"]:focus-within,
-[data-testid="stDateInputField"]:focus-within, [data-testid="stTextAreaRootElement"]:focus-within,
+[data-testid="stDateInputField"]:focus-within, [data-testid="stTimeInputTimeDisplay"]:focus-within,
+[data-testid="stTextAreaRootElement"]:focus-within,
 [data-testid="stSelectbox"] [role="group"]:focus-within, [data-testid="stMultiSelect"] [role="group"]:focus-within,
 [data-baseweb="input"]:focus-within, [data-baseweb="base-input"]:focus-within,
 [data-baseweb="textarea"]:focus-within, [data-baseweb="select"] > div:focus-within {
@@ -4238,6 +4239,16 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   }
   .stApp [data-testid^="stBaseButton-"], [role="dialog"] [data-testid^="stBaseButton-"] {
     min-height: 44px;
+  }
+  /* Opciones de botones (st.pills / st.segmented_control): 44 px y separadas si pasan a otra línea */
+  [data-testid="stButtonGroup"] button[data-variant] {
+    min-height: 44px;
+  }
+  [data-testid="stButtonGroup"] [role]:has(> button[data-variant]) {
+    row-gap: 8px;
+  }
+  [data-testid="stButtonGroup"] [role]:has(> button[data-variant="pills"]) {
+    column-gap: 8px;
   }
   /* Interruptores (st.toggle): la línea entera, con su texto, recibe el toque en 44 px de alto */
   [data-testid="stCheckbox"] label:has(input[role="switch"]) {
