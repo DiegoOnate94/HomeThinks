@@ -1589,18 +1589,20 @@ def crear_receta(
 
 
 def listar_recetas(db: Session, familia_id: int, incluir_inactivas: bool = False,
-                   nombre: Optional[str] = None) -> list[Receta]:
+                   nombre: Optional[str] = None, *, con_ingredientes: bool = True) -> list[Receta]:
     """`nombre`: texto que debe contener el nombre de la receta (sin distinguir mayúsculas).
-    Los ingredientes y sus artículos van en la misma consulta: son pocos por receta."""
+    Los ingredientes y sus artículos van en la misma consulta: son pocos por receta. `con_ingredientes=False`
+    no los trae: para elegir una receta por su nombre."""
     q = (
         select(Receta)
-        .outerjoin(Receta.ingredientes)
-        .outerjoin(RecetaArticulo.articulo)
-        .options(contains_eager(Receta.ingredientes).contains_eager(RecetaArticulo.articulo))
         .where(Receta.FamiliaId == familia_id)
-        .order_by(Receta.RecetaNombre, Receta.RecetaId, RecetaArticulo.RecetaArticuloId)
+        .order_by(Receta.RecetaNombre, Receta.RecetaId)
         .execution_options(populate_existing=True)
     )
+    if con_ingredientes:
+        q = (q.outerjoin(Receta.ingredientes).outerjoin(RecetaArticulo.articulo)
+             .options(contains_eager(Receta.ingredientes).contains_eager(RecetaArticulo.articulo))
+             .order_by(RecetaArticulo.RecetaArticuloId))
     if not incluir_inactivas:
         q = q.where(Receta.RecetaEstado == "A")
     texto = (nombre or "").strip()
@@ -1608,6 +1610,12 @@ def listar_recetas(db: Session, familia_id: int, incluir_inactivas: bool = False
         q = q.where(Receta.RecetaNombre.icontains(texto, autoescape=True))
     # SQLite ordena por bytes ("Sándwich" quedaría después de "Sopa"): orden final sin tildes en Python.
     return sorted(db.scalars(q).unique(), key=lambda r: clave_alfabetica(r.RecetaNombre))
+
+
+def hay_recetas(db: Session, familia_id: int) -> bool:
+    """True si la familia tiene alguna receta activa."""
+    return db.scalar(select(Receta.RecetaId).where(Receta.FamiliaId == familia_id, Receta.RecetaEstado == "A")
+                     .limit(1)) is not None
 
 
 def actualizar_receta(
@@ -2302,15 +2310,13 @@ def _fecha(valor) -> date:
 def _get_menu_dia(db: Session, menu_dia_id: int, familia_id: Optional[int] = None) -> MenuDia:
     q = (
         select(MenuDia)
-        .options(
-            selectinload(MenuDia.receta).selectinload(Receta.ingredientes).selectinload(RecetaArticulo.articulo)
-        )
+        .options(joinedload(MenuDia.receta).joinedload(Receta.ingredientes).joinedload(RecetaArticulo.articulo))
         .where(MenuDia.MenuDiaId == menu_dia_id)
         .execution_options(populate_existing=True)
     )
     if familia_id is not None:
         q = q.where(MenuDia.FamiliaId == familia_id)
-    menu = db.scalars(q).first()
+    menu = db.scalars(q).unique().first()
     if menu is None:
         raise ServiceError("La comida planificada no existe.")
     return menu
@@ -2503,7 +2509,7 @@ def comidas_en_momento(db: Session, familia_id: int, fechas: Iterable, momento: 
     return list(
         db.scalars(
             select(MenuDia)
-            .options(selectinload(MenuDia.receta))
+            .options(joinedload(MenuDia.receta))
             .where(
                 MenuDia.FamiliaId == familia_id,
                 MenuDia.MenuDiaFecha.in_(dias),
@@ -2514,9 +2520,9 @@ def comidas_en_momento(db: Session, familia_id: int, fechas: Iterable, momento: 
     )
 
 
-def listar_menu(db: Session, familia_id: int, desde, hasta, *, con_ingredientes: bool = True) -> list[MenuDia]:
-    """Comidas planificadas entre `desde` y `hasta` (inclusive), ordenadas por fecha y momento.
-    `con_ingredientes=False` no carga los de cada receta (una consulta menos): solo si no se van a usar."""
+def listar_menu(db: Session, familia_id: int, desde, hasta) -> list[MenuDia]:
+    """Comidas planificadas entre `desde` y `hasta` (inclusive), ordenadas por fecha y momento, con su receta (sin
+    los ingredientes)."""
     d, h = _fecha(desde), _fecha(hasta)
     if d > h:
         raise ServiceError("La fecha inicial no puede ser posterior a la final.")
@@ -2524,8 +2530,7 @@ def listar_menu(db: Session, familia_id: int, desde, hasta, *, con_ingredientes:
     return list(
         db.scalars(
             select(MenuDia)
-            .options(joinedload(MenuDia.receta).selectinload(Receta.ingredientes) if con_ingredientes
-                     else joinedload(MenuDia.receta))
+            .options(joinedload(MenuDia.receta))
             .where(MenuDia.FamiliaId == familia_id, MenuDia.MenuDiaFecha.between(d, h))
             .order_by(MenuDia.MenuDiaFecha, orden_momento, MenuDia.MenuDiaId)
             .execution_options(populate_existing=True)

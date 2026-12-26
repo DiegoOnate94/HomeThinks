@@ -340,7 +340,7 @@ def grilla_semana(desde: date, hasta: date, hoy: date, por_dia: dict) -> str:
 def ventana_asignar(desde: date, hasta: date) -> None:
     hoy = reloj.hoy()
     with st.container(key="menu_drawer_asignar"), SessionLocal() as db:
-        por_nombre = {r.RecetaNombre: r for r in svc.listar_recetas(db, familia_id())}
+        por_nombre = {r.RecetaNombre: r for r in svc.listar_recetas(db, familia_id(), con_ingredientes=False)}
         # El contenedor con key mantiene las 7 columnas del calendario en el móvil (ver styles.py).
         with st.container(key="menu_cal_grid"):
             st.markdown("**Días en los que se agrega**")
@@ -388,7 +388,7 @@ def ventana_editar_comida(menu_dia_id: int) -> None:
         except svc.ServiceError as e:
             st.error(str(e))
             return
-        por_nombre = {r.RecetaNombre: r for r in svc.listar_recetas(db, familia_id())}
+        por_nombre = {r.RecetaNombre: r for r in svc.listar_recetas(db, familia_id(), con_ingredientes=False)}
         st.markdown(tarjeta_comida(m), unsafe_allow_html=True)
         form_editar_comida(m, por_nombre)
 
@@ -460,11 +460,14 @@ def render(db) -> None:
         return
     desde, hasta = rango
 
-    recetas = svc.listar_recetas(db, familia_id())
-    if not recetas:
+    try:
+        menu = svc.listar_menu(db, familia_id(), desde, hasta)
+    except svc.ServiceError as e:
+        st.error(str(e))
+        return
+    if not menu and not svc.hay_recetas(db, familia_id()):  # con comidas en el rango ya se sabe que hay recetas
         st.info("Primero crea recetas en el :material/menu_book: Recetario.")
         return
-    por_nombre = {r.RecetaNombre: r for r in recetas}
 
     if asignar:
         st.session_state.pop(PENDIENTE_MENU, None)  # una confirmación que quedó sin responder
@@ -473,12 +476,6 @@ def render(db) -> None:
         ventana_copiar(desde, hasta)
     elif eliminar:
         ventana_eliminar(desde, hasta)
-
-    try:
-        menu = svc.listar_menu(db, familia_id(), desde, hasta)
-    except svc.ServiceError as e:
-        st.error(str(e))
-        return
 
     pendientes = sum(1 for m in menu if not m.MenuDiaPreparado)
     st.caption(f"{plural(len(menu), 'comida planificada', 'comidas planificadas')} · {plural(pendientes, 'pendiente')} de preparar.")
@@ -506,13 +503,13 @@ def render(db) -> None:
     dia = desde
     while dia <= hasta:
         with st.container(border=True):
-            editar = dia_menu(dia, hoy, por_dia.get(dia, []), por_nombre) or editar
+            editar = dia_menu(dia, hoy, por_dia.get(dia, [])) or editar
         dia += timedelta(days=1)
     if editar is not None:
         ventana_editar_comida(editar)
 
 
-def dia_menu(dia: date, hoy: date, comidas: list, por_nombre: dict) -> int | None:
+def dia_menu(dia: date, hoy: date, comidas: list) -> int | None:
     """Tarjeta de un día del planificador con sus comidas y acciones. Devuelve la comida a editar, si se pidió."""
     with st.container(key=f"menu_dia_{dia.isoformat()}"):
         st.subheader((":material/today: " if dia == hoy else "") + fecha_larga(dia))
@@ -522,12 +519,12 @@ def dia_menu(dia: date, hoy: date, comidas: list, por_nombre: dict) -> int | Non
         k = m.MenuDiaId
         # El contenedor con key reacomoda la fila en móvil: acciones en una sola línea (ver styles.py).
         with st.container(key=f"menu_row_{k}"):
-            if fila_comida(m, k, por_nombre):
+            if fila_comida(m, k):
                 return k
     return None
 
 
-def fila_comida(m, k: int, por_nombre: dict) -> bool:
+def fila_comida(m, k: int) -> bool:
     """Una comida del día: tarjeta, Preparada/Desmarcar, Editar y Quitar. Devuelve True si se pulsó Editar."""
     c = st.columns([5, 2, 1.5, 1.5], vertical_alignment="center")
     c[0].markdown(tarjeta_comida(m), unsafe_allow_html=True)

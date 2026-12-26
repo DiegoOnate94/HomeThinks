@@ -407,7 +407,7 @@ def _grilla_menu(db, hoy: date, lectura: bool) -> None:
     dias = [hoy + timedelta(days=corrido + i) for i in range(DIAS_MENU)]
     otro_mes = any((d.year, d.month) != (hoy.year, hoy.month) for d in dias)
     por_dia: dict[date, list] = {}
-    comidas = svc.listar_menu(db, familia_id(), dias[0], dias[-1], con_ingredientes=False)
+    comidas = svc.listar_menu(db, familia_id(), dias[0], dias[-1])
     for m in comidas:
         por_dia.setdefault(m.MenuDiaFecha, []).append(m)
     momentos = MOMENTOS_GRILLA + (["S"] if any(m.MenuMomento == "S" for m in comidas) else [])
