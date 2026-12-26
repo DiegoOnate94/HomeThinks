@@ -1737,6 +1737,16 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .st-key-usr_encabezado .ht-page-header {
   margin-bottom: 0;
 }
+/* En pantallas angostas los botones pasan debajo del subtítulo: sin esto, el margen de -1rem que Streamlit
+   pone a los textos se come la separación y quedan pegados. */
+@media (max-width: 768px) {
+  [class*="_encabezado"] [data-testid="stMarkdownContainer"]:has(> .ht-page-header) {
+    margin-bottom: 0 !important;
+  }
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    row-gap: 1rem !important;
+  }
+}
 /* Planificador y Listas de Compras en el teléfono: sus tres botones no caben en una línea; el principal
    ocupa la primera y los otros dos se reparten la segunda (sin dejar uno solo colgando). En Presupuestos
    los dos tampoco caben juntos: cada uno ocupa su línea a todo el ancho. */
