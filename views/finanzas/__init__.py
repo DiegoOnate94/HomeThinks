@@ -735,12 +735,20 @@ def panel_eliminacion(mov) -> None:
             st.rerun()
 
 
+def con_subcategoria_actual(subcategorias: list, mov) -> list:
+    """`subcategorias` más la que ya tiene el movimiento si está desactivada: sin ella, el selector mostraría «Sin
+    subcategoría» y al guardar otro dato se perdería."""
+    if mov.SubCategoriaId is None or any(s.SubCategoriaId == mov.SubCategoriaId for s in subcategorias):
+        return subcategorias
+    return [*subcategorias, mov.subcategoria]
+
+
 def panel_subcategoria(mov, subcategorias: list) -> None:
     """Reclasifica el movimiento seleccionado en otra subcategoría (pasa al presupuesto de esa subcategoría)."""
     if mov.MovimientoEstado != "A" or mov.TransferenciaId is not None:
         return
     propias = [s for s in subcategorias if s.categoria.TipoMovimientoId == mov.TipoMovimientoId]
-    por_sub = {s.SubCategoriaId: s for s in propias}
+    por_sub = {s.SubCategoriaId: s for s in con_subcategoria_actual(propias, mov)}
     opciones = [None, *por_sub]
     es_gasto = mov.TipoMovimientoId == svc.TIPOS_MOVIMIENTO["Gasto"]
     titulo = "Subcategoría y presupuesto" if es_gasto else "Subcategoría"
@@ -1242,7 +1250,7 @@ def form_editar_compra(compra, etiquetas: list[str], subcategorias: list) -> Non
     if compra.movimiento is not None and compra.movimiento.MovimientoEstado == "A":
         sub = svc.subcategoria_compra_tarjeta(compra)
         extra["subcategoria_id"] = selector_subcategoria_gasto(
-            subcategorias, key=f"{p}_sub", actual=sub.SubCategoriaId if sub else None)
+            con_subcategoria_actual(subcategorias, compra.movimiento), key=f"{p}_sub", actual=sub.SubCategoriaId if sub else None)
         extra["afecta_presupuesto"] = toggle_presupuesto(compra.movimiento, key=f"{p}_pres")
     else:
         st.caption("Esta compra no registró gasto: no cuenta en gastos ni presupuesto.")
@@ -1708,8 +1716,24 @@ def bloque_categoria(cat, etiquetas: list[str], pasillos: dict[int, list[str]]) 
                 ejecutar(svc.crear_subcategoria, familia_id(), cat.CategoriaId, nombre,
                          ok=f"Subcategoría '{nombre}' agregada a {cat.CategoriaNombre}.")
         return st.button(":material/edit: Editar categoría", key=f"fin_edit_cat_{cat.CategoriaId}",
-                         help=f"Cambiar nombre, rubro o color de '{cat.CategoriaNombre}', o eliminarla")
+                         help=f"Cambiar nombre, rubro o color de '{cat.CategoriaNombre}', desactivarla o eliminarla")
     return False
+
+
+def categorias_desactivadas(categorias: list, tipo: str) -> None:
+    """Categorías desactivadas de un tipo, plegadas al final de su tarjeta, para reactivarlas."""
+    if not categorias:
+        return
+    with st.expander(f":material/visibility_off: Desactivadas · {len(categorias)}", key=f"cat_inactivas_{tipo}"):
+        st.caption("No aparecen al registrar movimientos ni al definir presupuestos. Su historial se conserva.")
+        for cat in categorias:
+            with st.container(key=f"etq_row_cat_{cat.CategoriaId}"):  # nombre y botón en una línea (styles.py)
+                c = st.columns([4, 1], vertical_alignment="center")
+            c[0].markdown(f"**{escape(cat.CategoriaNombre)}**")
+            if c[1].button(":material/check_circle: Reactivar", key=f"fin_react_cat_{cat.CategoriaId}",
+                           width="stretch"):
+                ejecutar(svc.reactivar_categoria, familia_id(), cat.CategoriaId,
+                         ok=f"Categoría '{cat.CategoriaNombre}' reactivada.")
 
 
 def form_editar_categoria(cat, etiquetas: list[str]) -> None:
@@ -1723,7 +1747,11 @@ def form_editar_categoria(cat, etiquetas: list[str]) -> None:
         if st.form_submit_button("Guardar", type="primary"):
             ejecutar(svc.actualizar_categoria, familia_id(), cat.CategoriaId, nombre=nuevo,
                      color=nuevo_color, etiqueta=nueva_etiqueta, ok="Categoría actualizada.")
-    st.caption("Si tiene movimientos se inactiva en lugar de eliminarse.")
+    st.caption("Al desactivarla deja de aparecer en los formularios, conserva su historial y la puedes reactivar "
+               "cuando quieras. Al eliminarla, si tiene movimientos, solo se desactiva.")
+    if st.button(":material/visibility_off: Desactivar categoría", key=f"fin_desact_cat_{cat.CategoriaId}"):
+        ejecutar(svc.desactivar_categoria, familia_id(), cat.CategoriaId,
+                 ok=f"Categoría '{cat.CategoriaNombre}' desactivada. Puedes reactivarla en «Desactivadas».")
     if st.button(":material/delete: Eliminar categoría", key=f"fin_del_cat_{cat.CategoriaId}"):
         ejecutar_baja(svc.eliminar_categoria, familia_id(), cat.CategoriaId, nombre=cat.CategoriaNombre)
 
@@ -1780,7 +1808,7 @@ def render_categorias(db) -> None:
 
 
 def seccion_categorias(db) -> None:
-    categorias = svc.listar_categorias(db, familia_id())
+    categorias = svc.listar_categorias(db, familia_id(), incluir_inactivas=True)
     etiquetas = _rubros(categorias)
     por_pasillo = svc.pasillos_con_subcategoria(db, familia_id())
     pasillos = svc.pasillos_por_subcategoria(por_pasillo)
@@ -1797,11 +1825,13 @@ def seccion_categorias(db) -> None:
             with st.container(border=True):
                 st.markdown(f"#### {':green[:material/arrow_upward:]' if tipo == 'Ingreso' else ':red[:material/arrow_downward:]'} Categorías de {tipo.lower()}")
                 propias = [c for c in categorias if c.TipoMovimientoId == svc.TIPOS_MOVIMIENTO[tipo]]
-                if not propias:
-                    st.caption("Sin categorías.")
-                for cat in propias:
+                activas = [c for c in propias if c.CategoriaEstado == "A"]
+                if not activas:
+                    st.caption("Sin categorías activas." if propias else "Sin categorías.")
+                for cat in activas:
                     if bloque_categoria(cat, etiquetas, pasillos):
                         editar = cat
+                categorias_desactivadas([c for c in propias if c.CategoriaEstado != "A"], tipo)
     with der:
         panel_etiquetas(db, set(etiquetas))
     if editar is not None:

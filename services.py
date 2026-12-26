@@ -5265,25 +5265,65 @@ def _subcategoria_en_uso(db: Session, subcategoria_id: int) -> bool:
 
 def eliminar_categoria(db: Session, familia_id: int, categoria_id: int) -> bool:
     """Elimina la categoría y sus subcategorías; si alguna tiene movimientos, presupuestos o recurrentes,
-    las inactiva en su lugar. Devuelve True si se eliminó y False si se inactivó."""
+    la desactiva en su lugar (`desactivar_categoria`). Devuelve True si se eliminó y False si se desactivó."""
     cat = _get_categoria(db, familia_id, categoria_id)
     subs = list(cat.subcategorias)
     en_uso = any(
         db.scalar(select(func.count()).where(col == categoria_id))
         for col in (Movimiento.CategoriaId, MovimientoRecurrente.CategoriaId, Presupuesto.CategoriaId)
     ) or any(_subcategoria_en_uso(db, s.SubCategoriaId) for s in subs)
+    if en_uso:
+        desactivar_categoria(db, familia_id, categoria_id)
+        return False
     with _transaccion(db):
-        if en_uso:
-            cat.CategoriaEstado = "I"
-            for s in subs:
-                s.SubCategoriaEstado = "I"
-        else:
-            _quitar_pasillos(db, [s.SubCategoriaId for s in subs])
-            for s in subs:
-                db.delete(s)
-            db.flush()
-            db.delete(cat)
-    return not en_uso
+        _quitar_pasillos(db, [s.SubCategoriaId for s in subs])
+        for s in subs:
+            db.delete(s)
+        db.flush()
+        db.delete(cat)
+    return True
+
+
+def desactivar_categoria(db: Session, familia_id: int, categoria_id: int) -> Categoria:
+    """Saca la categoría y sus subcategorías de los selectores sin borrar nada: los movimientos y topes que ya la
+    usan la conservan. Las subcategorías guardan su propio estado, para volver igual con `reactivar_categoria`.
+    No se permite mientras la use un recurrente activo o pausado, que ya no se podría registrar."""
+    cat = _get_categoria(db, familia_id, categoria_id)
+    if cat.CategoriaEstado != "A":
+        raise ServiceError(f"La categoría '{cat.CategoriaNombre}' ya está desactivada.")
+    recurrentes = [r for r in listar_recurrentes(db, familia_id) if r.CategoriaId == cat.CategoriaId]
+    if recurrentes:
+        visibles = {r.MovimientoRecurrenteId for r in recurrentes_visibles(db, familia_id)}
+        nombres = [f"'{r.MovimientoRecurrenteDescripcion}'" for r in recurrentes
+                   if r.MovimientoRecurrenteId in visibles]
+        if len(nombres) < len(recurrentes):
+            nombres.append(f"{len(recurrentes) - len(nombres)} de una cuenta privada")
+        raise ServiceError(f"No se puede desactivar '{cat.CategoriaNombre}': la usan movimientos recurrentes "
+                           f"({', '.join(nombres)}). Cámbiales la categoría en Recurrentes o elimínalos primero.")
+    with _transaccion(db):
+        cat.CategoriaEstado = "I"
+    return cat
+
+
+def reactivar_categoria(db: Session, familia_id: int, categoria_id: int) -> Categoria:
+    """Vuelve a ofrecer una categoría desactivada, con las subcategorías que tenía activas."""
+    cat = _get_categoria(db, familia_id, categoria_id)
+    if cat.CategoriaEstado == "A":
+        raise ServiceError(f"La categoría '{cat.CategoriaNombre}' ya está activa.")
+    nombre = cat.CategoriaNombre.strip().casefold()
+    activas = db.scalars(select(Categoria).where(
+        Categoria.FamiliaId == familia_id, Categoria.TipoMovimientoId == cat.TipoMovimientoId,
+        Categoria.CategoriaEstado == "A"))
+    if any(c.CategoriaNombre.strip().casefold() == nombre for c in activas):
+        raise ServiceError(f"Ya hay otra categoría activa llamada '{cat.CategoriaNombre}'. Cámbiale el nombre "
+                           "a esa antes de reactivar esta.")
+    with _transaccion(db):
+        cat.CategoriaEstado = "A"
+        # Antes, al desactivarla también se inactivaban todas sus subcategorías: sin ninguna activa, vuelven todas.
+        if not subcategorias_activas(cat):
+            for s in cat.subcategorias:
+                s.SubCategoriaEstado = "A"
+    return cat
 
 
 def crear_subcategoria(db: Session, familia_id: int, categoria_id: int, nombre: str) -> SubCategoria:
@@ -5585,8 +5625,7 @@ def actualizar_subcategoria_movimiento(db: Session, familia_id: int, movimiento_
     sub = None
     if subcategoria_id not in (None, ""):
         sub = _get_subcategoria(db, familia_id, int(subcategoria_id))
-        if sub.SubCategoriaEstado != "A":
-            raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' está inactiva.")
+        _exigir_sub_elegible(sub, mov.SubCategoriaId)
         if sub.categoria.TipoMovimientoId != mov.TipoMovimientoId:
             raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' es de "
                                f"{NOMBRE_TIPO_MOVIMIENTO.get(sub.categoria.TipoMovimientoId, '?').lower()}, no de "
@@ -5598,6 +5637,12 @@ def actualizar_subcategoria_movimiento(db: Session, familia_id: int, movimiento_
         if afecta is not None:
             mov.MovimientoAfectaPresupuesto = afecta
     return mov
+
+
+def _exigir_sub_elegible(sub: SubCategoria, actual_id: Optional[int] = None) -> None:
+    """La subcategoría y su categoría deben estar activas, salvo que sea la que el registro ya tenía (`actual_id`)."""
+    if sub.SubCategoriaId != actual_id and (sub.SubCategoriaEstado != "A" or sub.categoria.CategoriaEstado != "A"):
+        raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' está inactiva.")
 
 
 def _validar_afecta_presupuesto(mov: Movimiento, afecta: Optional[bool]) -> Optional[bool]:
@@ -6377,13 +6422,13 @@ def registrar_compra_tarjeta(
     return compra
 
 
-def _validar_subcategoria_gasto(db: Session, familia_id: int, subcategoria_id) -> Optional[SubCategoria]:
-    """Subcategoría activa de tipo Gasto (None si no se indicó)."""
+def _validar_subcategoria_gasto(db: Session, familia_id: int, subcategoria_id,
+                                actual_id: Optional[int] = None) -> Optional[SubCategoria]:
+    """Subcategoría activa (o la que ya tenía, `actual_id`) de tipo Gasto (None si no se indicó)."""
     if subcategoria_id in (None, ""):
         return None
     sub = _get_subcategoria(db, familia_id, int(subcategoria_id))
-    if sub.SubCategoriaEstado != "A":
-        raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' está inactiva.")
+    _exigir_sub_elegible(sub, actual_id)
     if sub.categoria.TipoMovimientoId != _tipo_movimiento("Gasto"):
         raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' no es de gasto.")
     return sub
@@ -6413,7 +6458,7 @@ def actualizar_compra_tarjeta(db: Session, familia_id: int, compra_id: int, *, d
     if subcategoria_id is not ...:
         if mov is None and subcategoria_id not in (None, ""):
             raise ServiceError("La compra no registró un gasto: no se le puede asignar subcategoría.")
-        sub = _validar_subcategoria_gasto(db, familia_id, subcategoria_id)
+        sub = _validar_subcategoria_gasto(db, familia_id, subcategoria_id, mov.SubCategoriaId if mov else None)
     nuevo_saldo = None
     if saldo is not None:
         nuevo_saldo = _dec(saldo, "Saldo").quantize(_Q4)

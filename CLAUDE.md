@@ -121,6 +121,12 @@
 - **Desde Presupuestos:** «Definir presupuesto» (`form_presupuesto()` en `views/presupuestos.py`) elige una subcategoría existente o crea una nueva (con su categoría de gasto, existente o escrita), y en ella y en «Editar» se eligen los pasillos que se le cargan (`selector_pasillos()`). Todo va en `svc.definir_presupuesto()`, una sola transacción: `_categoria_gasto()`, `_fijar_tope()` (también lo usa `guardar_presupuesto`) y `_fijar_pasillos()`, que deja exactamente esos pasillos en la subcategoría (mueve los que estaban en otra y suelta los demás; `pasillos=None` no los toca). Cada fila de la ejecución lleva el indicador dorado `chip_pasillos()` si recibe gasto de pasillos.
 - `Categoria.CategoriaEsDespensa` y `SubCategoria.SubCategoriaPasillo` son obsoletos (el modelo anterior, que exigía marcar la categoría «de despensa»); `_migrar_pasillos()` de `database.py` los pasa a la tabla nueva al crearla.
 
+## Desactivar una categoría
+
+- «Editar categoría» › «Desactivar categoría» (`svc.desactivar_categoria()`) deja `CategoriaEstado = "I"` sin tocar sus subcategorías: una subcategoría se puede elegir solo si ella **y** su categoría están activas (toda consulta o validación nueva debe revisar las dos). Los movimientos y topes que ya la usan la conservan. Se reactiva en «Desactivadas», al final de cada tarjeta de Categorías (`categorias_desactivadas()`, `svc.reactivar_categoria()`; no si ya hay otra activa con ese nombre y tipo). `eliminar_categoria()` con historial también la desactiva.
+- No se desactiva mientras la use un recurrente activo o pausado: ya no se podría registrar.
+- Al editar un movimiento o una compra, el selector agrega la subcategoría que ya tenía aunque esté desactivada (`con_subcategoria_actual()`), y el servicio la acepta (`_exigir_sub_elegible(sub, actual_id)`).
+
 ## Listas de compras pagadas con tarjeta
 
 - Si la «Cuenta de pago» de una lista (al cerrarla o en «Asentar este gasto en Finanzas») es una tarjeta de crédito, `selector_pago()` en `views/compras.py` muestra «Compra con tarjeta» (`opciones_tarjeta()`, que usa `input_tasa` y `editor_reparto` de `views/finanzas`): cuotas, tasa y reparto del costo real entre etiquetas. Las pasa como `tarjeta={"cuotas", "tasa", "etiquetas"}` a `finalizar_lista_compra` y `asentar_gasto_lista`.
