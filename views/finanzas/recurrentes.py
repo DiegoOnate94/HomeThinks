@@ -200,13 +200,14 @@ def campos_recurrente(db, cuentas: list, k: str, rec=None) -> dict:
     categorias = svc.listar_categorias(db, familia_id(), tipo)
     por_cat = {x.CategoriaId: x for x in categorias}
     cats = [None, *por_cat]
-    cat_id = c[1].selectbox("Categoría", cats, key=f"{k}_cat_{tipo}",
+    cat_id = c[1].selectbox("Categoría", cats, key=f"{k}_cat_{tipo}", placeholder="Sin categoría",
                             index=cats.index(rec.CategoriaId) if rec and rec.CategoriaId in cats else 0,
                             format_func=lambda i: "Sin categoría" if i is None else por_cat[i].CategoriaNombre)
     subs = svc.subcategorias_activas(por_cat[cat_id]) if cat_id else []
     por_sub = {s.SubCategoriaId: s for s in subs}
     opciones_sub = [None, *por_sub]
     sub_id = c[2].selectbox("Subcategoría", opciones_sub, key=f"{k}_sub_{tipo}_{cat_id}", disabled=not subs,
+                            placeholder="Ninguna",
                             index=opciones_sub.index(rec.SubCategoriaId) if rec and rec.SubCategoriaId in opciones_sub
                             else 0,
                             format_func=lambda i: "Ninguna" if i is None else por_sub[i].SubCategoriaNombre)

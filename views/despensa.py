@@ -64,7 +64,7 @@ def form_editar_articulo(a, pasillos: list[str]) -> None:
         pasillo = selector_pasillo(c2, pasillos, a.ArticuloPasillo, key=f"pas_edit_{k}") or ""
         frec_actual = a.ArticuloFrecuenciaCompra if a.ArticuloFrecuenciaCompra in svc.FRECUENCIAS else None
         frecuencia = c2b.selectbox("Frecuencia de compra", OPC_FRECUENCIA, format_func=nombre_frecuencia,
-                                   index=OPC_FRECUENCIA.index(frec_actual))
+                                   index=OPC_FRECUENCIA.index(frec_actual), placeholder=nombre_frecuencia(None))
         c3, c4, c5 = st.columns(3)
         precio = c3.number_input("Precio ref.", value=valor_precio(a), min_value=0.0, step=100.0,
                                  placeholder="Sin precio")
@@ -273,6 +273,7 @@ def form_pasillos(pasillos: list, subcategorias: list) -> None:
             actual = sub.SubCategoriaId if sub is not None and sub.SubCategoriaId in por_sub else None
             elegidas[pasillo] = st.selectbox(
                 pasillo, opciones, index=opciones.index(actual), key=f"art_pas_sub_{pasillo}",
+                placeholder=SIN_SUBCATEGORIA,
                 format_func=lambda i: SIN_SUBCATEGORIA if i is None
                 else f"{por_sub[i].categoria.CategoriaNombre} › {por_sub[i].SubCategoriaNombre}")
         if st.form_submit_button("Guardar", type="primary"):
@@ -288,7 +289,7 @@ def form_nuevo_articulo(pasillos: list[str]) -> None:
         unidad = c1.selectbox("Unidad", UNIDADES)
         pasillo = selector_pasillo(c2, pasillos, key="pas_nuevo") or ""
         frecuencia = c3.selectbox("Frecuencia de compra", OPC_FRECUENCIA, format_func=nombre_frecuencia,
-                                  index=OPC_FRECUENCIA.index("S"))
+                                  index=OPC_FRECUENCIA.index("S"), placeholder=nombre_frecuencia(None))
         c5, c6, c7 = st.columns(3)
         precio = c5.number_input("Precio ref. (por unidad)", min_value=0.0, step=100.0)
         stock = c6.number_input("Stock actual", min_value=0.0, step=1.0)

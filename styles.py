@@ -2821,6 +2821,10 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
     overflow: hidden;
     clip-path: inset(50%);
   }
+  /* "Nombre de la subcategoría" ocupa dos líneas: los dos campos se alinean por abajo */
+  .st-key-pre_def_par2_nueva > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    align-items: end;
+  }
   .st-key-pre_def_par2_monto {
     align-items: end !important;
   }

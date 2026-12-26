@@ -416,7 +416,7 @@ def selector_supermercado(key: str, activos: dict, marcados: int):
     op = [None, *activos]
     if st.session_state.get(key) not in op:  # eliminado o desactivado en la ventana
         st.session_state.pop(key, None)
-    sup_id = st.selectbox("¿Dónde compraste?", op, key=key,
+    sup_id = st.selectbox("¿Dónde compraste?", op, key=key, placeholder="Sin indicar",
                           format_func=lambda i: "Sin indicar" if i is None else activos[i].SupermercadoNombre)
     if sup_id is not None and marcados:
         st.caption(f"Se anota en {'el artículo marcado' if marcados == 1 else f'los {marcados} artículos marcados'}. "
@@ -489,14 +489,15 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
     op_sub = [None, *por_sub]
     cuenta_id = selector_id(  # el texto lleva el saldo de la cuenta
         "Cuenta de pago", op_cta, lambda i: "No registrar en Finanzas" if i is None else svc.etiqueta_cuenta(por_cta[i]),
-        f"lc_cuenta_{lid}", index=op_cta.index(principal_id) if principal_id in por_cta else 0)
+        f"lc_cuenta_{lid}", index=op_cta.index(principal_id) if principal_id in por_cta else 0,
+        placeholder="No registrar en Finanzas")
     c = st.columns(2)  # debajo de la cuenta: la subcategoría y, si hace falta, la de lo que no tiene pasillo
     # "Según el pasillo" es una opción más de la subcategoría, elegida por defecto si hay pasillos con categoría.
     op_sub = [POR_PASILLO, *op_sub] if mapa else op_sub
     elegida = c[0].selectbox(
         "Subcategoría del gasto", op_sub,
         index=0 if mapa else (op_sub.index(despensa_id) if despensa_id in por_sub else 0),
-        key=f"lc_subcat_{lid}", disabled=cuenta_id is None,
+        key=f"lc_subcat_{lid}", disabled=cuenta_id is None, placeholder="Sin subcategoría",
         format_func=lambda i: ("Según el pasillo de cada artículo" if i == POR_PASILLO
                                else "Sin subcategoría" if i is None
                                else f"{por_sub[i].categoria.CategoriaNombre} › {por_sub[i].SubCategoriaNombre}"),
@@ -511,6 +512,7 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
         subcategoria_id = c[1].selectbox(
             "Subcategoría de los artículos sin pasillo con categoría", op_resto,
             index=op_resto.index(despensa_id) if despensa_id in por_sub else 0, key=f"lc_subcat_resto_{lid}",
+            placeholder="Sin subcategoría",
             format_func=lambda i: "Sin subcategoría" if i is None
             else f"{por_sub[i].categoria.CategoriaNombre} › {por_sub[i].SubCategoriaNombre}",
             help=("Para: " + ", ".join(sin_categoria)) if sin_categoria else None)
@@ -880,7 +882,7 @@ def editar_supermercados_lista(lista, supers: list) -> None:
         opciones = list(dict.fromkeys([sin, *activos, *(f["Supermercado"] for f in filas)]))
         c = st.columns([3, 2], vertical_alignment="bottom")
         todos = c[0].selectbox("Poner todos en", [None, *activos], format_func=lambda n: "—" if n is None else n,
-                               key=f"lc_hist_sup_todos_{lid}")
+                               key=f"lc_hist_sup_todos_{lid}", placeholder="—")
         if todos:
             filas = [{**f, "Supermercado": todos} for f in filas]
         # La firma de los ids y de la opción "todos" va en la clave: si cambian, la tabla se recrea.

@@ -147,7 +147,8 @@ def form_articulo_ingrediente(rid: int, pasillos: list[str]) -> None:
                                          help="Cantidad que usa la receta, en la unidad del artículo.")
             c = st.columns([3, 2, 2])
             pasillo = selector_pasillo(c[0], pasillos, key=f"ing_nuevo_pasillo_{rid}_{n}")
-            frecuencia = c[1].selectbox("Frecuencia", OPC_FRECUENCIA, format_func=nombre_frecuencia,
+            frecuencia = c[1].selectbox("Frecuencia", OPC_FRECUENCIA, placeholder=nombre_frecuencia(None),
+                                        format_func=nombre_frecuencia,
                                         index=OPC_FRECUENCIA.index("S"), key=f"ing_nuevo_frec_{rid}_{n}",
                                         help="Cada cuánto se compra.")
             precio = c[2].number_input("Precio ref.", min_value=0.0, step=100.0, key=f"ing_nuevo_precio_{rid}_{n}",

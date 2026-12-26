@@ -106,7 +106,7 @@ def _nuevo_usuario(familias: list[svc.FamiliaVista]) -> None:
                                    "que verás una sola vez. La persona deberá cambiarla al entrar.")
         c = st.columns(2)
         familia_id = c[0].selectbox(
-            "Familia", [None, *nombres_familia], key=f"usr_nuevo_familia_{n}",
+            "Familia", [None, *nombres_familia], key=f"usr_nuevo_familia_{n}", placeholder="Sin familia",
             format_func=lambda f: "Sin familia" if f is None else nombres_familia[f],
             help="Solo salen las familias de las que eres propietario. "
                  "Sin familia, al entrar podrá crear la suya o usar una invitación.")

@@ -662,7 +662,7 @@ def selector_compra_pago(db, tarjeta, monto: float, key: str) -> tuple:
     por_id = {x.CompraTarjetaId: x for x in compras}
     opciones = [AUTO, *por_id, None]
     eleccion = st.selectbox(
-        "Aplicar el pago a", opciones, key=key,
+        "Aplicar el pago a", opciones, key=key, placeholder="No reducir el saldo de las compras",
         format_func=lambda i: "Automático: compras más antiguas primero" if i == AUTO else (
             "No reducir el saldo de las compras" if i is None else
             f"{por_id[i].CompraTarjetaDescripcion} · saldo {moneda(por_id[i].CompraTarjetaSaldo)} · "
@@ -757,6 +757,7 @@ def panel_subcategoria(mov, subcategorias: list) -> None:
     titulo = "Subcategoría y presupuesto" if es_gasto else "Subcategoría"
     with st.popover(f":material/edit: {titulo} del movimiento #{mov.MovimientoId}", width="stretch"):
         sub_id = st.selectbox("Subcategoría", opciones, key=f"fin_mov_editsub_{mov.MovimientoId}",
+                              placeholder="Sin subcategoría",
                               index=opciones.index(mov.SubCategoriaId) if mov.SubCategoriaId in opciones else 0,
                               format_func=lambda i: "Sin subcategoría" if i is None
                               else etiqueta_subcategoria(por_sub[i]))
@@ -842,10 +843,12 @@ def form_movimiento(db) -> None:
         categorias = svc.listar_categorias(db, familia_id(), tipo)
         por_cat = {cat.CategoriaId: cat for cat in categorias}
         cat_id = c[1].selectbox("Categoría", [None, *por_cat], key=f"fin_mov_cat_{tipo}",
+                                placeholder="Sin categoría",
                                 format_func=lambda i: "Sin categoría" if i is None else por_cat[i].CategoriaNombre)
         subs = svc.subcategorias_activas(por_cat[cat_id]) if cat_id else []
         por_sub = {s.SubCategoriaId: s for s in subs}
         sub_id = c[2].selectbox("Subcategoría", [None, *por_sub], key=f"fin_mov_sub_{tipo}_{cat_id}",
+                                placeholder="Ninguna",
                                 format_func=lambda i: "Ninguna" if i is None
                                 else por_sub[i].SubCategoriaNombre, disabled=not subs)
         por_cta = {cta.CuentaId: cta for cta in cuentas}
@@ -1111,6 +1114,7 @@ def selector_subcategoria_gasto(subcategorias: list, key: str, actual=None, disa
     por_sub = {s.SubCategoriaId: s for s in subcategorias}
     opciones = [None, *por_sub]
     return st.selectbox("Subcategoría (gasto y presupuesto)", opciones, key=key, disabled=disabled,
+                        placeholder="Sin subcategoría",
                         index=opciones.index(actual) if actual in opciones else 0,
                         format_func=lambda i: "Sin subcategoría" if i is None else etiqueta_subcategoria(por_sub[i]),
                         help="El gasto de la compra se clasifica aquí y cuenta en el presupuesto de esta "
@@ -1949,13 +1953,14 @@ def historial_transacciones(db) -> None:
         meses = [((n_mes - i) // 12, (n_mes - i) % 12 + 1)
                  for i in range(24)]
         periodo = c[1].selectbox("Periodo", [None, *meses], key="fin_trx_periodo",
+                                 placeholder=f"Últimas {MOV_RECIENTES}",
                                  format_func=lambda p: f"Últimas {MOV_RECIENTES}" if p is None
                                  else f"{MESES[p[1] - 1]} {p[0]}")
         # También las inactivas: así ya se sabe qué cuentas están ocultas y listar_transacciones() no lo consulta.
         cuentas = [x for x in svc.listar_cuentas(db, familia_id(), incluir_inactivas=True, con_bolsillos=False)
                    if x.CuentaEstado == "A"]
         por_cta = {cta.CuentaId: cta for cta in cuentas}
-        cuenta_id = c[2].selectbox("Cuenta", [None, *por_cta], key="fin_trx_cuenta",
+        cuenta_id = c[2].selectbox("Cuenta", [None, *por_cta], key="fin_trx_cuenta", placeholder="Todas",
                                    format_func=lambda i: "Todas" if i is None else svc.nombre_cuenta(por_cta[i]))
         ver_inactivas = c[3].toggle("Ver anuladas", key="fin_trx_inactivas",
                                     help="Incluye movimientos y compras anulados y transferencias reversadas.")
