@@ -8,7 +8,8 @@ import reloj
 import services as svc
 import styles
 from database import SessionLocal
-from views.common import ejecutar, familia_id, firma_filas, flash, moneda, mostrar_flash, num, porcentaje, usuario_id
+from views.common import (ejecutar, familia_id, firma_filas, flash, moneda, mostrar_flash, num, plural, porcentaje,
+                          selector_id, usuario_id)
 
 NONCE = "cre_form_nonce"
 
@@ -437,6 +438,32 @@ def form_editar(credito, cuentas: list) -> None:
                      cuenta_id=cuenta_id, ok=f"Crédito '{nombre.strip()}' actualizado.")
 
 
+def form_eliminar(credito) -> None:
+    """Confirma el borrado del crédito y qué hacer con los pagos registrados desde la app."""
+    k = f"cre_del_{credito.CreditoId}"
+    st.markdown(f"¿Eliminar **{escape(credito.CreditoNombre)}** con su tabla de {plural(len(credito.cuotas), 'cuota')}? "
+                "No se puede deshacer.")
+    if credito.CreditoEstado == "ACT":
+        st.caption(f"Su saldo de {moneda(credito.CreditoSaldo)} deja de contar en tus deudas.")
+    pagos = svc.pagos_registrados_credito(credito)
+    anular = False
+    if pagos:
+        total = moneda(sum(num(c.CreditoCuotaPagada) for c in pagos))
+        anular = st.checkbox(f"Anular también {plural(len(pagos), 'pago de cuota', 'pagos de cuotas')} ({total})",
+                             key=f"{k}_pagos",
+                             help="Úsalo si los pagos se registraron por error: el dinero vuelve a las cuentas de "
+                                  "donde salió.")
+        st.caption("Esos gastos quedan anulados y el dinero vuelve a sus cuentas." if anular else
+                   "Los gastos de las cuotas pagadas se conservan en Transacciones y el saldo de tus cuentas no cambia.")
+    if any(num(c.CreditoCuotaAbono) > 0 for c in credito.cuotas):
+        st.caption("Si algún abono a capital salió de una cuenta, su gasto se conserva; puedes anularlo en "
+                   "Transacciones.")
+    confirmar = st.checkbox("Confirmo que quiero eliminarlo", key=f"{k}_conf")
+    if st.button(":material/delete: Eliminar crédito", type="primary", disabled=not confirmar, key=f"{k}_ok"):
+        ejecutar(svc.eliminar_credito, familia_id(), credito.CreditoId, anular,
+                 ok=f"Crédito '{credito.CreditoNombre}' eliminado.")
+
+
 def tarjeta_credito(credito, cuentas: list) -> str | None:
     """Dibuja el crédito; devuelve la acción pulsada ("pagar", "abono"…), cuya ventana se abre después."""
     accion = None
@@ -483,7 +510,7 @@ def tarjeta_credito(credito, cuentas: list) -> str | None:
                 proyeccion_abonos(credito)
         # Con key: los botones bajan de fila cuando no caben completos (ver styles.py).
         with st.container(key=f"cred_acc_{credito.CreditoId}"):
-            c = st.columns(4)
+            c = st.columns(5)
         if c[2].button(":material/refresh: Actualizar extracto", width="stretch", key=f"cred_btn_extracto_{k}",
                        help="Ajustar el crédito con los datos del último extracto"):
             accion = "extracto"
@@ -491,6 +518,9 @@ def tarjeta_credito(credito, cuentas: list) -> str | None:
                 ":material/shield: Seguros", width="stretch", key=f"cred_btn_seguros_{k}",
                 help="Editar o endosar los seguros y recalcular la cuota"):
             accion = "seguros"
+        if c[4].button(":material/delete: Eliminar", width="stretch", key=f"cred_btn_eliminar_{k}",
+                       help="Eliminar el crédito y su tabla de cuotas"):
+            accion = "eliminar"
         if not cuentas:
             st.info("Crea una cuenta en 'Mis Cuentas' para registrar pagos.")
             return accion
@@ -521,6 +551,7 @@ ACCIONES = {
     "extracto": ("Actualizar extracto", ":material/refresh:"),
     "seguros": ("Seguros", ":material/shield:"),
     "editar": ("Editar crédito", ":material/edit:"),
+    "eliminar": ("Eliminar crédito", ":material/delete:"),
 }
 
 
@@ -532,10 +563,14 @@ def ventana_accion(accion: str, credito_id: int, nombre: str) -> None:
 
 def _contenido_accion(accion: str, credito_id: int) -> None:
     with st.container(key=f"cred_drawer_{accion}"), SessionLocal() as db:
-        credito = next((c for c in svc.listar_creditos(db, familia_id())
-                        if c.CreditoId == credito_id and c.CreditoEstado == "ACT"), None)
+        # Un crédito pagado solo se puede eliminar.
+        credito = next((c for c in svc.listar_creditos(db, familia_id(), incluir_pagados=accion == "eliminar")
+                        if c.CreditoId == credito_id), None)
         if credito is None:
             st.info("Este crédito ya no está disponible. Cierra la ventana para actualizar la página.")
+            return
+        if accion == "eliminar":
+            form_eliminar(credito)
             return
         if accion == "extracto":
             form_extracto(credito)
@@ -567,10 +602,11 @@ def encabezado() -> None:
         ventana_nuevo()
 
 
-def seccion_pagados(creditos: list) -> None:
+def seccion_pagados(creditos: list) -> tuple | None:
+    """Créditos pagados; devuelve la acción pedida (eliminar uno), como las tarjetas de los activos."""
     pagados = [c for c in creditos if c.CreditoEstado == "PAG"]
     if not pagados:
-        return
+        return None
     with st.expander(f":material/check_circle: Créditos pagados ({len(pagados)})"):
         st.dataframe([{
             "Crédito": c.CreditoNombre,
@@ -580,6 +616,14 @@ def seccion_pagados(creditos: list) -> None:
             "Último pago": max((q.CreditoCuotaFechaPago for q in c.cuotas if q.CreditoCuotaFechaPago),
                                default=None),
         } for c in pagados], hide_index=True, width="stretch")
+        por_id = {c.CreditoId: c for c in pagados}
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            elegido = selector_id("Crédito pagado", list(por_id), key="cred_pagado",
+                                  format_func=lambda i: por_id[i].CreditoNombre)
+            if st.button(":material/delete: Eliminar", key="cred_btn_eliminar_pagado",
+                         help="Eliminar el crédito elegido y su tabla de cuotas"):
+                return "eliminar", elegido, por_id[elegido].CreditoNombre
+    return None
 
 
 def render(db) -> None:
@@ -600,6 +644,6 @@ def render(db) -> None:
             st.info("Aún no tienes créditos. Registra el primero con «Nuevo crédito», arriba.")
     elif not activos:
         st.info("No tienes créditos activos.")
-    seccion_pagados(creditos)
+    pedida = seccion_pagados(creditos) or pedida
     if pedida:
         ventana_accion(*pedida)

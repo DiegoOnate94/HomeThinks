@@ -7623,6 +7623,28 @@ def _get_credito(db: Session, familia_id: int, credito_id: int):
     return credito
 
 
+def pagos_registrados_credito(credito) -> list:
+    """Cuotas pagadas desde la app (tienen un gasto en Transacciones); no incluye las históricas."""
+    return [c for c in credito.cuotas if c.MovimientoId is not None]
+
+
+def eliminar_credito(db: Session, familia_id: int, credito_id: int, anular_pagos: bool = False) -> int:
+    """Borra un crédito (activo o pagado) con su tabla de cuotas, en una transacción. Devuelve los pagos anulados.
+
+    Los gastos de las cuotas pagadas siguen en Transacciones, ya sin crédito, y desde allí se pueden anular. Con
+    `anular_pagos` se anulan aquí y el dinero vuelve a sus cuentas. Los abonos a capital no quedan enlazados al
+    crédito: siempre se anulan desde Transacciones."""
+    credito = _get_credito(db, familia_id, credito_id)
+    pagos = [c.MovimientoId for c in pagos_registrados_credito(credito)]
+    with _transaccion(db):
+        db.delete(credito)  # cascade elimina sus cuotas
+        db.flush()  # antes de anular: mientras una cuota lo use, el movimiento pertenece al crédito
+        if anular_pagos:
+            for movimiento_id in pagos:
+                _anular_movimiento(db, obtener_movimiento(db, familia_id, movimiento_id))
+    return len(pagos) if anular_pagos else 0
+
+
 def _cuenta_credito(db: Session, familia_id: int, cuenta_id) -> Optional[Cuenta]:
     """Cuenta asociada al crédito (opcional, informativa: de donde suelen salir las cuotas). Una cuenta privada
     solo la asocia su titular, y con ella el crédito queda oculto para los demás."""
