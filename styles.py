@@ -1747,23 +1747,33 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
     row-gap: 1rem !important;
   }
 }
-/* Planificador y Listas de Compras en el teléfono: sus tres botones no caben en una línea; el principal
-   ocupa la primera y los otros dos se reparten la segunda (sin dejar uno solo colgando). En Presupuestos
+/* Planificador, Artículos y Listas de Compras en el teléfono: sus botones no caben en una línea; el principal
+   ocupa la primera y los otros dos se reparten la segunda (sin dejar uno solo colgando). Listas de Compras
+   tiene cuatro: "Supermercados" va en una tercera línea, para que ningún texto se corte. En Presupuestos
    los dos tampoco caben juntos: cada uno ocupa su línea a todo el ancho. */
 @media (max-width: 640px) {
-  :is(.st-key-menu_encabezado, .st-key-lc_encabezado, .st-key-pre_encabezado, .st-key-hog_encabezado) > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+  :is(.st-key-menu_encabezado, .st-key-lc_encabezado, .st-key-pre_encabezado, .st-key-hog_encabezado, .st-key-art_encabezado) > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
     flex: 1 1 100% !important;
   }
-  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar)) > [data-testid="stElementContainer"] {
+  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo)) > [data-testid="stElementContainer"] {
     flex: 1 1 0 !important;
     width: auto !important;
     min-width: 0 !important;
   }
-  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar)) > :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar) {
+  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo)) > :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo) {
     flex: 1 1 100% !important;
   }
-  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar)) button {
+  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo)) button {
     width: 100% !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) > [data-testid="stElementContainer"]:is(.st-key-lc_btn_marcar, .st-key-lc_btn_agregar) {
+    flex: 1 1 calc(50% - 1rem) !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) > [data-testid="stElementContainer"].st-key-lc_btn_supermercados {
+    flex: 1 1 100% !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) button {
+    padding-inline: 0.5rem !important;
   }
 }
 /* Barra de filtros sobre el fondo (sin tarjeta): campos blancos; los interruptores toman el ancho de su texto
@@ -2046,6 +2056,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
   [class*="st-key-art_row_"] [data-testid="stColumn"]:nth-child(7) {
     flex: 1 1 100% !important;
+    margin-top: 0.5rem;
   }
   /* Paginación sin el rango de artículos: ◀ Página 1 de 6 ▶ */
   .st-key-art_pag .ht-pag-rango {
@@ -2108,6 +2119,11 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 }
 [class*="st-key-rec_acc_"] [data-testid="stColumn"]:nth-child(2) {
   flex: 0 0 auto !important;
+}
+@media (max-width: 768px) {
+  [class*="st-key-rec_acc_"] {
+    margin-top: 0.75rem;  /* separa los botones de los datos de la receta */
+  }
 }
 /* Botones de la tarjeta y de cada ingrediente: al menos 44 × 44 px */
 [class*="st-key-rec_acc_"] button,
@@ -2878,6 +2894,9 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   .st-key-cat_cols h4 {
     font-size: 1.2rem !important;
     padding: 0 0 0.5rem !important;
+  }
+  .st-key-cat_cols [data-testid="stMarkdownContainer"]:has(h4) {
+    margin-bottom: 0 !important;  /* el -1rem de Streamlit pegaba el título a la primera categoría */
   }
   .st-key-cat_cols [data-testid="stForm"] [data-testid="stVerticalBlock"],
   .st-key-cat_cols [data-testid="stExpanderDetails"] > [data-testid="stVerticalBlock"],
