@@ -204,9 +204,9 @@ def _campos(prefijo: str, n=None, fecha: date | None = None) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Ventanas corredizas (como en Recurrentes): agregar y editar. Abren su propia sesión de BD porque se vuelven a
-# ejecutar solas; al guardar, la página se recarga y la ventana se cierra. styles.py les pone fondo blanco
-# (st-key-cal_drawer_*).
+# Ventanas corredizas (como en Recurrentes): agregar y editar. No consultan: editar recibe la nota que ya cargó la
+# página (su sesión queda cerrada) y guardar abre la suya; después la página se recarga y la ventana se cierra.
+# styles.py les pone fondo blanco (st-key-cal_drawer_*).
 # ---------------------------------------------------------------------------
 @st.dialog("Nueva nota o evento", width="medium", position="right", icon=":material/add:")
 def ventana_nueva(dia: date) -> None:
@@ -222,17 +222,14 @@ def ventana_nueva(dia: date) -> None:
                          **datos, usuario_id=usuario_id(), ir_a=fecha, ok=f"{hecho} al calendario.")
 
 
-def ventana_editar(nid: int, fecha: date, titulo: str) -> None:
-    st.dialog(f"Editar: {titulo}", width="medium", position="right",
-              icon=":material/edit:")(_contenido_editar)(nid, fecha)
+def ventana_editar(n) -> None:
+    st.dialog(f"Editar: {n.CalendarioNotaTitulo}", width="medium", position="right",
+              icon=":material/edit:")(_contenido_editar)(n)
 
 
-def _contenido_editar(nid: int, fecha: date) -> None:
-    with st.container(key="cal_drawer_editar"), SessionLocal() as db:
-        n = next((x for x in svc.listar_calendario(db, familia_id(), fecha, fecha) if x.CalendarioNotaId == nid), None)
-        if n is None:
-            st.info("Esta nota ya no está en ese día. Cierra la ventana para actualizar la página.")
-            return
+def _contenido_editar(n) -> None:
+    nid = n.CalendarioNotaId
+    with st.container(key="cal_drawer_editar"):
         with st.form(f"cal_form_edit_{nid}", border=False):
             datos = _campos(f"cal_edit_{nid}", n)
             if st.form_submit_button("Guardar cambios", type="primary", width="stretch"):
@@ -269,7 +266,7 @@ def _panel_dia(dia: date, hoy: date, notas: list, lectura: bool) -> None:
     if lectura:
         st.caption("Tu rol en esta familia es de solo lectura: puedes consultar el calendario, sin agregar notas.")
     if editar is not None:
-        ventana_editar(editar.CalendarioNotaId, editar.CalendarioNotaFecha, editar.CalendarioNotaTitulo)
+        ventana_editar(editar)
 
 
 def encabezado(dia: date, lectura: bool) -> None:
@@ -301,10 +298,10 @@ def render(db) -> None:
         ventana_nueva(dia)
 
     ultimo = calendar.monthrange(mes.year, mes.month)[1]
-    notas = svc.listar_calendario(db, familia_id(), mes, mes.replace(day=ultimo))
-    por_dia = _por_dia(notas)
-    # El día elegido puede estar en otro mes (al navegar con las flechas): sus notas se leen aparte.
-    notas_dia = por_dia.get(dia, []) if _mes_de(dia) == mes else svc.listar_calendario(db, familia_id(), dia, dia)
+    # El día elegido puede estar en otro mes (al navegar con las flechas): sus notas llegan en la misma consulta.
+    por_dia = _por_dia(svc.listar_calendario(db, familia_id(), mes, mes.replace(day=ultimo), dia=dia))
+    notas_dia = por_dia.get(dia, [])
+    notas = [n for d, del_dia in por_dia.items() if _mes_de(d) == mes for n in del_dia]
 
     # cal_layout: calendario y día se apilan cuando no caben lado a lado (ver styles.py).
     with st.container(key="cal_layout"):

@@ -9821,14 +9821,17 @@ def _orden_calendario():
             CalendarioNota.CalendarioNotaHora, CalendarioNota.CalendarioNotaId)
 
 
-def listar_calendario(db: Session, familia_id: int, desde, hasta) -> list[CalendarioNota]:
-    """Notas y eventos entre `desde` y `hasta` (inclusive)."""
+def listar_calendario(db: Session, familia_id: int, desde, hasta, *, dia=None) -> list[CalendarioNota]:
+    """Notas y eventos entre `desde` y `hasta` (inclusive) y, con `dia`, también los de ese día aunque quede fuera."""
     d, h = _fecha(desde), _fecha(hasta)
     if d > h:
         raise ServiceError("La fecha inicial no puede ser posterior a la final.")
+    fechas = CalendarioNota.CalendarioNotaFecha.between(d, h)
+    if dia is not None and not d <= _fecha(dia) <= h:
+        fechas = or_(fechas, CalendarioNota.CalendarioNotaFecha == _fecha(dia))
     return list(db.scalars(
         select(CalendarioNota)
-        .where(CalendarioNota.FamiliaId == familia_id, CalendarioNota.CalendarioNotaFecha.between(d, h))
+        .where(CalendarioNota.FamiliaId == familia_id, fechas)
         .order_by(*_orden_calendario())
         .execution_options(populate_existing=True)))
 
