@@ -3,6 +3,8 @@
 No consulta la BD directamente: las vistas usan services.py.
 """
 
+import gc
+
 import streamlit as st
 
 import reloj
@@ -21,6 +23,19 @@ styles.aplicar_estilos()
 @st.cache_resource
 def _arranque() -> bool:
     init_db()
+    return True
+
+
+@st.cache_resource(max_entries=1)
+def _apartar_memoria(version: int) -> bool:
+    """Streamlit termina cada ejecución con una limpieza completa de memoria (gc.collect) que recorre todo lo
+    cargado y retrasa el aviso de «terminado», que el paso de hoja espera. gc.freeze() deja fuera de ese recorrido
+    lo que ya está cargado (librerías, modelos), que no cambia; lo que crea cada ejecución se sigue limpiando.
+    Se hace una vez por proceso y de nuevo si Streamlit vuelve a importar los módulos al publicar: unfreeze() y
+    collect() liberan antes los anteriores."""
+    gc.unfreeze()
+    gc.collect()
+    gc.freeze()
     return True
 
 
@@ -202,3 +217,5 @@ with SessionLocal() as db:
         st.session_state["_cambios_vista"] = st.session_state.get("_cambios_vista", 0) + 1
         styles.cerrar_sidebar_movil(st.session_state["_cambios_vista"])
     st.session_state["_vista_anterior"] = vista
+
+_apartar_memoria(id(svc))  # al final: con la primera página ya dibujada, todo está cargado
