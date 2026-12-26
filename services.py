@@ -596,12 +596,14 @@ def _exigir_propietario(db: Session, actor_id: int, familia_id: int) -> Familia:
     return familia
 
 
-def _exigir_puede_invitar(db: Session, actor_id: int, familia_id: Optional[int]) -> Familia:
-    """Solo el propietario suma personas (invitación, usuario nuevo o existente), y siempre a una familia activa."""
+def _exigir_puede_invitar(db: Session, actor_id: int, familia_id: Optional[int],
+                          rol=rol_en_familia) -> Familia:
+    """Solo el propietario suma personas (invitación, usuario nuevo o existente), y siempre a una familia activa.
+    `rol`: `rol_para_mostrar` si solo se va a dibujar."""
     familia = db.get(Familia, familia_id) if familia_id is not None else None
     if familia is None or familia.FamiliaEstado != "A":
         raise ServiceError("Para invitar a alguien necesitas una familia activa.")
-    if familia.UsuarioId != actor_id or rol_en_familia(db, actor_id, familia_id) is None:
+    if familia.UsuarioId != actor_id or rol(db, actor_id, familia_id) is None:
         raise ServiceError("Solo el propietario de la familia puede invitar o agregar personas.")
     return familia
 
@@ -623,7 +625,8 @@ def _miembro_editable(db: Session, familia: Familia, usuario_id: int) -> Familia
 
 
 def listar_familias(db: Session, usuario_id: int, *, archivadas: bool = False) -> list[FamiliaVista]:
-    """Familias a las que pertenece el usuario. Con `archivadas`, solo las archivadas de las que es propietario."""
+    """Familias a las que pertenece el usuario. Con `archivadas`, solo las archivadas de las que es propietario.
+    Ambas listas salen de la misma consulta: la segunda que se pida en la sesión no consulta."""
     memoria, clave = _memoria(db), ("familias", usuario_id, archivadas)
     if clave in memoria:
         return list(memoria[clave])
@@ -631,17 +634,19 @@ def listar_familias(db: Session, usuario_id: int, *, archivadas: bool = False) -
          .join(FamiliaMiembro, FamiliaMiembro.FamiliaId == Familia.FamiliaId)
          .outerjoin(FamiliaUbicacion, FamiliaUbicacion.FamiliaId == Familia.FamiliaId)
          .where(FamiliaMiembro.UsuarioMiembroFamiliaId == usuario_id, FamiliaMiembro.FamiliaMiembroEstado == "A",
-                Familia.FamiliaEstado == ("I" if archivadas else "A"))
+                or_(Familia.FamiliaEstado == "A",
+                    and_(Familia.FamiliaEstado == "I", Familia.UsuarioId == usuario_id)))
          .order_by(Familia.FamiliaId))
-    if archivadas:
-        q = q.where(Familia.UsuarioId == usuario_id)
-    filas = db.execute(q).all()
-    for f, rol, _ in filas:
+    activas, inactivas = [], []
+    for f, rol, zona in db.execute(q):
         memoria["familia", f.FamiliaId] = f
-        if not archivadas:
+        activa = f.FamiliaEstado == "A"
+        if activa:
             memoria["rol", usuario_id, f.FamiliaId] = rol
-    memoria[clave] = [FamiliaVista(f.FamiliaId, f.FamiliaNombre, rol, f.FamiliaEsPersonal, f.UsuarioId == usuario_id,
-                                   zona or reloj.ZONA_DEFECTO) for f, rol, zona in filas]
+        (activas if activa else inactivas).append(
+            FamiliaVista(f.FamiliaId, f.FamiliaNombre, rol, f.FamiliaEsPersonal, f.UsuarioId == usuario_id,
+                         zona or reloj.ZONA_DEFECTO))
+    memoria["familias", usuario_id, False], memoria["familias", usuario_id, True] = activas, inactivas
     return list(memoria[clave])
 
 
@@ -790,21 +795,25 @@ def crear_invitacion(db: Session, actor_id: int, familia_id: int, rol: str = ROL
 
 
 def _invitaciones_vigentes(db: Session, *filtros) -> list[InvitacionVista]:
-    """Pendientes y sin vencer, de familias activas y creadas por quien sigue siendo su propietario."""
+    """Pendientes y sin vencer, de familias activas y creadas por quien sigue siendo su propietario (y administrador,
+    con su usuario activo): todo va en la misma consulta, sin pedir el rol invitación por invitación."""
     filas = db.execute(
         select(FamiliaInvitacion, Familia.FamiliaNombre, Usuario.UsuarioNombre)
         .join(Familia, Familia.FamiliaId == FamiliaInvitacion.FamiliaId)
         .join(Usuario, Usuario.UsuarioId == FamiliaInvitacion.InvitacionUsuCrea)
+        .join(FamiliaMiembro, and_(FamiliaMiembro.FamiliaId == FamiliaInvitacion.FamiliaId,
+                                   FamiliaMiembro.UsuarioMiembroFamiliaId == FamiliaInvitacion.InvitacionUsuCrea))
         .where(FamiliaInvitacion.InvitacionEstado == "P", FamiliaInvitacion.InvitacionFechaVence > datetime.now(),
-               Familia.UsuarioId == FamiliaInvitacion.InvitacionUsuCrea, *filtros)
+               Familia.UsuarioId == FamiliaInvitacion.InvitacionUsuCrea, Familia.FamiliaEstado == "A",
+               Usuario.UsuarioEstado == "A", FamiliaMiembro.FamiliaMiembroEstado == "A",
+               FamiliaMiembro.RolFamilia == ROL_ADMIN, *filtros)
         .order_by(FamiliaInvitacion.InvitacionId.desc())).all()
     return [InvitacionVista(i.InvitacionId, i.FamiliaId, familia, i.RolFamilia, invita, i.InvitacionPara,
-                            i.InvitacionFechaVence)
-            for i, familia, invita in filas if rol_en_familia(db, i.InvitacionUsuCrea, i.FamiliaId) == ROL_ADMIN]
+                            i.InvitacionFechaVence) for i, familia, invita in filas]
 
 
 def listar_invitaciones(db: Session, actor_id: int, familia_id: int) -> list[InvitacionVista]:
-    _exigir_puede_invitar(db, actor_id, familia_id)
+    _exigir_puede_invitar(db, actor_id, familia_id, rol_para_mostrar)
     return _invitaciones_vigentes(db, FamiliaInvitacion.FamiliaId == familia_id)
 
 
@@ -902,9 +911,15 @@ def puede_administrar_usuario(db: Session, actor_id: int, usuario_id: int) -> bo
         return False
     if actor_id == DEFAULT_USUARIO_ID:
         return True
-    familias = list(db.scalars(select(FamiliaMiembro.FamiliaId).where(
-        FamiliaMiembro.UsuarioMiembroFamiliaId == usuario_id, FamiliaMiembro.FamiliaMiembroEstado == "A")))
-    return bool(familias) and all(rol_en_familia(db, actor_id, f) == ROL_ADMIN for f in familias)
+    # Una fila por familia de esa persona, con el rol de `actor_id` en ella (None si no pertenece o está archivada).
+    actor = aliased(FamiliaMiembro)
+    roles = db.scalars(
+        select(actor.RolFamilia).select_from(FamiliaMiembro)
+        .join(Familia, Familia.FamiliaId == FamiliaMiembro.FamiliaId)
+        .outerjoin(actor, and_(actor.FamiliaId == FamiliaMiembro.FamiliaId, actor.UsuarioMiembroFamiliaId == actor_id,
+                               actor.FamiliaMiembroEstado == "A", Familia.FamiliaEstado == "A"))
+        .where(FamiliaMiembro.UsuarioMiembroFamiliaId == usuario_id, FamiliaMiembro.FamiliaMiembroEstado == "A")).all()
+    return bool(roles) and all(r == ROL_ADMIN for r in roles)
 
 
 def _usuario_administrable(db: Session, actor_id: int, usuario_id: int) -> Usuario:
