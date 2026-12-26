@@ -1676,7 +1676,9 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .st-key-cal_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
 .st-key-usr_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
   flex-wrap: wrap !important;
-  row-gap: 0.75rem !important;
+  /* Solo cuenta si los botones bajan de línea (tablet, menú abierto): 1rem compensa el margen de -1rem que
+     Streamlit pone a los textos y 1rem queda como separación. Hasta 768 px, la regla de abajo. */
+  row-gap: 2rem !important;
   margin-bottom: 0.75rem;
 }
 .st-key-art_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
@@ -3284,7 +3286,11 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
     order: 1;
   }
 }
-/* Leyenda de los gráficos del Dashboard */
+/* Leyenda de los gráficos del Dashboard. Con algo debajo (el botón del calendario), sin el margen de -1rem de
+   Streamlit, que la dejaba pegada. */
+[data-testid="stElementContainer"]:not(:last-child) > [data-testid="stMarkdown"] [data-testid="stMarkdownContainer"]:has(> .ht-leyenda) {
+  margin-bottom: 0;
+}
 .ht-leyenda {
   display: flex;
   flex-wrap: wrap;
