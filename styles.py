@@ -4293,6 +4293,16 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     transform: translateY(-4px);
   }
 }
+/* ---------- Insignias de Streamlit Community Cloud ----------
+   En la nube, Streamlit pone dos insignias sobre la esquina inferior derecha (46 px de alto, fuera de la app: no se
+   pueden quitar desde aquí). En el teléfono tapaban los botones de las barras fijas: ahí las barras suben.
+   _NUBE_SCRIPT pone data-ht-nube en html solo en la nube; en el equipo no cambia nada. */
+@media (max-width: 640px) {
+  [data-ht-nube] .st-key-art_pie,
+  [data-ht-nube] .st-key-lc_m_pie {
+    padding-bottom: 52px;
+  }
+}
 /* ---------- Paso de hoja al abrir una vista desde el menú ----------
    _HOJA_SCRIPT pone data-ht-paso en html mientras dura la transición (View Transitions API): el navegador
    fotografía la hoja actual y esa foto gira sobre el borde del menú; debajo queda la página en vivo, donde se
@@ -4607,6 +4617,13 @@ _MILES_SCRIPT = """<script>(() => {
 })();</script>"""
 
 
+# Marca la página cuando corre en Streamlit Community Cloud, que la muestra dentro de otra con la ruta /~/+/ (ver
+# «Insignias de Streamlit Community Cloud» en el CSS).
+_NUBE_SCRIPT = """<script>
+  if (location.pathname.startsWith('/~/+')) document.documentElement.setAttribute('data-ht-nube', '');
+</script>"""
+
+
 def apply_custom_styles() -> None:
     """Inyecta las fuentes y el CSS global del sistema de diseño. Llamar una vez por ejecución."""
     if hasattr(st, "html"):
@@ -4615,6 +4632,7 @@ def apply_custom_styles() -> None:
         st.html(_EXPANDER_SCRIPT, unsafe_allow_javascript=True)
         st.html(_HOJA_SCRIPT, unsafe_allow_javascript=True)
         st.html(_MILES_SCRIPT, unsafe_allow_javascript=True)
+        st.html(_NUBE_SCRIPT, unsafe_allow_javascript=True)
     else:
         st.markdown(STYLE_BLOCK, unsafe_allow_html=True)
 
