@@ -2262,6 +2262,17 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 :is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(6) { flex: 3 1 0 !important; }
 :is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(7) { flex: 0 0 4rem !important; }
 :is([class*="st-key-lc_row_"], [class*="st-key-lc_cab_"]) [data-testid="stColumn"]:nth-child(8) { flex: 0 0 2.75rem !important; }
+/* Artículo sin marcar: cinco columnas. La tercera reúne cantidad, unidad, total y precio en una grilla con los mismos
+   anchos que esas cuatro columnas (7.5rem = los 4.5rem de Unidad y las tres separaciones de 1rem). */
+[class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(3) { flex: 8 1 7.5rem !important; }
+[class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(4) { flex: 0 0 4rem !important; }
+[class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(5) { flex: 0 0 2.75rem !important; }
+.ht-lc-datos {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) 4.5rem minmax(0, 2fr) minmax(0, 3fr);
+  gap: 1rem;
+  align-items: center;
+}
 [class*="st-key-lc_tabla_"] {
   container-type: inline-size;
 }
@@ -2288,9 +2299,11 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(6) { order: 7; flex: 3 1 5rem !important; }
   [class*="st-key-lc_row_"] [data-testid="stColumn"]:nth-child(7) { order: 8; flex: 0 0 auto !important; }
   /* Artículo sin marcar (sin campos): cantidad, unidad y total sobran, ya dice «Sugerido: 1 und» */
-  [class*="st-key-lc_row_"]:not(:has([data-testid="stNumberInput"])) [data-testid="stColumn"]:is(:nth-child(3), :nth-child(4), :nth-child(5)) {
-    display: none !important;
-  }
+  .ht-lc-datos { display: block; }
+  .ht-lc-datos > span:not(:last-child) { display: none; }
+  [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(3) { order: 7; flex: 3 1 5rem !important; }
+  [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(4) { order: 8; flex: 0 0 auto !important; }
+  [class*="st-key-lc_row_"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) > [data-testid="stColumn"]:nth-child(5) { order: 3; flex: 0 0 auto !important; align-self: center; }
   [class*="st-key-lc_row_"] .ht-sin-precio {
     display: none;
   }

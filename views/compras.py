@@ -206,35 +206,54 @@ def acciones_lista_pendiente(lista, marcados: list) -> None:
             st.rerun()
 
 
+def detalle_recetas(articulo, usos: list, con_rango: bool) -> None:
+    """Recetas que usan el artículo, con sus comidas del menú."""
+    st.markdown(f"**:material/restaurant: Recetas con {escape(articulo.ArticuloNombre)}**")
+    if not usos:
+        st.caption("Ninguna receta activa usa este artículo (se compra por stock mínimo o a mano).")
+        return
+    partes = []  # un solo st.markdown: en la lista comprada hay un globo por artículo y cada elemento se envía
+    for u in usos:
+        base = f"{num(u.cantidad):g} {escape(u.unidad)} para {plural(u.porciones_base, 'porción', 'porciones')}"
+        if u.comidas:
+            partes.append(f"**{escape(u.receta_nombre)}** · <small>{base}</small>")
+            lineas = []
+            for cm in u.comidas:
+                txt = (f"{cm.fecha.strftime('%d/%m/%Y')} · {svc.MOMENTOS.get(cm.momento, cm.momento)} · "
+                       f"{plural(cm.comensales, 'comensal', 'comensales')} → {num(cm.cantidad):g} {escape(u.unidad)}")
+                lineas.append(f"- ~~{txt}~~ :material/check_circle: preparada" if cm.preparada else f"- {txt}")
+            partes.append("\n".join(lineas))
+        else:
+            partes.append(f"{escape(u.receta_nombre)} · <small>{base}"
+                          + (" · no está en el menú de esta lista" if con_rango else "") + "</small>")
+    st.markdown("\n\n".join(partes), unsafe_allow_html=True)
+    en_menu = [u for u in usos if u.comidas]
+    if en_menu:
+        total = sum((u.cantidad_menu for u in en_menu), Decimal(0))
+        st.caption(f"Total pendiente en el menú de la lista: {num(total):g} "
+                   f"{escape(en_menu[0].unidad)}" if len({u.unidad for u in en_menu}) == 1
+                   else "Las recetas usan unidades distintas para este ingrediente.")
+
+
+AYUDA_RECETAS = "Ver en qué recetas se usa este ingrediente"
+
+
+def etiqueta_recetas(usos: list) -> str:
+    return f":material/restaurant: {len(usos)}" if usos else ":material/restaurant:"
+
+
 def boton_recetas(contenedor, articulo, usos: list, con_rango: bool) -> None:
-    """Botón de recetas que abre un popover con las recetas que usan el artículo (y sus comidas del menú)."""
-    with contenedor.popover(f":material/restaurant: {len(usos)}" if usos else ":material/restaurant:", width="stretch",
-                            help="Ver en qué recetas se usa este ingrediente"):
-        st.markdown(f"**:material/restaurant: Recetas con {escape(articulo.ArticuloNombre)}**")
-        if not usos:
-            st.caption("Ninguna receta activa usa este artículo (se compra por stock mínimo o a mano).")
-            return
-        partes = []  # un solo st.markdown: hay un popover por artículo y cada elemento se envía al navegador
-        for u in usos:
-            base = f"{num(u.cantidad):g} {escape(u.unidad)} para {plural(u.porciones_base, 'porción', 'porciones')}"
-            if u.comidas:
-                partes.append(f"**{escape(u.receta_nombre)}** · <small>{base}</small>")
-                lineas = []
-                for cm in u.comidas:
-                    txt = (f"{cm.fecha.strftime('%d/%m/%Y')} · {svc.MOMENTOS.get(cm.momento, cm.momento)} · "
-                           f"{plural(cm.comensales, 'comensal', 'comensales')} → {num(cm.cantidad):g} {escape(u.unidad)}")
-                    lineas.append(f"- ~~{txt}~~ :material/check_circle: preparada" if cm.preparada else f"- {txt}")
-                partes.append("\n".join(lineas))
-            else:
-                partes.append(f"{escape(u.receta_nombre)} · <small>{base}"
-                              + (" · no está en el menú de esta lista" if con_rango else "") + "</small>")
-        st.markdown("\n\n".join(partes), unsafe_allow_html=True)
-        en_menu = [u for u in usos if u.comidas]
-        if en_menu:
-            total = sum((u.cantidad_menu for u in en_menu), Decimal(0))
-            st.caption(f"Total pendiente en el menú de la lista: {num(total):g} "
-                       f"{escape(en_menu[0].unidad)}" if len({u.unidad for u in en_menu}) == 1
-                       else "Las recetas usan unidades distintas para este ingrediente.")
+    """Globo con las recetas que usan el artículo (lista comprada)."""
+    with contenedor.popover(etiqueta_recetas(usos), width="stretch", help=AYUDA_RECETAS):
+        detalle_recetas(articulo, usos, con_rango)
+
+
+@st.dialog("Recetas", width="small", icon=":material/restaurant:")
+def ventana_recetas(articulo, usos: list, con_rango: bool) -> None:
+    """Lo mismo en una ventana (lista pendiente): un globo por fila enviaba al navegador el detalle de todos los
+    artículos cada vez que se marca uno."""
+    with st.container(key="lc_drawer_recetas"):
+        detalle_recetas(articulo, usos, con_rango)
 
 
 def toggle_agrupar(lista_id: int) -> bool:
@@ -497,7 +516,10 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     # El selector va al cierre (abajo); las filas comparan con lo elegido en la ejecución anterior.
     sup_elegido = st.session_state.get(sup_key) if st.session_state.get(sup_key) in activos else None
     # lc_tabla_ / lc_row_: en fila angosta cada artículo se acomoda en dos líneas (ver styles.py).
+    # Cada elemento por fila pesa (se envía de nuevo con cada marca): un artículo sin marcar lleva cinco columnas, con
+    # cantidad, unidad, total y precio en un solo st.markdown (.ht-lc-datos); al marcarlo pasa a ocho, con sus campos.
     tabla = st.container(key=f"lc_tabla_{lid}")
+    ver_recetas = None  # artículo cuyo botón de recetas se pulsó: su ventana se abre al terminar
     cab = tabla.container(key=f"lc_cab_{lid}").columns([1, 4, 2, 1, 2, 3, 1, 1])
     for col, titulo in zip(cab[2:7], ["Cantidad", "Unidad", "Total pagado", "Precio por unidad", "Recetas"]):
         col.caption(f"**{titulo}**")
@@ -508,8 +530,14 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
             a = det.articulo
             k = det.ListaCompraDetalleId
             unidad = det.ListaCompraDetalleUnidad or a.ArticuloUnidad
-            c = tabla.container(key=f"lc_row_{k}").columns([1, 4, 2, 1, 2, 3, 1, 1], vertical_alignment="center")
-            comprado = c[0].checkbox("Comprado", value=det.ListaCompraDetalleComprado, key=f"lc_chk_{k}",
+            chk_key, total_key = f"lc_chk_{k}", f"lc_total_{k}"
+            # Los campos salen al marcar el artículo: cada st.number_input recorre todo el estado de la sesión, y dos
+            # por fila hacían lenta una lista larga. Si se desmarca quedan (deshabilitados), con lo ya escrito.
+            con_campos = (st.session_state.get(chk_key, det.ListaCompraDetalleComprado)
+                          or total_key in st.session_state)
+            c = tabla.container(key=f"lc_row_{k}").columns([1, 4, 2, 1, 2, 3, 1, 1] if con_campos else [1, 4, 8, 1, 1],
+                                                           vertical_alignment="center")
+            comprado = c[0].checkbox("Comprado", value=det.ListaCompraDetalleComprado, key=chk_key,
                                      label_visibility="collapsed")
             extra = (f"stock {num(a.ArticuloStock):g}" if a.ArticuloManejaInventario else ":material/shopping_cart: compra manual")
             manual = num(det.ListaCompraDetalleCantidadManual)
@@ -525,10 +553,8 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
             # agregado otra vez), el campo se recrea con ella. Borrar la clave no basta: el navegador seguiría
             # mostrando y enviando la cantidad anterior.
             cant_bd = num(det.ListaCompraDetalleCantidadComprada or det.ListaCompraDetalleCantidad)
-            cant_key, total_key = f"lc_cant_{k}_{cant_bd:g}", f"lc_total_{k}"
-            # Los campos salen al marcar el artículo: cada st.number_input recorre todo el estado de la sesión, y dos
-            # por fila hacían lenta una lista larga. Si se desmarca quedan (deshabilitados), con lo ya escrito.
-            if comprado or total_key in st.session_state:
+            cant_key = f"lc_cant_{k}_{cant_bd:g}"
+            if con_campos:
                 cantidad = c[2].number_input(
                     "Cantidad comprada", value=cant_bd, min_value=0.0, step=1.0, format="%.2f", key=cant_key,
                     label_visibility="collapsed", disabled=not comprado)
@@ -537,26 +563,31 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
                                           help="Lo que pagaste por este artículo (cantidad completa)")
             else:
                 cantidad, total = cant_bd, 0.0
-                c[2].write(f"{cant_bd:g}".replace(".", ","))
-                c[4].write("—")
-            c[3].write(unidad)
             subtotal = Decimal(str(cantidad)) * Decimal(det.ListaCompraDetallePrecio or 0)
             pu = svc.precio_unitario(total, cantidad) if comprado else None
             barato = svc.mas_barato(precios_sup.get(a.ArticuloId, []), unidad)
             if pu is not None:
                 comparacion = comparar_precio_html(pu, unidad, a, ultimos.get(a.ArticuloId), barato, sup_elegido)
-                c[5].markdown(f"**{moneda_unitaria(pu)}** / {escape(unidad)}"
-                              + (f"  \n<small>{comparacion}</small>" if comparacion else ""),
-                              unsafe_allow_html=True)
+                precio = (f"<b>{moneda_unitaria(pu)}</b> / {escape(unidad)}"
+                          + (f"<br><small>{comparacion}</small>" if comparacion else ""))
             elif det.ListaCompraDetallePrecio is not None:
-                c[5].markdown(f"<small>Ref. {moneda_unitaria(det.ListaCompraDetallePrecio)}/{escape(unidad)} · "
-                              f"est. {moneda(subtotal)}{texto_mas_barato(barato)}</small>", unsafe_allow_html=True)
+                precio = (f"<small>Ref. {moneda_unitaria(det.ListaCompraDetallePrecio)}/{escape(unidad)} · "
+                          f"est. {moneda(subtotal)}{texto_mas_barato(barato)}</small>")
             elif barato is not None:
-                c[5].markdown(f"<small>{texto_mas_barato(barato, separador='')}</small>", unsafe_allow_html=True)
+                precio = f"<small>{texto_mas_barato(barato, separador='')}</small>"
             else:
-                c[5].markdown("<span class='ht-sin-precio'>—</span>", unsafe_allow_html=True)
-            boton_recetas(c[6], a, recetas.get(a.ArticuloId, []), con_rango)
-            if c[7].button(":material/close:", key=f"lc_quitar_{k}", help="Quitar de la lista"):
+                precio = "<span class='ht-sin-precio'>—</span>"
+            if con_campos:
+                c[3].write(unidad)
+                c[5].markdown(precio, unsafe_allow_html=True)
+            else:
+                cant_txt = f"{cant_bd:g}".replace(".", ",")
+                c[2].markdown(f"<span class='ht-lc-datos'><span>{cant_txt}</span><span>{escape(unidad)}</span>"
+                              f"<span>—</span><span>{precio}</span></span>", unsafe_allow_html=True)
+            usos = recetas.get(a.ArticuloId, [])
+            if c[-2].button(etiqueta_recetas(usos), key=f"lc_rec_{k}", width="stretch", help=AYUDA_RECETAS):
+                ver_recetas = (a, usos)
+            if c[-1].button(":material/close:", key=f"lc_quitar_{k}", help="Quitar de la lista"):
                 ejecutar(svc.quitar_item_lista, familia_id(), k, ok=f"'{a.ArticuloNombre}' quitado de la lista.")
             if comprado:
                 items.append({"detalle_id": k, "cantidad": cantidad, "total": total or None})
@@ -634,6 +665,8 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
         st.write("¿Eliminar esta lista pendiente?")
         if st.button(":material/delete: Eliminar", type="primary", key=f"lc_del_{lid}"):
             ejecutar(svc.eliminar_lista_compra, familia_id(), lid, ok="Lista eliminada.")
+    if ver_recetas:
+        ventana_recetas(*ver_recetas, con_rango)
 
 
 def asentar_gasto(lista, pago: dict) -> None:
