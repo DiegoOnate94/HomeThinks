@@ -22,7 +22,9 @@ styles.aplicar_estilos()
 
 
 @st.cache_resource
-def _arranque() -> bool:
+def _arranque(version: int) -> bool:
+    """`version`: id del módulo services. Al publicar sin reiniciar el proceso se vuelve a importar, y hay que revisar
+    otra vez el esquema: si no, faltarían las tablas y columnas nuevas."""
     init_db()
     return True
 
@@ -41,7 +43,7 @@ def _apartar_memoria(version: int) -> bool:
 
 
 with aviso_sin_conexion():
-    _arranque()
+    _arranque(id(svc))
 revisar_archivo_db()  # tras publicar una base nueva en la nube, no seguir usando conexiones al archivo anterior
 reloj.definir_zona_activa(zona_activa)  # reloj.hoy() y reloj.ahora() dan la hora de la familia de esta sesión
 svc.definir_sesion_activa(sesion_activa)  # services.py exige el rol de esta sesión en cada escritura

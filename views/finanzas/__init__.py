@@ -2,6 +2,7 @@
 cuenta, compras a cuotas y pago) y Categorías y Etiquetas (una página por opción del menú lateral)."""
 from datetime import date
 from html import escape
+from typing import Iterable
 
 import streamlit as st
 
@@ -877,9 +878,13 @@ def form_movimiento(db) -> None:
         if es_compra:
             st.markdown("##### :material/credit_card: Compra con tarjeta")
             with st.container(key="trx_tcr_opciones"):
-                compra, valido = opciones_compra(
-                    cuenta_sel, monto, f"fin_mov_tcr_{cuenta_id}_{n}",
-                    [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())], sugerir_sin_gasto=False)
+                propuestas = svc.etiquetas_con_subcategoria(db, familia_id())
+                compra, valido = opciones_compra(cuenta_sel, monto, f"fin_mov_tcr_{cuenta_id}_{n}", propuestas,
+                                                 sugerir_sin_gasto=False)
+                if compra["registrar_gasto"]:
+                    compra["subcategorias_etiquetas"] = selector_subcategorias_etiquetas(
+                        compra["etiquetas"], [s for cat in categorias for s in svc.subcategorias_activas(cat)],
+                        f"fin_mov_tcr_{cuenta_id}_{n}", propuestas)
             st.caption("La compra queda también en **Tarjetas**, en las compras registradas de esta tarjeta.")
         elif es_tarjeta:
             st.caption(":material/credit_card: Un **Ingreso** en una tarjeta de crédito registra un pago (libera cupo y "
@@ -889,7 +894,9 @@ def form_movimiento(db) -> None:
         # Un gasto sin subcategoría no suma a ningún presupuesto: se exige (la elección se conserva al
         # registrar, porque las claves de categoría y subcategoría no dependen del nonce).
         con_gasto = tipo == "Gasto" and compra.get("registrar_gasto", True)
-        falta_sub = con_gasto and bool(categorias) and (cat_id is None or (bool(subs) and sub_id is None))
+        subs_etq = compra.get("subcategorias_etiquetas") or {}
+        repartido = monto > 0 and sum(m for e, m in compra.get("etiquetas", []) if subs_etq.get(e)) >= monto
+        falta_sub = con_gasto and not repartido and bool(categorias) and (cat_id is None or (bool(subs) and sub_id is None))
         if falta_sub:
             st.caption("Elige la categoría y la subcategoría del gasto para que cuente en el presupuesto.")
         if st.button("Registrar movimiento", type="primary", disabled=monto <= 0 or falta_sub or not valido,
@@ -1038,7 +1045,7 @@ def panel_reversar(t) -> None:
 COMPRAS_NONCE = "fin_tabla_ctc_nonce"
 
 
-def editor_reparto(catalogo: list[str], valor: float, key: str,
+def editor_reparto(catalogo: Iterable[str], valor: float, key: str,
                    actual: list[tuple[str, float]] | None = None) -> tuple[list[tuple[str, float]], bool]:
     """Reparto opcional del valor entre etiquetas (ej. 200.000 = Diego 50.000 + Alex 50.000 + Ahorro 100.000).
 
@@ -1128,7 +1135,41 @@ def selector_subcategoria_gasto(subcategorias: list, key: str, actual=None, disa
                              "subcategoría en el mes de la compra.")
 
 
-def opciones_compra(tarjeta, valor: float, k: str, etiquetas: list[str], *, sugerir_sin_gasto: bool = True
+def selector_subcategorias_etiquetas(reparto: list[tuple[str, float]], subcategorias: list, key: str,
+                                     propuestas: dict, actuales: dict | None = None) -> dict:
+    """Subcategoría del presupuesto en la que cuenta la parte de cada etiqueta: {etiqueta: SubCategoriaId, o None
+    para la de la compra}. Parte de la que ya tenía (`actuales`, al editar) o de la que se le propone en Categorías."""
+    if not reparto:
+        return {}
+    por_sub = {s.SubCategoriaId: s for s in subcategorias}
+    opciones = [None, *por_sub]
+    st.caption(":material/sell: Subcategoría del presupuesto en la que cuenta la parte de cada etiqueta. Con «La de la "
+               "compra», cuenta en la subcategoría de la compra.")
+    elegidas = {}
+    with st.container(key=f"{key}_par2_etqsub"):
+        for nombre, _ in reparto:
+            defecto = (actuales or {}).get(nombre) if nombre in (actuales or {}) else propuestas.get(nombre)
+            elegidas[nombre] = st.selectbox(
+                f"Subcategoría de {nombre}", opciones, key=f"{key}_etqsub_{nombre}",
+                index=opciones.index(defecto) if defecto in opciones else 0, placeholder="La de la compra",
+                format_func=lambda i: "La de la compra" if i is None else etiqueta_subcategoria(por_sub[i]))
+    return elegidas
+
+
+def clasificacion_compra(compra) -> str:
+    """«Mercado › Carnes», o «Diego: Gustos Diego · Alex: Gustos Alex» si sus etiquetas tienen subcategoría propia
+    (al final, la de la compra si queda valor para ella). Vacío si no tiene ninguna."""
+    sub = svc.subcategoria_compra_tarjeta(compra)
+    if compra.movimiento is None or compra.movimiento.MovimientoEstado != "A":
+        return ""
+    propias = [d for d in compra.distribucion if d.subcategoria is not None]
+    partes = [f"{d.etiqueta.EtiquetaNombre}: {d.subcategoria.SubCategoriaNombre}" for d in propias]
+    if sub and sum(num(d.CompraTarjetaEtiquetaMonto) for d in propias) < num(compra.CompraTarjetaValorTotal):
+        partes.append(etiqueta_subcategoria(sub))
+    return " · ".join(partes)
+
+
+def opciones_compra(tarjeta, valor: float, k: str, etiquetas: Iterable[str], *, sugerir_sin_gasto: bool = True
                     ) -> tuple[dict, bool]:
     """Opciones de una compra con tarjeta (cuotas, saldo, tasa, etiquetas, cupo y gasto), iguales en Tarjetas y en
     Transacciones. Devuelve (argumentos de `svc.registrar_compra_tarjeta`, es_valido).
@@ -1181,7 +1222,8 @@ def guardar_compra(nonce_key: str, tarjeta, descripcion: str, valor: float, fech
     st.rerun()
 
 
-def form_nueva_compra(tarjeta, etiquetas: list[str], subcategorias: list) -> None:
+def form_nueva_compra(tarjeta, etiquetas: dict, subcategorias: list) -> None:
+    """`etiquetas`: {nombre: subcategoría que se le propone} (`svc.etiquetas_con_subcategoria`)."""
     # Sin st.form: al elegir etiquetas aparecen en vivo los montos a repartir.
     nonce_key = f"fin_ctc_nonce_{tarjeta.CuentaId}"
     n = st.session_state.get(nonce_key, 0)
@@ -1197,7 +1239,10 @@ def form_nueva_compra(tarjeta, etiquetas: list[str], subcategorias: list) -> Non
     opciones, valido = opciones_compra(tarjeta, valor, k, etiquetas)
     registrar_gasto = opciones["registrar_gasto"]
     sub_id = selector_subcategoria_gasto(subcategorias, key=f"{k}_sub", disabled=not registrar_gasto)
-    if not registrar_gasto:
+    if registrar_gasto:
+        opciones["subcategorias_etiquetas"] = selector_subcategorias_etiquetas(
+            opciones["etiquetas"], subcategorias, k, etiquetas)
+    else:
         sub_id = None
     if st.button("Registrar compra", type="primary", disabled=not valido or valor <= 0, key=f"{k}_guardar"):
         guardar_compra(nonce_key, tarjeta, descripcion, valor, fecha, subcategoria_id=sub_id, **opciones)
@@ -1238,11 +1283,11 @@ def ventana_editar_compra(tarjeta_id: int, compra_id: int) -> None:
         if compra is None:
             st.info("Esta compra ya no está disponible. Cierra la ventana para actualizar la página.")
             return
-        form_editar_compra(compra, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
+        form_editar_compra(compra, svc.etiquetas_con_subcategoria(db, familia_id()),
                            svc.listar_subcategorias(db, familia_id(), "Gasto"))
 
 
-def form_editar_compra(compra, etiquetas: list[str], subcategorias: list) -> None:
+def form_editar_compra(compra, etiquetas: dict, subcategorias: list) -> None:
     k = compra.CompraTarjetaId
     st.markdown(f"**{escape(compra.CompraTarjetaDescripcion)}**  \n<small>{escape(compra.cuenta.CuentaNombre)} · "
                 f"{compra.CompraTarjetaFecha.strftime('%d/%m/%Y')} · valor {moneda(compra.CompraTarjetaValorTotal)}"
@@ -1270,6 +1315,12 @@ def form_editar_compra(compra, etiquetas: list[str], subcategorias: list) -> Non
         sub = svc.subcategoria_compra_tarjeta(compra)
         extra["subcategoria_id"] = selector_subcategoria_gasto(
             con_subcategoria_actual(subcategorias, compra.movimiento), key=f"{p}_sub", actual=sub.SubCategoriaId if sub else None)
+        actuales = {x.etiqueta.EtiquetaNombre: x.SubCategoriaId for x in compra.distribucion}
+        # Con las que ya tiene, aunque estén desactivadas (como con_subcategoria_actual).
+        por_sub = {s.SubCategoriaId: s for s in [*subcategorias, *(x.subcategoria for x in compra.distribucion
+                                                                   if x.subcategoria is not None)]}
+        extra["subcategorias_etiquetas"] = selector_subcategorias_etiquetas(
+            reparto, list(por_sub.values()), p, etiquetas, actuales)
         extra["afecta_presupuesto"] = toggle_presupuesto(compra.movimiento, key=f"{p}_pres")
     else:
         st.caption("Esta compra no registró gasto: no cuenta en gastos ni presupuesto.")
@@ -1441,7 +1492,7 @@ def _contenido_nueva_compra(tarjeta_id: int) -> None:
     with st.container(key="tcr_drawer_compra"), sesion_ventana() as db:
         t = _tarjeta_en_ventana(svc.listar_cuentas(db, familia_id(), tipo="TCR", con_bolsillos=False), tarjeta_id)
         if t is not None:
-            form_nueva_compra(t, [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())],
+            form_nueva_compra(t, svc.etiquetas_con_subcategoria(db, familia_id()),
                               svc.listar_subcategorias(db, familia_id(), "Gasto"))
 
 
@@ -1505,11 +1556,14 @@ def render_tarjetas(db) -> None:
     seccion_tarjetas(db, tarjetas, hay_ocultas=len(todas) > len(tarjetas))
 
 
-def panel_etiquetas(db, rubros: set[str] = frozenset()) -> None:
-    """Catálogo de etiquetas del reparto de compras con tarjeta, con opción de eliminarlas.
+def panel_etiquetas(db, rubros: set[str] = frozenset(), subcategorias: list = ()) -> None:
+    """Catálogo de etiquetas del reparto de compras con tarjeta: subcategoría del presupuesto que se propone para cada
+    una (`subcategorias`: las de gasto activas) y opción de eliminarlas.
 
     No lista los rubros de las categorías (misma tabla) salvo que también se usen en compras."""
-    etiquetas = [(e, n) for e, n in svc.etiquetas_con_uso(db, familia_id()) if e.EtiquetaNombre not in rubros or n]
+    etiquetas = [x for x in svc.etiquetas_con_uso(db, familia_id()) if x[0].EtiquetaNombre not in rubros or x[1]]
+    por_sub = {s.SubCategoriaId: s for s in subcategorias}
+    opciones = [None, *por_sub]
     with st.container(border=True):
         st.markdown("#### :material/sell: Etiquetas de compras")
         st.caption("Reparten una compra con tarjeta entre personas o bolsillos (Alex, Diego…). Las categorías "
@@ -1517,10 +1571,22 @@ def panel_etiquetas(db, rubros: set[str] = frozenset()) -> None:
         if not etiquetas:
             st.caption("Aún no hay etiquetas. Se crean al escribirlas en el reparto de una compra.")
             return
-        for e, n in etiquetas:
+        for e, n, sub_id in etiquetas:
             with st.container(key=f"etq_row_{e.EtiquetaId}"):
                 c = st.columns([4, 1], vertical_alignment="center")
             c[0].markdown(f"**{escape(e.EtiquetaNombre)}** <small>· {plural(n, 'compra')}</small>", unsafe_allow_html=True)
+            texto = escape(etiqueta_subcategoria(por_sub[sub_id])) if sub_id in por_sub else "Elegir subcategoría"
+            with c[0].popover(f":material/edit: {texto}", help="Subcategoría del presupuesto en la que cuenta su parte"):
+                with st.form(f"form_etq_sub_{e.EtiquetaId}", border=False):
+                    elegida = st.selectbox(
+                        f"Subcategoría de {e.EtiquetaNombre}", opciones, key=f"fin_etq_sub_{e.EtiquetaId}_{sub_id}",
+                        index=opciones.index(sub_id) if sub_id in opciones else 0, placeholder="Ninguna",
+                        format_func=lambda i: "Ninguna" if i is None else etiqueta_subcategoria(por_sub[i]))
+                    st.caption("Se propone en las compras nuevas, donde la puedes cambiar. Las ya registradas no cambian: "
+                               "ajústalas con «Editar» en Tarjetas.")
+                    if st.form_submit_button("Guardar", type="primary"):
+                        ejecutar(svc.asignar_subcategoria_etiqueta, familia_id(), e.EtiquetaId, elegida,
+                                 ok=f"Subcategoría de '{e.EtiquetaNombre}' guardada.")
             with c[1].popover(":material/delete: Eliminar", width="stretch", help=f"Eliminar '{e.EtiquetaNombre}'"):
                 st.markdown(f"**Eliminar '{escape(e.EtiquetaNombre)}'**")
                 quitar = False
@@ -1597,8 +1663,7 @@ def fila_compra(x, estado) -> dict:
     return {
         "Fecha": x.CompraTarjetaFecha.strftime("%d/%m/%Y"),
         "Descripción": ("Anulada · " if x.CompraTarjetaEstado != "A" else "") + x.CompraTarjetaDescripcion,
-        "Subcategoría": (etiqueta_subcategoria(sub) if (sub := svc.subcategoria_compra_tarjeta(x))
-                         else ("—" if x.MovimientoId else "Sin gasto")),
+        "Subcategoría": clasificacion_compra(x) or ("—" if x.MovimientoId else "Sin gasto"),
         "Valor total": moneda(x.CompraTarjetaValorTotal),
         "Saldo": moneda(x.CompraTarjetaSaldo),
         "Cuota": cuota,
@@ -1893,7 +1958,8 @@ def seccion_categorias(db) -> None:
                         editar = cat
                 categorias_desactivadas([c for c in propias if c.CategoriaEstado != "A"], tipo)
     with der:
-        panel_etiquetas(db, set(etiquetas))
+        gastos = [c for c in categorias if c.TipoMovimientoId == svc.TIPOS_MOVIMIENTO["Gasto"] and c.CategoriaEstado == "A"]
+        panel_etiquetas(db, set(etiquetas), [s for c in gastos for s in svc.subcategorias_activas(c)])
     if editar is not None:
         ventana_editar_categoria(editar.CategoriaId, editar.CategoriaNombre)
 
@@ -1968,12 +2034,11 @@ def _fila_transaccion(x, o) -> dict:
             "Detalle": (f"Llegaron {monto_cuenta(o.TransferenciaMontoDestino, o.cuenta_destino)} · {texto_tasa(o)}"
                         if cambio else ""),
         }
-    sub = svc.subcategoria_compra_tarjeta(o)
     cuotas = int(o.CompraTarjetaCuotas)
     return {
         "Tipo": "Anulada" if not x.activa else "Compra TC",
         "Cuenta": o.cuenta.CuentaNombre,
-        "Clasificación": etiqueta_subcategoria(sub) if sub else "—",
+        "Clasificación": clasificacion_compra(o) or "—",
         "Descripción": o.CompraTarjetaDescripcion,
         "Monto": "− " + monto_cuenta(o.CompraTarjetaValorTotal, o.cuenta),
         "Detalle": (f"{cuotas} cuota{'s' if cuotas != 1 else ''}"
@@ -2034,7 +2099,8 @@ def historial_transacciones(db) -> None:
         firma = zlib.crc32(",".join(x.clave for x in transacciones).encode())
         nonces = "_".join(str(st.session_state.get(k, 0)) for k in (TABLA_NONCE, TRA_NONCE, COMPRAS_NONCE))
         presupuesto = svc.estado_presupuesto_movimientos(
-            db, familia_id(), [gasto_de_transaccion(x) for x in transacciones])
+            db, familia_id(), [gasto_de_transaccion(x) for x in transacciones],
+            compras=[x.objeto for x in transacciones if x.tipo == "C"])
         filas_tabla = [{"#": x.clave, "Fecha": x.fecha.strftime("%d/%m/%Y"), **fila_transaccion(x, presupuesto)}
                        for x in transacciones]
         evento = st.dataframe(
@@ -2063,7 +2129,7 @@ def historial_transacciones(db) -> None:
                            "Presupuesto": st.column_config.TextColumn(
                                width=150,
                                help="Si el gasto cuenta en el presupuesto. Cuenta: su subcategoría tiene tope ese "
-                                    "mes · Excluido: se marcó para no contar · Sin tope: su subcategoría no tiene "
+                                    "mes · Cuenta en parte: solo la de algunas etiquetas de la compra · Excluido: se marcó para no contar · Sin tope: su subcategoría no tiene "
                                     "presupuesto ese mes · Sin subcategoría. Se cambia al seleccionar la fila.")})
         if periodo is None and len(transacciones) == MOV_RECIENTES:
             st.caption("Se muestran solo las más recientes: elige un mes en **Periodo** para ver las anteriores.")

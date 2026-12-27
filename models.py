@@ -238,6 +238,16 @@ class Etiqueta(Base):
     categorias: Mapped[List["Categoria"]] = relationship(back_populates="etiqueta")
 
 
+class EtiquetaSubCategoria(Base):
+    """Subcategoría del presupuesto que se propone para la parte de una etiqueta al registrar una compra con tarjeta
+    (Diego → Gustos Diego). Sin fila = no propone ninguna. Va aparte de `Etiqueta` porque PostgreSQL no deja recrear
+    una tabla referenciada."""
+    __tablename__ = "EtiquetaSubCategoria"
+
+    EtiquetaId: Mapped[int] = mapped_column(ForeignKey("Etiqueta.EtiquetaId"), primary_key=True, autoincrement=False)
+    SubCategoriaId: Mapped[int] = mapped_column(ForeignKey("SubCategoria.SubCategoriaId"), nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # Finanzas: cuentas y movimientos
 # ---------------------------------------------------------------------------
@@ -327,9 +337,12 @@ class CompraTarjetaEtiqueta(Base):
     CompraTarjetaId: Mapped[int] = mapped_column(ForeignKey("CompraTarjeta.CompraTarjetaId"), nullable=False)
     EtiquetaId: Mapped[int] = mapped_column(ForeignKey("Etiqueta.EtiquetaId"), nullable=False)
     CompraTarjetaEtiquetaMonto: Mapped[Decimal] = mapped_column(MONTO, nullable=False)
+    # Subcategoría en la que cuenta esta parte del gasto; NULL = la del gasto de la compra.
+    SubCategoriaId: Mapped[Optional[int]] = mapped_column(ForeignKey("SubCategoria.SubCategoriaId"))
 
     compra: Mapped["CompraTarjeta"] = relationship(back_populates="distribucion")
     etiqueta: Mapped["Etiqueta"] = relationship()
+    subcategoria: Mapped[Optional["SubCategoria"]] = relationship()
 
 
 class PagoTarjetaAplicacion(Base):

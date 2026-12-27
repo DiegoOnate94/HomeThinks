@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, selecti
 import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
                       sembrar_familia)
-from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
+from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
                     Movimiento, Notificacion, MovimientoRecurrente, Presupuesto, Receta, RecetaArticulo, SubCategoria, Transferencia,
                     Usuario)
 
@@ -4353,6 +4353,55 @@ def _topes_presupuesto(db: Session, familia_id: int) -> set[tuple[int, int, int]
     return memoria[clave]
 
 
+def _asignado_a_etiquetas():
+    """Subconsulta para un `Movimiento`: cuánto de su compra con tarjeta va a la subcategoría propia de una etiqueta."""
+    return func.coalesce(
+        select(func.sum(CompraTarjetaEtiqueta.CompraTarjetaEtiquetaMonto))
+        .join(CompraTarjeta, CompraTarjeta.CompraTarjetaId == CompraTarjetaEtiqueta.CompraTarjetaId)
+        .where(CompraTarjeta.MovimientoId == Movimiento.MovimientoId, CompraTarjetaEtiqueta.SubCategoriaId.is_not(None))
+        .correlate(Movimiento).scalar_subquery(), 0)
+
+
+def _parte_en_subcategorias(subs: list[int]):
+    """Condición para un `Movimiento`: alguna etiqueta de su compra con tarjeta cuenta en una de esas subcategorías."""
+    return (
+        select(CompraTarjetaEtiqueta.CompraTarjetaEtiquetaId)
+        .join(CompraTarjeta, CompraTarjeta.CompraTarjetaId == CompraTarjetaEtiqueta.CompraTarjetaId)
+        .where(CompraTarjeta.MovimientoId == Movimiento.MovimientoId, CompraTarjetaEtiqueta.SubCategoriaId.in_(subs))
+        .correlate(Movimiento).exists())
+
+
+def _porciones(familia_id: int, *condiciones):
+    """Subconsulta con los `Movimiento` que cumplen `condiciones`, separando de las compras con tarjeta la parte de
+    cada etiqueta que tiene subcategoría propia. Columnas: mov_id, fecha, tipo_id, categoria_id, sub_id, afecta y
+    monto; las partes de un movimiento suman su monto. Toda suma por categoría o subcategoría debe salir de aquí."""
+    asignado = (
+        select(CompraTarjeta.MovimientoId.label("mov_id"),
+               func.sum(CompraTarjetaEtiqueta.CompraTarjetaEtiquetaMonto).label("total"))
+        .join(CompraTarjetaEtiqueta, CompraTarjetaEtiqueta.CompraTarjetaId == CompraTarjeta.CompraTarjetaId)
+        .where(CompraTarjeta.FamiliaId == familia_id, CompraTarjeta.MovimientoId.is_not(None),
+               CompraTarjetaEtiqueta.SubCategoriaId.is_not(None))
+        .group_by(CompraTarjeta.MovimientoId)
+        .subquery()
+    )
+    comunes = (Movimiento.MovimientoId.label("mov_id"), Movimiento.MovimientoFecha.label("fecha"),
+               Movimiento.TipoMovimientoId.label("tipo_id"), Movimiento.MovimientoAfectaPresupuesto.label("afecta"))
+    resto = Movimiento.MovimientoMonto - func.coalesce(asignado.c.total, 0)
+    return union_all(
+        select(*comunes, Movimiento.CategoriaId.label("categoria_id"), Movimiento.SubCategoriaId.label("sub_id"),
+               resto.label("monto"))
+        .select_from(Movimiento).outerjoin(asignado, asignado.c.mov_id == Movimiento.MovimientoId)
+        .where(or_(asignado.c.total.is_(None), resto > 0), *condiciones),
+        select(*comunes, SubCategoria.CategoriaId, CompraTarjetaEtiqueta.SubCategoriaId,
+               CompraTarjetaEtiqueta.CompraTarjetaEtiquetaMonto)
+        .select_from(Movimiento)
+        .join(CompraTarjeta, CompraTarjeta.MovimientoId == Movimiento.MovimientoId)
+        .join(CompraTarjetaEtiqueta, CompraTarjetaEtiqueta.CompraTarjetaId == CompraTarjeta.CompraTarjetaId)
+        .join(SubCategoria, SubCategoria.SubCategoriaId == CompraTarjetaEtiqueta.SubCategoriaId)
+        .where(*condiciones),
+    ).subquery()
+
+
 def _filtro_movimientos(db: Session, familia_id: int):
     """Condición para los `Movimiento` que puede ver quien usa la app: todos los de las cuentas que ve y, de las
     privadas de otra persona, solo los gastos que cuentan en un presupuesto (subcategoría con tope en ese mes).
@@ -4370,7 +4419,9 @@ def _filtro_movimientos(db: Session, familia_id: int):
     for (anio, mes), subs in subs_por_mes.items():
         inicio, fin = _rango_mes(db, familia_id, anio, mes)
         en_presupuesto.append(and_(Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin,
-                                   Movimiento.SubCategoriaId.in_(subs),
+                                   or_(and_(Movimiento.SubCategoriaId.in_(subs),
+                                            Movimiento.MovimientoMonto > _asignado_a_etiquetas()),
+                                       _parte_en_subcategorias(subs)),
                                    Movimiento.MovimientoAfectaPresupuesto.is_(True)))
     memoria[clave] = or_(
         Movimiento.CuentaId.not_in(ocultas),
@@ -5316,7 +5367,8 @@ def actualizar_categoria(db: Session, familia_id: int, categoria_id: int, *, nom
 def _subcategoria_en_uso(db: Session, subcategoria_id: int) -> bool:
     return any(
         db.scalar(select(func.count()).where(col == subcategoria_id))
-        for col in (Movimiento.SubCategoriaId, MovimientoRecurrente.SubCategoriaId, Presupuesto.SubCategoriaId)
+        for col in (Movimiento.SubCategoriaId, MovimientoRecurrente.SubCategoriaId, Presupuesto.SubCategoriaId,
+                    CompraTarjetaEtiqueta.SubCategoriaId)
     )
 
 
@@ -5400,10 +5452,11 @@ def crear_subcategoria(db: Session, familia_id: int, categoria_id: int, nombre: 
 # Pasillos de la despensa → subcategoría del presupuesto
 # ---------------------------------------------------------------------------
 def _quitar_pasillos(db: Session, subcategoria_ids: list[int]) -> None:
-    """Borra las asociaciones de pasillos de subcategorías que se van a eliminar (dentro de una transacción)."""
-    for fila in db.scalars(select(PasilloSubCategoria)
-                           .where(PasilloSubCategoria.SubCategoriaId.in_(subcategoria_ids))):
-        db.delete(fila)
+    """Borra las asociaciones de pasillos y etiquetas de subcategorías que se van a eliminar (dentro de una
+    transacción)."""
+    for modelo in (PasilloSubCategoria, EtiquetaSubCategoria):
+        for fila in db.scalars(select(modelo).where(modelo.SubCategoriaId.in_(subcategoria_ids))):
+            db.delete(fila)
     db.flush()
 
 
@@ -5718,18 +5771,32 @@ def _validar_afecta_presupuesto(mov: Movimiento, afecta: Optional[bool]) -> Opti
     return bool(afecta)
 
 
+def _subcategorias_del_gasto(mov: Movimiento, compra: Optional[CompraTarjeta]) -> set[Optional[int]]:
+    """Subcategorías en las que cuenta el gasto: las de las etiquetas de su compra y, si queda valor, la suya."""
+    propias = [d for d in compra.distribucion if d.SubCategoriaId is not None] if compra is not None else []
+    subs: set[Optional[int]] = {d.SubCategoriaId for d in propias}
+    if sum((Decimal(d.CompraTarjetaEtiquetaMonto) for d in propias), _CERO) < Decimal(mov.MovimientoMonto):
+        subs.add(mov.SubCategoriaId)
+    return subs
+
+
 ESTADOS_PRESUPUESTO = {
     "S": "Cuenta",
+    "P": "Cuenta en parte",
     "E": "Excluido",
     "T": "Sin tope",
     "N": "Sin subcategoría",
 }
 
 
-def estado_presupuesto_movimientos(db: Session, familia_id: int, movimientos: Iterable[Movimiento]) -> dict[int, str]:
+def estado_presupuesto_movimientos(db: Session, familia_id: int, movimientos: Iterable[Movimiento],
+                                   compras: Iterable[CompraTarjeta] = ()) -> dict[int, str]:
     """{MovimientoId: código de ESTADOS_PRESUPUESTO} de los gastos activos (no transferencias): `S` si suma al
     presupuesto (subcategoría con tope en el mes del gasto), `E` si se excluyó a mano, `T` si su subcategoría no
-    tiene tope ese mes y `N` si no tiene subcategoría. Los demás movimientos no aparecen."""
+    tiene tope ese mes y `N` si no tiene subcategoría. Los demás movimientos no aparecen.
+    `compras`: las compras con tarjeta de esos gastos, con su reparto cargado; si unas etiquetas suman al presupuesto
+    y el resto no, el código es `P`."""
+    repartos = {c.MovimientoId: c for c in compras if c.MovimientoId is not None}
     gastos = [m for m in movimientos if m is not None and m.MovimientoEstado == "A" and m.TransferenciaId is None
               and m.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID]
     if not gastos:
@@ -5740,11 +5807,11 @@ def estado_presupuesto_movimientos(db: Session, familia_id: int, movimientos: It
     for m in gastos:
         if not m.MovimientoAfectaPresupuesto:
             resultado[m.MovimientoId] = "E"
-        elif m.SubCategoriaId is None:
-            resultado[m.MovimientoId] = "N"
         else:
             p = periodo_de_fecha(m.MovimientoFecha, dia)
-            resultado[m.MovimientoId] = "S" if (p.anio, p.mes, m.SubCategoriaId) in topes else "T"
+            estados = {"N" if s is None else "S" if (p.anio, p.mes, s) in topes else "T"
+                       for s in _subcategorias_del_gasto(m, repartos.get(m.MovimientoId))}
+            resultado[m.MovimientoId] = (estados.pop() if len(estados) == 1 else "P" if "S" in estados else "T")
     return resultado
 
 
@@ -6001,17 +6068,16 @@ def totales_y_categorias(db: Session, familia_id: int, meses: list[tuple[int, in
         return [], []
     dia_inicio = dia_inicio or dia_inicio_mes(db, familia_id)
     periodos = [periodo_mes(a, m, dia_inicio) for a, m in meses]
+    por = _porciones(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
+                     Movimiento.TransferenciaId.is_(None), _filtro_movimientos(db, familia_id),
+                     Movimiento.MovimientoFecha >= min(p.inicio for p in periodos),
+                     Movimiento.MovimientoFecha <= max(p.fin for p in periodos))
     filas = [(f, t, cat, nombre, color, Decimal(str(v or 0))) for f, t, cat, nombre, color, v in db.execute(
-        select(Movimiento.MovimientoFecha, Movimiento.TipoMovimientoId, Categoria.CategoriaId,
-               Categoria.CategoriaNombre, Categoria.CategoriaColor, func.sum(Movimiento.MovimientoMonto))
-        .select_from(Movimiento)
-        .outerjoin(Categoria, Categoria.CategoriaId == Movimiento.CategoriaId)
-        .where(Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
-               Movimiento.TransferenciaId.is_(None), _filtro_movimientos(db, familia_id),
-               Movimiento.MovimientoFecha >= min(p.inicio for p in periodos),
-               Movimiento.MovimientoFecha <= max(p.fin for p in periodos))
-        .group_by(Movimiento.MovimientoFecha, Movimiento.TipoMovimientoId, Categoria.CategoriaId,
-                  Categoria.CategoriaNombre, Categoria.CategoriaColor)
+        select(por.c.fecha, por.c.tipo_id, Categoria.CategoriaId, Categoria.CategoriaNombre, Categoria.CategoriaColor,
+               func.sum(por.c.monto))
+        .select_from(por)
+        .outerjoin(Categoria, Categoria.CategoriaId == por.c.categoria_id)
+        .group_by(por.c.fecha, por.c.tipo_id, Categoria.CategoriaId, Categoria.CategoriaNombre, Categoria.CategoriaColor)
     ).all()]
 
     def _total(p: PeriodoMes, tipo: int) -> Decimal:
@@ -6322,19 +6388,63 @@ def _distribucion_etiquetas(db: Session, familia_id: int, etiquetas, valor: Deci
     return resultado
 
 
-def _asignar_distribucion(db: Session, compra, reparto: list) -> None:
-    from models import CompraTarjetaEtiqueta
+def _subcategorias_etiquetas(db: Session, familia_id: int, subcategorias: Optional[dict],
+                             compra: Optional[CompraTarjeta] = None) -> dict[str, Optional[int]]:
+    """{nombre de etiqueta (casefold): SubCategoriaId, o None para la del gasto} ya validado. `compra`: la que se
+    edita; sus etiquetas que no estén en `subcategorias` conservan la que tenían."""
+    actuales = ({d.etiqueta.EtiquetaNombre.casefold(): d.SubCategoriaId for d in compra.distribucion}
+                if compra is not None else {})
+    elegidas = {(nombre or "").strip().casefold(): sub_id for nombre, sub_id in (subcategorias or {}).items()}
+    for nombre, sub_id in elegidas.items():
+        sub = _validar_subcategoria_gasto(db, familia_id, sub_id, actuales.get(nombre))
+        elegidas[nombre] = sub.SubCategoriaId if sub else None
+    return {**actuales, **elegidas}
 
+
+def _asignar_distribucion(db: Session, compra, reparto: list, subcategorias: Optional[dict] = None) -> None:
+    """`subcategorias`: las de `_subcategorias_etiquetas()`; sin ellas, cada parte cuenta en la del gasto."""
+    subcategorias = subcategorias or {}
     if compra.distribucion:
         compra.distribucion.clear()
         db.flush()  # borra el reparto anterior antes de insertar el nuevo (restricción única por etiqueta)
     for etiqueta, monto in reparto:
-        compra.distribucion.append(CompraTarjetaEtiqueta(EtiquetaId=etiqueta.EtiquetaId, etiqueta=etiqueta,
-                                                         CompraTarjetaEtiquetaMonto=monto))
+        compra.distribucion.append(CompraTarjetaEtiqueta(
+            EtiquetaId=etiqueta.EtiquetaId, etiqueta=etiqueta, CompraTarjetaEtiquetaMonto=monto,
+            SubCategoriaId=subcategorias.get(etiqueta.EtiquetaNombre.casefold())))
 
 
-def etiquetas_con_uso(db: Session, familia_id: int) -> list[tuple[Etiqueta, int]]:
-    """`listar_etiquetas` con el número de compras con tarjeta activas que usan cada una en su reparto."""
+def etiquetas_con_subcategoria(db: Session, familia_id: int) -> dict[str, Optional[int]]:
+    """{nombre: SubCategoriaId que se le propone, o None} de las etiquetas activas, por nombre, en una consulta."""
+    return {nombre: sub_id for nombre, sub_id in db.execute(
+        select(Etiqueta.EtiquetaNombre, SubCategoria.SubCategoriaId)
+        .outerjoin(EtiquetaSubCategoria, EtiquetaSubCategoria.EtiquetaId == Etiqueta.EtiquetaId)
+        .outerjoin(SubCategoria, and_(SubCategoria.SubCategoriaId == EtiquetaSubCategoria.SubCategoriaId,
+                                      SubCategoria.SubCategoriaEstado == "A"))
+        .where(Etiqueta.FamiliaId == familia_id, Etiqueta.EtiquetaEstado == "A")
+        .order_by(func.lower(Etiqueta.EtiquetaNombre))).all()}
+
+
+def asignar_subcategoria_etiqueta(db: Session, familia_id: int, etiqueta_id: int, subcategoria_id) -> None:
+    """Subcategoría del presupuesto que se propone para esa etiqueta en las compras nuevas (None = ninguna). Las
+    compras ya registradas no cambian."""
+    if db.scalars(select(Etiqueta.EtiquetaId).where(Etiqueta.EtiquetaId == etiqueta_id,
+                                                    Etiqueta.FamiliaId == familia_id)).first() is None:
+        raise ServiceError("La etiqueta no existe en esta familia.")
+    fila = db.get(EtiquetaSubCategoria, etiqueta_id)
+    sub = _validar_subcategoria_gasto(db, familia_id, subcategoria_id, fila.SubCategoriaId if fila else None)
+    with _transaccion(db):
+        if sub is None:
+            if fila is not None:
+                db.delete(fila)
+        elif fila is None:
+            db.add(EtiquetaSubCategoria(EtiquetaId=etiqueta_id, SubCategoriaId=sub.SubCategoriaId))
+        else:
+            fila.SubCategoriaId = sub.SubCategoriaId
+
+
+def etiquetas_con_uso(db: Session, familia_id: int) -> list[tuple[Etiqueta, int, Optional[int]]]:
+    """`listar_etiquetas` con el número de compras con tarjeta activas que usan cada una en su reparto y el
+    SubCategoriaId que se le propone."""
     from models import CompraTarjeta
 
     uso = (
@@ -6344,8 +6454,10 @@ def etiquetas_con_uso(db: Session, familia_id: int) -> list[tuple[Etiqueta, int]
         .group_by(CompraTarjetaEtiqueta.EtiquetaId)
         .subquery()
     )
-    return [(e, n) for e, n in db.execute(
-        select(Etiqueta, func.coalesce(uso.c.compras, 0)).outerjoin(uso, uso.c.EtiquetaId == Etiqueta.EtiquetaId)
+    return [(e, n, sub_id) for e, n, sub_id in db.execute(
+        select(Etiqueta, func.coalesce(uso.c.compras, 0), EtiquetaSubCategoria.SubCategoriaId)
+        .outerjoin(uso, uso.c.EtiquetaId == Etiqueta.EtiquetaId)
+        .outerjoin(EtiquetaSubCategoria, EtiquetaSubCategoria.EtiquetaId == Etiqueta.EtiquetaId)
         .where(Etiqueta.FamiliaId == familia_id, Etiqueta.EtiquetaEstado == "A")
         .order_by(func.lower(Etiqueta.EtiquetaNombre)))]
 
@@ -6367,6 +6479,9 @@ def eliminar_etiqueta(db: Session, familia_id: int, etiqueta_id: int, *, quitar_
             db.flush()
         en_uso = any(db.scalar(select(func.count()).where(col == etiqueta_id)) for col in (
             CompraTarjetaEtiqueta.EtiquetaId, Categoria.EtiquetaId, MovimientoEtiqueta.EtiquetaId))
+        if (propuesta := db.get(EtiquetaSubCategoria, etiqueta_id)) is not None:
+            db.delete(propuesta)
+            db.flush()
         if en_uso:
             etiqueta.EtiquetaEstado = "I"
         else:
@@ -6410,6 +6525,7 @@ def registrar_compra_tarjeta(
     tasa=0,
     saldo=None,
     etiquetas=None,
+    subcategorias_etiquetas: Optional[dict] = None,
     descontar_cupo: bool = True,
     registrar_gasto: bool = True,
     categoria_id: Optional[int] = None,
@@ -6421,6 +6537,8 @@ def registrar_compra_tarjeta(
 
     - `etiquetas` (opcional): reparto del valor entre etiquetas, [(nombre, monto)] o {nombre: monto};
       p. ej. 200.000 = Diego 50.000 + Alex 50.000 + Ahorro 100.000. La suma no puede superar el valor.
+    - `subcategorias_etiquetas` (opcional): {nombre: SubCategoriaId} para que la parte de esa etiqueta cuente en esa
+      subcategoría del presupuesto; las demás partes cuentan en `subcategoria_id`.
 
     - Con `descontar_cupo` y `registrar_gasto` crea un Gasto por el valor total en la tarjeta (resta del
       cupo disponible y cuenta en el presupuesto de `subcategoria_id`); falla si el cupo no alcanza.
@@ -6450,12 +6568,13 @@ def registrar_compra_tarjeta(
     if descontar_cupo and registrar_gasto:
         _validar_subcategoria_gasto(db, familia_id, subcategoria_id)
     else:
-        categoria_id = subcategoria_id = None  # sin Gasto no hay nada que asociar a gastos ni presupuesto
+        categoria_id = subcategoria_id = subcategorias_etiquetas = None  # sin Gasto no hay nada que asociar a gastos ni presupuesto
+    subs_etiquetas = _subcategorias_etiquetas(db, familia_id, subcategorias_etiquetas)
     if solo_cupo and pendiente >Decimal(cuenta.CuentaCupoDisponible or 0):
         raise ServiceError(f"Cupo insuficiente en '{cuenta.CuentaNombre}': disponible "
                            f"{_fmt_saldo(cuenta, cuenta.CuentaCupoDisponible)}.")
     with _transaccion(db):
-        _asignar_distribucion(db, compra, _distribucion_etiquetas(db, familia_id, etiquetas, valor))
+        _asignar_distribucion(db, compra, _distribucion_etiquetas(db, familia_id, etiquetas, valor), subs_etiquetas)
         if solo_cupo:
             cuenta.CuentaCupoDisponible = Decimal(cuenta.CuentaCupoDisponible or 0) - pendiente
             compra.CompraTarjetaDescontoCupo = True
@@ -6491,9 +6610,11 @@ def subcategoria_compra_tarjeta(compra) -> Optional[SubCategoria]:
 
 def actualizar_compra_tarjeta(db: Session, familia_id: int, compra_id: int, *, descripcion=None, saldo=None,
                               cuotas=None, tasa=None, fecha=None, etiquetas=..., subcategoria_id=...,
+                              subcategorias_etiquetas: Optional[dict] = None,
                               afecta_presupuesto: Optional[bool] = None):
     """Edita el detalle de una compra activa (el valor total no cambia porque ya afectó el cupo).
-    `etiquetas` reemplaza el reparto entre etiquetas ([] o None lo quita).
+    `etiquetas` reemplaza el reparto entre etiquetas ([] o None lo quita) y `subcategorias_etiquetas`, con él, la
+    subcategoría de cada una ({nombre: SubCategoriaId, o None para la del gasto}); las que falten no cambian.
     `subcategoria_id` reclasifica el Gasto asociado (y con él su presupuesto); None lo deja sin subcategoría.
     `afecta_presupuesto` (None = no cambia) decide si ese Gasto cuenta en el presupuesto."""
     compra = _get_compra_tarjeta(db, familia_id, compra_id)
@@ -6508,6 +6629,9 @@ def actualizar_compra_tarjeta(db: Session, familia_id: int, compra_id: int, *, d
         if mov is None and subcategoria_id not in (None, ""):
             raise ServiceError("La compra no registró un gasto: no se le puede asignar subcategoría.")
         sub = _validar_subcategoria_gasto(db, familia_id, subcategoria_id, mov.SubCategoriaId if mov else None)
+    if mov is None and any(s is not None for s in (subcategorias_etiquetas or {}).values()):
+        raise ServiceError("La compra no registró un gasto: sus etiquetas no cuentan en el presupuesto.")
+    subs_etiquetas = _subcategorias_etiquetas(db, familia_id, subcategorias_etiquetas, compra)
     nuevo_saldo = None
     if saldo is not None:
         nuevo_saldo = _dec(saldo, "Saldo").quantize(_Q4)
@@ -6526,7 +6650,8 @@ def actualizar_compra_tarjeta(db: Session, familia_id: int, compra_id: int, *, d
             compra.CompraTarjetaFecha = _fecha_compra(fecha)
         if etiquetas is not ...:
             _asignar_distribucion(db, compra, _distribucion_etiquetas(db, familia_id, etiquetas,
-                                                                  Decimal(compra.CompraTarjetaValorTotal)))
+                                                                  Decimal(compra.CompraTarjetaValorTotal)),
+                                  subs_etiquetas)
         if subcategoria_id is not ... and mov is not None:
             mov.SubCategoriaId = sub.SubCategoriaId if sub else None
             mov.CategoriaId = sub.CategoriaId if sub else None
@@ -6669,7 +6794,9 @@ def listar_compras_tarjeta(db: Session, familia_id: int, cuenta_id: Optional[int
         .options(joinedload(CompraTarjeta.cuenta),
                  joinedload(CompraTarjeta.movimiento).joinedload(Movimiento.subcategoria)
                  .joinedload(SubCategoria.categoria),
-                 selectinload(CompraTarjeta.distribucion).joinedload(CompraTarjetaEtiqueta.etiqueta))
+                 selectinload(CompraTarjeta.distribucion).options(
+                     joinedload(CompraTarjetaEtiqueta.etiqueta),
+                     joinedload(CompraTarjetaEtiqueta.subcategoria).joinedload(SubCategoria.categoria)))
         .where(CompraTarjeta.FamiliaId == familia_id)
         .order_by(CompraTarjeta.CompraTarjetaFecha.desc(), CompraTarjeta.CompraTarjetaId.desc())
     )
@@ -6722,8 +6849,8 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
 
     El Gasto que genera una compra con tarjeta (`CompraTarjeta.MovimientoId`) no se lista aparte: la
     compra ya lo representa, así no aparece dos veces. Con `cuenta_id`, las transferencias se incluyen si la
-    cuenta es origen o destino. `limite` se aplica al resultado combinado. Las compras van sin su reparto entre
-    etiquetas (`distribucion`): la ventana de editar lo carga aparte.
+    cuenta es origen o destino. `limite` se aplica al resultado combinado. Las compras llevan su reparto entre
+    etiquetas (`distribucion`) con la subcategoría de cada una.
     """
     from models import CompraTarjeta
 
@@ -6781,7 +6908,10 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
             select(CompraTarjeta)
             .options(joinedload(CompraTarjeta.cuenta).joinedload(Cuenta.moneda),
                      joinedload(CompraTarjeta.movimiento).joinedload(Movimiento.subcategoria)
-                     .joinedload(SubCategoria.categoria))
+                     .joinedload(SubCategoria.categoria),
+                     selectinload(CompraTarjeta.distribucion).options(
+                         joinedload(CompraTarjetaEtiqueta.etiqueta),
+                         joinedload(CompraTarjetaEtiqueta.subcategoria).joinedload(SubCategoria.categoria)))
             .where(CompraTarjeta.FamiliaId == familia_id)
             .order_by(CompraTarjeta.CompraTarjetaFecha.desc(), CompraTarjeta.CompraTarjetaId.desc())
             .execution_options(populate_existing=True)
@@ -7516,15 +7646,12 @@ class EjecucionPresupuesto:
 def _consulta_ejecucion(db: Session, familia_id: int, anio: int, mes: int):
     """Una fila por tope del mes. Mismas columnas que `_consulta_sin_presupuesto`, para unirlas."""
     inicio, fin = _rango_mes(db, familia_id, anio, mes)
-    gasto = (
-        select(Movimiento.SubCategoriaId, func.sum(Movimiento.MovimientoMonto).label("total"))
-        .where(Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
-               Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
-               Movimiento.SubCategoriaId.is_not(None), Movimiento.MovimientoAfectaPresupuesto.is_(True),
-               Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin)
-        .group_by(Movimiento.SubCategoriaId)
-        .subquery()
-    )
+    por = _porciones(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
+                     Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
+                     Movimiento.MovimientoAfectaPresupuesto.is_(True),
+                     Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin)
+    gasto = (select(por.c.sub_id, func.sum(por.c.monto).label("total")).where(por.c.sub_id.is_not(None))
+             .group_by(por.c.sub_id).subquery())
     return (
         select(Presupuesto.PresupuestoId.label("presupuesto_id"), Presupuesto.SubCategoriaId.label("subcategoria_id"),
                SubCategoria.SubCategoriaNombre.label("subcategoria"), Categoria.CategoriaNombre.label("categoria"),
@@ -7533,7 +7660,7 @@ def _consulta_ejecucion(db: Session, familia_id: int, anio: int, mes: int):
         .join(SubCategoria, SubCategoria.SubCategoriaId == Presupuesto.SubCategoriaId)
         .join(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
         .outerjoin(Etiqueta, Etiqueta.EtiquetaId == Categoria.EtiquetaId)
-        .outerjoin(gasto, gasto.c.SubCategoriaId == Presupuesto.SubCategoriaId)
+        .outerjoin(gasto, gasto.c.sub_id == Presupuesto.SubCategoriaId)
         .where(Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoAnio == anio,
                Presupuesto.PresupuestoMes == mes, Presupuesto.PresupuestoEstado == "A")
     )
@@ -7575,6 +7702,10 @@ def _consulta_sin_presupuesto(db: Session, familia_id: int, anio: int, mes: int)
     """Una fila por subcategoría con gastos del mes fuera del presupuesto. De las cuentas privadas de otra persona
     solo se ven los gastos que cuentan en un tope: aquí, ninguno."""
     inicio, fin = _rango_mes(db, familia_id, anio, mes)
+    por = _porciones(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
+                     Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
+                     Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin,
+                     _en_cuenta_visible(familia_id))
     presupuestadas = (
         select(Presupuesto.SubCategoriaId)
         .where(Presupuesto.FamiliaId == familia_id, Presupuesto.PresupuestoAnio == anio,
@@ -7585,17 +7716,12 @@ def _consulta_sin_presupuesto(db: Session, familia_id: int, anio: int, mes: int)
                SubCategoria.SubCategoriaNombre.label("subcategoria"), Categoria.CategoriaNombre.label("categoria"),
                cast(null(), Etiqueta.EtiquetaNombre.type).label("etiqueta"),
                cast(null(), Presupuesto.PresupuestoMonto.type).label("tope"),
-               func.sum(Movimiento.MovimientoMonto).label("total"),
-               func.count(Movimiento.MovimientoId).label("cantidad"))
-        .select_from(Movimiento)
-        .outerjoin(SubCategoria, SubCategoria.SubCategoriaId == Movimiento.SubCategoriaId)
+               func.sum(por.c.monto).label("total"),
+               func.count(por.c.mov_id.distinct()).label("cantidad"))
+        .select_from(por)
+        .outerjoin(SubCategoria, SubCategoria.SubCategoriaId == por.c.sub_id)
         .outerjoin(Categoria, Categoria.CategoriaId == SubCategoria.CategoriaId)
-        .where(Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
-               Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
-               Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin,
-               or_(Movimiento.SubCategoriaId.is_(None), Movimiento.SubCategoriaId.not_in(presupuestadas),
-                   Movimiento.MovimientoAfectaPresupuesto.is_(False)),
-               _en_cuenta_visible(familia_id))
+        .where(or_(por.c.sub_id.is_(None), por.c.sub_id.not_in(presupuestadas), por.c.afecta.is_(False)))
         .group_by(Categoria.CategoriaNombre, SubCategoria.SubCategoriaNombre)
     )
 
