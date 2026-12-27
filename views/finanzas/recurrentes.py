@@ -10,7 +10,7 @@ import styles
 from database import SessionLocal
 from views.common import (boton_ventana, ejecutar, familia_id, firma_filas, flash, mostrar_flash, num, plural,
                           usuario_id)
-from views.finanzas import (editor_reparto, es_moneda_base, etiqueta_cuenta, input_monto, input_tasa,
+from views.finanzas import (cuotas_y_tasa, editor_reparto, es_moneda_base, etiqueta_cuenta, input_monto,
                             monto_cuenta)
 from views.sesion import sesion_ventana
 
@@ -106,12 +106,10 @@ def form_registrar(o, cuentas: list, etiquetas: list[str]) -> None:
     if por_id[cuenta_id].CuentaTipo == "TCR" and not _es_ingreso(rec):
         st.markdown("##### :material/credit_card: Compra con tarjeta")
         kt = f"{k}_tcr_{cuenta_id}"
-        cuotas = st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
-                                 key=f"{kt}_cuotas")
-        tasa = input_tasa(kt, cuotas_n=cuotas)
+        cuotas, tasa = cuotas_y_tasa(kt)
         reparto, valido = editor_reparto(etiquetas, monto, key=f"{kt}_rep", tarjeta=por_id[cuenta_id])
         st.caption("La compra queda también en **Tarjetas**, en las compras registradas de esta tarjeta.")
-        tarjeta = {"cuotas": int(cuotas), "tasa": tasa, "etiquetas": reparto}
+        tarjeta = {"cuotas": cuotas, "tasa": tasa, "etiquetas": reparto}
     if st.button(":material/check_circle: Registrar movimiento", type="primary", disabled=monto <= 0 or not valido,
                  key=f"{k}_ok"):
         st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1

@@ -13,7 +13,7 @@ from database import SessionLocal
 from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, moneda_unitaria,
                           mostrar_flash, nombre_frecuencia, num, pedir_recarga, porcentaje, recargar_si_pedido, seccion_segura,
                           selector_id, solo_lectura, usuario_id, firma_filas)
-from views.finanzas import avisar_saldo, editor_reparto, input_sale_de_cuenta, input_tasa, monto_cuenta, texto_disponible
+from views.finanzas import avisar_saldo, cuotas_y_tasa, editor_reparto, input_sale_de_cuenta, monto_cuenta, texto_disponible
 from views.sesion import sesion_ventana
 
 SIN_PASILLO = "Sin pasillo"
@@ -645,14 +645,11 @@ def opciones_tarjeta(lid: int, cuenta, etiquetas: list[str], valor: float) -> tu
         return None, True
     st.markdown("##### :material/credit_card: Compra con tarjeta")
     k = f"lc_tcr_{lid}"
-    with st.container(key=f"{k}_par2_cuotas"):
-        cuotas = st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
-                                 key=f"{k}_cuotas")
-    tasa = input_tasa(k, cuotas_n=cuotas)
+    cuotas, tasa = cuotas_y_tasa(k)
     reparto, valido = editor_reparto(etiquetas, float(valor or 0), key=f"{k}_rep", tarjeta=cuenta)
     st.caption(":material/info: La compra queda también en **Tarjetas** con estas cuotas, tasa y etiquetas"
                " (una por subcategoría si repartes el gasto por pasillo).")
-    return {"cuotas": int(cuotas), "tasa": tasa, "etiquetas": reparto}, valido
+    return {"cuotas": cuotas, "tasa": tasa, "etiquetas": reparto}, valido
 
 
 def datos_pago(db) -> dict:

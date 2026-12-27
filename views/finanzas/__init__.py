@@ -957,7 +957,6 @@ def form_movimiento(db) -> None:
                     compra["subcategorias_etiquetas"] = selector_subcategorias_etiquetas(
                         compra["etiquetas"], [s for cat in categorias for s in svc.subcategorias_activas(cat)],
                         f"fin_mov_tcr_{cuenta_id}_{n}", propuestas)
-            st.caption("La compra queda también en **Tarjetas**, en las compras registradas de esta tarjeta.")
         elif es_tarjeta:
             st.caption(":material/credit_card: Un **Ingreso** en una tarjeta de crédito registra un pago (libera cupo y "
                        "reduce el saldo de las compras).")
@@ -1257,42 +1256,56 @@ def clasificacion_compra(compra) -> str:
     return " · ".join(partes)
 
 
+def cuotas_y_tasa(k: str) -> tuple[int, float]:
+    """Número de cuotas de una compra nueva y su tasa % M.V., que se pide solo a más de una cuota (a una no hay
+    intereses)."""
+    cuotas = int(st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
+                                 key=f"{k}_cuotas", help="A 1 cuota no se cobran intereses. Con más cuotas se pide la "
+                                                         "tasa de interés."))
+    return cuotas, input_tasa(k, cuotas_n=cuotas) if cuotas > 1 else 0.0
+
+
 def opciones_compra(tarjeta, valor: float, k: str, etiquetas: Iterable[str], *, sugerir_sin_gasto: bool = True
                     ) -> tuple[dict, bool]:
-    """Opciones de una compra con tarjeta (cuotas, saldo, tasa, etiquetas, cupo y gasto), iguales en Tarjetas y en
-    Transacciones. Devuelve (argumentos de `svc.registrar_compra_tarjeta`, es_valido).
+    """Opciones de una compra con tarjeta, iguales en Tarjetas y en Transacciones. A la vista van las cuotas (con la
+    tasa si son varias) y las etiquetas; en «Más opciones», lo que solo sirve para compras anteriores (saldo, cupo y
+    gasto). Devuelve (argumentos de `svc.registrar_compra_tarjeta`, es_valido).
 
     `sugerir_sin_gasto`: en una tarjeta sin deuda registrada propone cargarle compras anteriores, sin gasto."""
-    with st.container(key="tcr_compra_par2_cuotas"):
-        cuotas = st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
-                                 key=f"{k}_cuotas")
+    cuotas, tasa = cuotas_y_tasa(k)
+    reparto, valido = editor_reparto(etiquetas, valor, key=f"{k}_rep", tarjeta=tarjeta)
+    # Sin deuda registrada
+    nueva = sugerir_sin_gasto and num(tarjeta.CuentaCupoDisponible) >= num(tarjeta.CuentaCupoTotal)
+    # Abierto si el gasto viene desactivado, para que se vea.
+    with st.expander(":material/tune: Más opciones (compras anteriores)", expanded=nueva):
+        if nueva:
+            st.info(":material/lightbulb: ¿Tarjeta nueva que ya tiene deuda? Registra sus compras con **Afecta el cupo** activado y "
+                    "**Registrar como gasto** desactivado: así se ajusta el cupo sin inflar tus gastos.")
         # Sugerido: el valor total (la clave cambia con el valor para volver a sugerirlo al editarlo).
         saldo = st.number_input("Saldo pendiente", min_value=0.0, max_value=max(valor, 0.0), value=valor,
                                 **formato_campo(es_moneda_base(tarjeta)),
                                 key=f"{k}_saldo_{valor:.2f}",
                                 help="Capital que falta por pagar de esta compra. Sugerido: el valor total; "
                                      "redúcelo si ya pagaste cuotas.")
-    tasa = input_tasa(k, cuotas_n=cuotas)
-    reparto, valido = editor_reparto(etiquetas, valor, key=f"{k}_rep", tarjeta=tarjeta)
-    # Sin deuda registrada
-    nueva = sugerir_sin_gasto and num(tarjeta.CuentaCupoDisponible) >= num(tarjeta.CuentaCupoTotal)
-    if nueva:
-        st.info(":material/lightbulb: ¿Tarjeta nueva que ya tiene deuda? Registra sus compras con **Afecta el cupo** activado y "
-                "**Registrar como gasto** desactivado: así se ajusta el cupo sin inflar tus gastos.")
-    afecta_cupo = st.toggle("Afecta el cupo disponible", value=True, key=f"{k}_afecta_cupo",
-                            help="Desactívalo si la compra ya está incluida en el cupo disponible actual.")
-    registrar_gasto = st.toggle("Registrar como gasto", value=not nueva, key=f"{k}_gasto",
-                                disabled=not afecta_cupo,
-                                help="Desactívalo para ajustar el cupo con compras anteriores sin que "
-                                     "cuenten en gastos ni presupuesto.") and afecta_cupo
+        afecta_cupo = st.toggle("Afecta el cupo disponible", value=True, key=f"{k}_afecta_cupo",
+                                help="Desactívalo si la compra ya está incluida en el cupo disponible actual.")
+        registrar_gasto = st.toggle("Registrar como gasto", value=not nueva, key=f"{k}_gasto",
+                                    disabled=not afecta_cupo,
+                                    help="Desactívalo para ajustar el cupo con compras anteriores sin que "
+                                         "cuenten en gastos ni presupuesto.") and afecta_cupo
+    # Fuera de «Más opciones»: qué se va a guardar, también con ella plegada.
     if not afecta_cupo:
         st.caption(":material/info: Solo se guarda el detalle: el cupo disponible no cambia.")
+    elif valor <= 0:
+        pass  # aún no hay nada que resumir
     elif registrar_gasto:
         st.caption(f":material/info: Se descuentan {monto_cuenta(valor, tarjeta)} del cupo y se registra un gasto "
                    f"{'(cuenta en el presupuesto)' if es_moneda_base(tarjeta) else '(en otra moneda: no suma al presupuesto)'}.")
     else:
         st.caption(f":material/info: Se descuentan {monto_cuenta(saldo, tarjeta)} (saldo pendiente) del cupo **sin registrar gasto**.")
-    return {"cuotas": int(cuotas), "tasa": tasa, "saldo": saldo, "etiquetas": reparto,
+    if saldo < valor and (registrar_gasto or not afecta_cupo):
+        st.caption(f":material/info: De la compra quedan por pagar {monto_cuenta(saldo, tarjeta)}.")
+    return {"cuotas": cuotas, "tasa": tasa, "saldo": saldo, "etiquetas": reparto,
             "descontar_cupo": afecta_cupo, "registrar_gasto": registrar_gasto}, valido
 
 
@@ -1325,9 +1338,11 @@ def form_nueva_compra(tarjeta, etiquetas: dict, subcategorias: list) -> None:
     fecha = c[1].date_input("Fecha de compra", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha",
                             min_value=fecha_min_compra(), max_value=reloj.hoy(),
                             help=f"No puede ser futura ni de hace más de {svc.MAX_CUOTAS} meses.")
+    zona_sub = st.container()  # antes de las opciones de la tarjeta, pero depende de «Registrar como gasto»
     opciones, valido = opciones_compra(tarjeta, valor, k, etiquetas)
     registrar_gasto = opciones["registrar_gasto"]
-    sub_id = selector_subcategoria_gasto(subcategorias, key=f"{k}_sub", disabled=not registrar_gasto)
+    with zona_sub:
+        sub_id = selector_subcategoria_gasto(subcategorias, key=f"{k}_sub", disabled=not registrar_gasto)
     if registrar_gasto:
         opciones["subcategorias_etiquetas"] = selector_subcategorias_etiquetas(
             opciones["etiquetas"], subcategorias, k, etiquetas)
