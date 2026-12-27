@@ -497,8 +497,8 @@ def form_nuevo_bolsillo(padre) -> None:
         st.markdown("**:material/wallet: Nuevo bolsillo**")
         with st.container(key=f"cta_bol_par2_{padre.CuentaId}"):
             nombre = st.text_input("Nombre", placeholder="Ej: Viaje")
-            saldo = st.number_input("Saldo inicial", min_value=0.0, **formato_campo(es_moneda_base(padre)),
-                                    help="Dinero que ya tienes separado en este bolsillo.")
+            saldo = input_monto(st, "Saldo inicial", padre, f"fin_nuevo_bol_saldo_{padre.CuentaId}",
+                                help="Dinero que ya tienes separado en este bolsillo.")
         if st.form_submit_button("Crear bolsillo", type="primary"):
             ejecutar(svc.crear_cuenta, familia_id(), nombre, "AHO", saldo_inicial=saldo, padre_id=padre.CuentaId,
                      usuario_id=usuario_id(), ok=f"Bolsillo '{nombre}' creado en {padre.CuentaNombre}.")
