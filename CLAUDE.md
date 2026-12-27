@@ -104,6 +104,8 @@
 
 - **Marcas guardadas:** lo marcado, el total y la cantidad se guardan en `ListaCompraMarca` (una fila por `ListaCompraDetalle`, tabla aparte; `det.marca`), así sobreviven a una recarga y las ve toda la familia. `guardar_marcas()` va al final del fragmento, con la lista ya dibujada, y envía solo lo que cambió (`svc.guardar_marcas_lista()`); si falla, avisa y lo reintenta con la siguiente acción. `cargar_marcas()` trae al dibujar la página lo que cambió en la base (otro equipo): nunca llamarla en el fragmento, donde `lista` es la de la última carga. `lc_guardadas_<lista>` es lo último leído o guardado. `MarcaCantidadLista` descarta la cantidad escrita si la de la lista cambió. Comprar el artículo, quitarlo o eliminar la lista borra su marca. Con rol `L` no se guarda.
 
+- **Quitar un artículo (✕):** no pide confirmación; en su lugar queda una fila con «Deshacer» (`fila_quitado()`, solo el último quitado de cada lista, en `lc_quitado_item_<lista>`). `svc.quitar_item_lista()` devuelve un `ItemQuitado` y `svc.restaurar_item_lista()` lo recrea igual, con su marca.
+
 ## Pasillos plegados en las listas
 
 - Con «Ordenar por pasillo», las listas pendientes y compradas muestran cada pasillo plegado (`pasillos_plegables()` en `views/compras.py`): solo se dibujan los artículos de los abiertos (`lc_abiertos_<lista>` en la sesión), y «Abrir todos» / «Plegar todos» cambia todos. El título es un botón (`lc_pas_*`) y no un `st.expander`, que se recrea al cambiar su texto («3 marcados») y perdería el foco del campo en uso. Los totales y el cierre cuentan también lo marcado en pasillos plegados.
@@ -162,6 +164,10 @@
 - **Pagar algo en pesos con otra moneda:** los créditos y el costo de las listas de compras son siempre en pesos. Si se pagan con una cuenta o tarjeta en otra moneda, `input_sale_de_cuenta()` (`views/finanzas`) pide cuánto salió de ella y va como `monto_cuenta=` a `pagar_cuota_credito()`, `registrar_abono_capital_credito()`, `finalizar_lista_compra()` y `asentar_gasto_lista()`: el Gasto (y su reparto por pasillo y etiquetas) queda por ese monto y `_importe_en_cuenta()` rechaza el pago si falta. Nunca descontar un importe en pesos de una cuenta sin pasar por ahí.
 - **Recurrentes:** su monto está en la moneda de su cuenta. Al registrarlo o editarlo con una cuenta en otra moneda no se propone ese monto: hay que escribirlo (`registrar_ocurrencia_recurrente()` lo rechaza sin `monto=`).
 - **Totales en pesos:** los movimientos de cuentas en otra moneda no suman en los ingresos y gastos del mes, la tendencia, los gastos por categoría ni el presupuesto (`_en_moneda_base()`, ya incluida en `_partes_movimientos()`); siguen en Transacciones con «Otra moneda» en la columna «Presupuesto». Por eso, de una cuenta privada en otra moneda los demás no ven ningún gasto (`_filtro_movimientos()`, `recurrentes_visibles()`). El Dashboard avisa si hay cuentas en otra moneda (`ResumenInicio.cuentas_otra_moneda`).
+
+## Pagar tarjeta
+
+- «Pagar tarjeta» solo anota un pago hecho en el banco: la ventana lo dice arriba y su botón es «Registrar pago». En «Detalle por compra», la cuota de manejo va en su propia columna (`FilaPagoTarjeta.manejo`), nunca en «Interés».
 
 ## Cargos del corte de la tarjeta
 

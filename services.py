@@ -3340,8 +3340,23 @@ def redondear_lista_compra(db: Session, familia_id: int, lista_id: int) -> list[
     return cambios
 
 
-def quitar_item_lista(db: Session, familia_id: int, detalle_id: int) -> None:
-    """Quita un ítem de una lista pendiente y recalcula su total estimado."""
+@dataclass(frozen=True)
+class ItemQuitado:
+    """Lo necesario para devolver a su lista un artículo quitado (`restaurar_item_lista`)."""
+    lista_id: int
+    articulo_id: int
+    articulo_nombre: str
+    pasillo: Optional[str]
+    cantidad: Decimal
+    cantidad_manual: Decimal
+    cantidad_comprada: Optional[Decimal]
+    unidad: Optional[str]
+    precio: Optional[Decimal]
+    marca: Optional[MarcaCompra]
+
+
+def quitar_item_lista(db: Session, familia_id: int, detalle_id: int) -> ItemQuitado:
+    """Quita un ítem de una lista pendiente y recalcula su total estimado. Devuelve lo que hace falta para deshacerlo."""
     det = db.scalars(
         select(ListaCompraDetalle)
         .join(ListaCompra, ListaCompra.ListaCompraId == ListaCompraDetalle.ListaCompraId)
@@ -3352,8 +3367,37 @@ def quitar_item_lista(db: Session, familia_id: int, detalle_id: int) -> None:
     lista = _get_lista(db, det.ListaCompraId, familia_id)
     if lista.ListaEstado != "P":
         raise ServiceError("Solo se pueden modificar listas pendientes.")
+    quitado = ItemQuitado(
+        lista.ListaCompraId, det.ArticuloId, det.articulo.ArticuloNombre, det.articulo.ArticuloPasillo,
+        det.ListaCompraDetalleCantidad,
+        det.ListaCompraDetalleCantidadManual, det.ListaCompraDetalleCantidadComprada, det.ListaCompraDetalleUnidad,
+        det.ListaCompraDetallePrecio, marca_de_detalle(det))
     with _transaccion(db):
         lista.detalles.remove(det)  # delete-orphan
+        db.flush()
+        _recalcular_total_lista(lista)
+    return quitado
+
+
+def restaurar_item_lista(db: Session, familia_id: int, item: ItemQuitado) -> None:
+    """Deshace `quitar_item_lista`: devuelve el artículo a su lista como estaba, también lo marcado y escrito."""
+    lista = _get_lista(db, item.lista_id, familia_id)
+    if lista.ListaEstado != "P":
+        raise ServiceError("Solo se pueden modificar listas pendientes.")
+    if any(d.ArticuloId == item.articulo_id for d in lista.detalles):
+        raise ServiceError(f"'{item.articulo_nombre}' ya está otra vez en la lista.")
+    _get_articulo(db, familia_id, item.articulo_id)
+    m = item.marca
+    with _transaccion(db):
+        lista.detalles.append(ListaCompraDetalle(
+            ArticuloId=item.articulo_id, ListaCompraDetalleCantidad=item.cantidad,
+            ListaCompraDetalleCantidadManual=item.cantidad_manual,
+            ListaCompraDetalleCantidadComprada=item.cantidad_comprada, ListaCompraDetalleUnidad=item.unidad,
+            ListaCompraDetallePrecio=item.precio, ListaCompraDetalleComprado=False,
+            marca=None if m is None else ListaCompraMarca(
+                MarcaComprado=m.comprado, MarcaTotal=_dec(m.total, "Total pagado", permitir_none=True),
+                MarcaCantidad=_dec(m.cantidad, "Cantidad comprada"),
+                MarcaCantidadLista=_dec(m.cantidad_lista, "Cantidad de la lista"))))
         db.flush()
         _recalcular_total_lista(lista)
 
@@ -7479,10 +7523,11 @@ class FilaPagoTarjeta:
     capital: Decimal
     interes: Decimal
     por_etiqueta: dict
+    manejo: Decimal = _CERO  # cuota de manejo (va en su propia fila)
 
     @property
     def total(self) -> Decimal:
-        return self.capital + self.interes
+        return self.capital + self.interes + self.manejo
 
 
 def _ordenar_etiquetas(repartos: Iterable[dict]) -> list[str]:
@@ -7550,7 +7595,8 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
             filas.append(FilaPagoTarjeta(compra.CompraTarjetaDescripcion, cuota, cap, inte,
                                          repartir_por_etiqueta(compra, cap + inte, unidad)))
     if manejo_pend > 0:
-        filas.append(FilaPagoTarjeta("Cuota de manejo", "—", _CERO, manejo_pend, {SIN_ETIQUETA: manejo_pend}))
+        filas.append(FilaPagoTarjeta("Cuota de manejo", "—", _CERO, _CERO, {SIN_ETIQUETA: manejo_pend},
+                                     manejo=manejo_pend))
     otros = importe - sum((f.total for f in filas), _CERO)
     if otros > 0:  # p. ej. intereses ya cargados o compras sin detallar en el pago total
         filas.append(FilaPagoTarjeta("Otros saldos de la tarjeta", "—", otros, _CERO, {SIN_ETIQUETA: otros}))

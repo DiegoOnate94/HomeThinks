@@ -2319,6 +2319,19 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 [class*="st-key-lc_tabla_"] {
   container-type: inline-size;
 }
+/* Artículo recién quitado, con «Deshacer»: texto y botón en una línea, también en el teléfono */
+[class*="st-key-lc_quitado_"] {
+  flex-wrap: nowrap !important;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+[class*="st-key-lc_quitado_"] > div:first-child {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+}
+[class*="st-key-lc_quitado_"] > div:last-child {
+  flex: none !important;
+}
 /* Título de cada pasillo (plegable): botón a todo el ancho, con el nombre a la izquierda */
 [class*="st-key-lc_pas_"] button {
   justify-content: flex-start;

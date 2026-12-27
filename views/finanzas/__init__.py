@@ -1580,7 +1580,7 @@ def _contenido_nueva_compra(tarjeta_id: int) -> None:
 
 
 def ventana_pagar_tarjeta(tarjeta_id: int, nombre: str) -> None:
-    st.dialog(f"Pagar {nombre}", width="medium", position="right",
+    st.dialog(f"Registrar pago de {nombre}", width="medium", position="right",
               icon=":material/payments:")(_contenido_pagar_tarjeta)(tarjeta_id)
 
 
@@ -1624,7 +1624,7 @@ def _encabezado_tarjetas(tarjeta_id: int | None, nombre: str) -> None:
         nueva = st.button(":material/add: Nueva compra", type="primary", key="tcr_btn_compra", disabled=not elegida,
                           help=sin or f"Registra una compra (a una o varias cuotas) en '{nombre}'")
         pagar = st.button(":material/payments: Pagar tarjeta", key="tcr_btn_pagar", disabled=not elegida,
-                          help=sin or f"Paga '{nombre}' desde una cuenta de ahorro")
+                          help=sin or f"Anota un pago de '{nombre}' que ya hiciste en tu banco")
     if nueva and elegida:
         ventana_nueva_compra(tarjeta_id, nombre)
     elif pagar and elegida:
@@ -1779,17 +1779,24 @@ def tabla_total_etiquetas(totales: dict[str, float], moneda, pendiente: dict[str
 
 
 def tabla_reparto_pago(filas, etiquetas: list[str], moneda) -> None:
-    """Detalle del pago por compra (capital, interés) con una columna por etiqueta y fila de totales."""
+    """Detalle del pago por compra (capital, interés y, si se paga, cuota de manejo) con una columna por etiqueta y
+    fila de totales."""
     if not filas:
         return
     st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
                 f"color:{styles.SUBTITULO}'>Detalle por compra</small>", unsafe_allow_html=True)
-    datos = [{"Concepto": f.concepto, "Cuota": f.cuota, "Capital": moneda(f.capital), "Interés": moneda(f.interes),
+    con_manejo = any(f.manejo for f in filas)
+
+    def importes(capital, interes, manejo) -> dict:
+        valores = {"Capital": capital, "Interés": interes, **({"Cuota de manejo": manejo} if con_manejo else {})}
+        return {n: moneda(v) if v else "—" for n, v in valores.items()}
+
+    datos = [{"Concepto": f.concepto, "Cuota": f.cuota, **importes(f.capital, f.interes, f.manejo),
               "Total": moneda(f.total), **{e: moneda(f.por_etiqueta[e]) if e in f.por_etiqueta else "—"
                                            for e in etiquetas}} for f in filas]
     totales = {e: sum(num(f.por_etiqueta.get(e, 0)) for f in filas) for e in etiquetas}
-    datos.append({"Concepto": "TOTAL", "Cuota": "", "Capital": moneda(sum(num(f.capital) for f in filas)),
-                  "Interés": moneda(sum(num(f.interes) for f in filas)),
+    datos.append({"Concepto": "TOTAL", "Cuota": "",
+                  **importes(*(sum(num(getattr(f, n)) for f in filas) for n in ("capital", "interes", "manejo"))),
                   "Total": moneda(sum(num(f.total) for f in filas)), **{e: moneda(v) for e, v in totales.items()}})
     st.dataframe(datos, hide_index=True, width="stretch")
     if etiquetas:
@@ -1802,6 +1809,8 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
         return
     k = f"fin_pagar_{tarjeta.CuentaId}"
     moneda = moneda_de(tarjeta)
+    st.caption(":material/info: Anota aquí el pago que hiciste en tu banco. La app **no mueve dinero**: solo descuenta el "
+               "pago de la cuenta que elijas y libera el cupo de la tarjeta en tus registros.")
     modo = st.radio("Modalidad", list(svc.MODOS_PAGO_TARJETA), format_func=svc.MODOS_PAGO_TARJETA.get,
                     horizontal=True, key=f"{k}_modo")
     por_id = {c.CuentaId: c for c in origenes}
@@ -1815,7 +1824,7 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
     monto = None
     if modo == "otro":
         monto = input_monto(c[0], "Monto", tarjeta, f"{k}_monto")
-    fecha = c[1].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
+    fecha = c[1].date_input("Fecha del pago", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
     try:
         importe = num(svc.monto_pago_tarjeta(estado, modo, monto)) if modo != "otro" or monto else 0.0
     except svc.ServiceError:
@@ -1844,8 +1853,9 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
         tabla_reparto_pago(*svc.reparto_pago_tarjeta(db, estado, modo, monto), moneda)
     with zona_pagar:
         if not estado.cargos_registrados and estado.cargos > 0:
-            st.caption(f"Al pagar se cargan a la tarjeta {texto_cargos_faltantes(estado, con_monto=True)} de este corte.")
-        if st.button("Pagar", type="primary", disabled=importe <= 0 or (cambio and not monto_origen),
+            st.caption(f"Al registrar el pago también se suma a la deuda de la tarjeta, de este corte: "
+                       f"{texto_cargos_faltantes(estado, con_monto=True)}.")
+        if st.button("Registrar pago", type="primary", disabled=importe <= 0 or (cambio and not monto_origen),
                      key=f"{k}_guardar"):
             with SessionLocal() as s:
                 try:

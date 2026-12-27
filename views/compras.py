@@ -308,10 +308,37 @@ CABECERA_TABLA = ("<span class='ht-lc-cab'><span></span><span></span><span>Canti
 
 def descartar_marcas(listas: list) -> None:
     """Olvida lo marcado de las listas que ya no están pendientes (compradas o eliminadas)."""
-    prefijos = ("lc_marcas_", "lc_guardadas_")
+    prefijos = ("lc_marcas_", "lc_guardadas_", "lc_quitado_item_")
     vigentes = {f"{p}{l.ListaCompraId}" for l in listas if l.ListaEstado == "P" for p in prefijos}
     for clave in [c for c in st.session_state if str(c).startswith(prefijos) and c not in vigentes]:
         del st.session_state[clave]
+
+
+def quitar_articulo(lista_id: int, detalle_id: int) -> None:
+    """Quita el artículo sin pedir confirmación; en su lugar queda «Deshacer» (`fila_quitado`)."""
+    with SessionLocal() as db:
+        try:
+            quitado = svc.quitar_item_lista(db, familia_id(), detalle_id)
+        except svc.ServiceError as e:
+            st.error(str(e))
+            return
+    st.session_state[f"lc_quitado_item_{lista_id}"] = quitado
+    st.rerun()
+
+
+def fila_quitado(zona, quitado) -> None:
+    """Fila del último artículo quitado de la lista, donde estaba, con «Deshacer»."""
+    fila = zona.container(key=f"lc_quitado_{quitado.lista_id}", horizontal=True, vertical_alignment="center")
+    fila.markdown(f"~~{escape(quitado.articulo_nombre)}~~ quitado de la lista")
+    if fila.button(":material/undo: Deshacer", key=f"lc_deshacer_{quitado.lista_id}_{quitado.articulo_id}"):
+        with SessionLocal() as db:
+            try:
+                svc.restaurar_item_lista(db, familia_id(), quitado)
+            except svc.ServiceError as e:
+                st.error(str(e))
+                return
+        st.session_state.pop(f"lc_quitado_item_{quitado.lista_id}", None)
+        st.rerun()
 
 
 def cantidad_lista(det) -> float:
@@ -666,6 +693,10 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     marcas = {k: m for k, m in st.session_state.get(f"lc_marcas_{lid}", {}).items() if k in ids}
     st.session_state[f"lc_marcas_{lid}"] = marcas
     leidas = {d.ListaCompraDetalleId: leer_marca(marcas, d) for d in lista.detalles}
+    quitado = st.session_state.get(f"lc_quitado_item_{lid}")  # último artículo quitado, para deshacerlo
+    if quitado is not None and any(d.ArticuloId == quitado.articulo_id for d in lista.detalles):
+        quitado = None  # ya volvió a la lista (recalcular o agregarlo a mano)
+    pasillo_quitado = (quitado.pasillo or SIN_PASILLO) if quitado is not None else None
 
     def cuantos(dets: list) -> str:
         n = sum(1 for d in dets if leidas[d.ListaCompraDetalleId]["comprado"])
@@ -675,8 +706,13 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     for pasillo, dets, abierto in pasillos_plegables(tabla, lid, agrupar_por_pasillo(lista.detalles, agrupar), cuantos):
         if abierto:
             tabla.markdown(CABECERA_TABLA, unsafe_allow_html=True)
+        # «Deshacer» va en el lugar del artículo quitado: junto al que le seguía en su pasillo.
+        aqui = quitado is not None and abierto and (not agrupar or pasillo == pasillo_quitado)
         for det in dets:
             a = det.articulo
+            if aqui and svc.clave_alfabetica(a.ArticuloNombre) > svc.clave_alfabetica(quitado.articulo_nombre):
+                fila_quitado(tabla, quitado)
+                quitado, aqui = None, False
             k = det.ListaCompraDetalleId
             unidad = det.ListaCompraDetalleUnidad or a.ArticuloUnidad
             marca = leidas[k]
@@ -739,7 +775,12 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
             if c[-2].button(etiqueta_recetas(usos), key=f"lc_rec_{k}", width="stretch", help=AYUDA_RECETAS):
                 ver_recetas = (a, usos)
             if c[-1].button(":material/close:", key=f"lc_quitar_{k}", help="Quitar de la lista"):
-                ejecutar(svc.quitar_item_lista, familia_id(), k, ok=f"'{a.ArticuloNombre}' quitado de la lista.")
+                quitar_articulo(lid, k)
+        if aqui and quitado is not None:  # era el último de su pasillo
+            fila_quitado(tabla, quitado)
+            quitado = None
+    if quitado is not None:  # su pasillo está plegado o se quedó sin artículos
+        fila_quitado(tabla, quitado)
 
     st.divider()
     costo_key = f"lc_costo_{lid}_{num(lista.ListaCompraTotal):.0f}"  # se recrea si cambia el estimado de la lista
