@@ -84,6 +84,7 @@ def panel_marcados(marcados: list) -> None:
 
 
 TODAS_FREC = "*"  # opción "(Todas)" del filtro de frecuencia ("" = sin frecuencia)
+RECARGAR = "lc_recargar"  # pide a encabezado_compras() recargar la página
 ORDENES_MARCAR = {"pasillo": "Pasillo", "nombre": "Artículo (A–Z)", "frecuencia": "Frecuencia (semanal primero)"}
 
 
@@ -111,8 +112,13 @@ def cambiar_cantidad_marca(articulo_id: int) -> None:
         st.session_state[f"lc_m_chk_{articulo_id}"] = False
 
 
+def _pedir_recarga() -> None:
+    """Al cerrar «Marcar artículos» con la X: el encabezado, que es un fragmento, recarga la página completa."""
+    st.session_state[RECARGAR] = True
+
+
 @st.dialog("Marcar artículos", width="medium", position="right", icon=":material/checklist:",
-           on_dismiss="rerun")
+           on_dismiss=_pedir_recarga)
 def dialogo_marcar() -> None:
     """Todos los artículos en filas (por defecto los de compra manual) para recorrerlos y marcarlos de un clic.
 
@@ -965,7 +971,8 @@ def vista_previa_lista(previa, todas: bool, frecuencia: str) -> None:
 def ventana_generar() -> None:
     hoy = reloj.hoy()
     with st.container(key="lc_drawer_generar"), sesion_ventana() as db:
-        marcados = svc.listar_por_comprar(db, familia_id())
+        activos = [v.articulo for v in svc.listar_articulos(db, familia_id())]  # marcados y bajo el mínimo salen de aquí
+        marcados = svc.listar_por_comprar(db, familia_id(), activos=activos)
         # Tipo de lista = frecuencia de compra del artículo. Fuera de un form para que al cambiarlo se
         # ajuste el rango sugerido: 7 días semanal, 15 quincenal, 30 mensual.
         todas = "*"
@@ -992,7 +999,8 @@ def ventana_generar() -> None:
                 previa = svc.previsualizar_lista_compra(db, familia_id(), rango[0], rango[1],
                                                         frecuencia=None if tipo == todas else tipo,
                                                         momento_desde=m_desde or None, momento_hasta=m_hasta or None,
-                                                        incluir_marcados=incluir_marcados and bool(marcados))
+                                                        incluir_marcados=incluir_marcados and bool(marcados),
+                                                        activos=activos)
             except svc.ServiceError as e:
                 st.error(str(e))
         if not rango_ok:
@@ -1062,9 +1070,13 @@ def ventana_supermercados() -> None:
                            + (plural(compras, "artículo comprado", "artículos comprados") if compras else "Sin compras registradas"))
 
 
+@st.fragment
 def encabezado_compras(hay_articulos: bool) -> None:
     """Título a la izquierda y, a la derecha, "Generar lista", "Marcar artículos" y "Agregar artículo", que
-    abren su ventana corrediza."""
+    abren su ventana corrediza. Es un fragmento: abrir una ventana no vuelve a cargar la lista de detrás; lo que
+    guarda recarga la página completa (`st.rerun()`)."""
+    if st.session_state.pop(RECARGAR, False):
+        st.rerun()
     with st.container(key="lc_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
@@ -1092,7 +1104,8 @@ def encabezado_compras(hay_articulos: bool) -> None:
 
 def render(db) -> None:
     articulos = [v.articulo for v in svc.listar_articulos(db, familia_id())]
-    encabezado_compras(bool(articulos))
+    with st.container(key="lc_zona_encabezado"):  # styles.py: el contenedor del fragmento, sin aspecto de tarjeta
+        encabezado_compras(bool(articulos))
     mostrar_flash()
 
     marcados = svc.listar_por_comprar(db, familia_id(), activos=articulos)

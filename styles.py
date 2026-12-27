@@ -185,8 +185,9 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
 [data-testid="stExpander"] details summary p {
   font-weight: 600;
 }
-/* El detalle de una lista pendiente es un st.fragment: su contenedor no lleva key y se vería como otra tarjeta */
-[data-testid="stMain"] :is(.st-key-lc_pendiente, .st-key-lc_comprada) > [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]) {
+/* El detalle de una lista y el encabezado de Compras son st.fragment: su contenedor no lleva key y se vería como otra
+   tarjeta */
+[data-testid="stMain"] :is(.st-key-lc_pendiente, .st-key-lc_comprada, .st-key-lc_zona_encabezado) > [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-"]) {
   background-color: transparent;
   border: none !important;
   box-shadow: none;
