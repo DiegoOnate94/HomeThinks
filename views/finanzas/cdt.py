@@ -7,7 +7,8 @@ import streamlit as st
 import reloj
 import services as svc
 import styles
-from views.common import ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje, usuario_id
+from views.common import (boton_ventana, ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje,
+                          usuario_id)
 from views.finanzas import input_monto
 from views.sesion import sesion_ventana
 
@@ -246,9 +247,26 @@ def form_editar(cdt) -> None:
             ejecutar(svc.eliminar_cdt, familia_id(), cdt.CDTId, devolver, ok="CDT eliminado.")
 
 
-def tarjeta_cdt(cdt) -> str | None:
-    """Dibuja el CDT; devuelve la acción pulsada ("cobrar", "liquidar"…), cuya ventana se abre después."""
+@st.fragment
+def acciones_cdt(cdt_id: int, nombre: str, cobro: int | None, vence: date) -> None:
+    """Botones del CDT. Es un fragmento: su ventana se abre sin recargar la página. `cobro` = número del próximo pago
+    de intereses, o None si no hay uno antes de la liquidación."""
     accion = None
+    c = st.columns(3)
+    if cobro is not None and c[0].button(f":material/payments: Cobrar intereses #{cobro}", width="stretch",
+                                         key=f"cdt_btn_cobrar_{cdt_id}"):
+        accion = "cobrar"
+    vencido = reloj.hoy() >= vence
+    if c[1].button(":material/flag: Liquidar al vencimiento", width="stretch", key=f"cdt_btn_liquidar_{cdt_id}",
+                   disabled=not vencido, help=None if vencido else f"Disponible desde el {vence.strftime('%d/%m/%Y')}."):
+        accion = "liquidar"
+    if c[2].button(":material/cancel: Cancelar anticipadamente", width="stretch", key=f"cdt_btn_cancelar_{cdt_id}"):
+        accion = "cancelar"
+    if accion:
+        ventana_accion(accion, cdt_id, nombre)
+
+
+def tarjeta_cdt(cdt) -> None:
     k = cdt.CDTId
     mon = cdt.moneda
     with st.container(border=True):
@@ -261,8 +279,9 @@ def tarjeta_cdt(cdt) -> str | None:
         with st.container(key=f"cdt_cab_{cdt.CDTId}"):
             cab = st.columns([6, 1], vertical_alignment="center")
         cab[0].markdown(f"#### :material/savings: CDT {escape(cdt.CDTEntidad)}")
-        if cab[1].button(":material/edit: Editar", key=f"cdt_btn_editar_{k}", help="Editar entidad y número / eliminar"):
-            accion = "editar"
+        with cab[1]:
+            boton_ventana(":material/edit: Editar", ventana_accion, "editar", k, svc.nombre_cdt(cdt),
+                          key=f"cdt_btn_editar_{k}", help="Editar entidad y número / eliminar")
         st.caption(detalle)
         total_neto = sum(num(p.CDTPagoMontoNeto) for p in cdt.pagos)
         cobrado = sum(num(p.CDTPagoMontoNeto) for p in cdt.pagos if p.CDTPagoEstado == "C")
@@ -283,21 +302,11 @@ def tarjeta_cdt(cdt) -> str | None:
         with st.expander(":material/table_rows: Calendario de intereses"):
             tabla_pagos(cdt)
         # Con key: los botones bajan de fila cuando no caben completos (ver styles.py).
-        with st.container(key=f"cdt_acc_{cdt.CDTId}"):
-            c = st.columns(3)
         pago = svc.proximo_pago_cdt(cdt)
-        if (pago is not None and sum(p.CDTPagoEstado == "P" for p in cdt.pagos) > 1
-                and c[0].button(f":material/payments: Cobrar intereses #{svc.pagos_cdt_ordenados(cdt).index(pago) + 1}",
-                                width="stretch", key=f"cdt_btn_cobrar_{k}")):
-            accion = "cobrar"
-        vencido = reloj.hoy() >= cdt.CDTFechaVencimiento
-        if c[1].button(":material/flag: Liquidar al vencimiento", width="stretch", key=f"cdt_btn_liquidar_{k}",
-                       disabled=not vencido,
-                       help=None if vencido else f"Disponible desde el {cdt.CDTFechaVencimiento.strftime('%d/%m/%Y')}."):
-            accion = "liquidar"
-        if c[2].button(":material/cancel: Cancelar anticipadamente", width="stretch", key=f"cdt_btn_cancelar_{k}"):
-            accion = "cancelar"
-    return accion
+        cobro = (svc.pagos_cdt_ordenados(cdt).index(pago) + 1
+                 if pago is not None and sum(p.CDTPagoEstado == "P" for p in cdt.pagos) > 1 else None)
+        with st.container(key=f"cdt_acc_{cdt.CDTId}"), st.container(key=f"ht_frag_cdt_{k}"):
+            acciones_cdt(k, svc.nombre_cdt(cdt), cobro, cdt.CDTFechaVencimiento)
 
 
 def seccion_cerrados(cdts: list) -> None:
@@ -378,6 +387,7 @@ def _contenido_accion(accion: str, cdt_id: int) -> None:
             form_cancelar(cdt, subcategorias)
 
 
+@st.fragment
 def encabezado() -> None:
     """Título a la izquierda y "Abrir CDT" a la derecha, que abre su ventana corrediza."""
     with st.container(key="cdt_encabezado"):
@@ -392,20 +402,17 @@ def encabezado() -> None:
 
 
 def render(db) -> None:
-    encabezado()
+    with st.container(key="ht_frag_encabezado_cdt"):
+        encabezado()
     mostrar_flash()
     cdts = svc.listar_cdts(db, familia_id(), incluir_cerrados=True)
     activos = [c for c in cdts if c.CDTEstado == "A"]
     if any(not svc.saldo_visible(c) for c in svc.listar_cuentas(db, familia_id(), tipo="AHO", con_bolsillos=False)):
         st.caption(":material/lock: No se muestran los CDT de las cuentas privadas de otra persona.")
     seccion_metricas(activos)
-    pedida = None
     for cdt in activos:
-        if accion := tarjeta_cdt(cdt):
-            pedida = (accion, cdt.CDTId, svc.nombre_cdt(cdt))
+        tarjeta_cdt(cdt)
     if not activos:
         with st.container(border=True):
             st.info("No tienes CDT activos. Para abrir uno, usa «Abrir CDT», arriba.")
     seccion_cerrados(cdts)
-    if pedida:
-        ventana_accion(*pedida)

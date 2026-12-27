@@ -7,8 +7,8 @@ import streamlit as st
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (plural, color_ui, icono_html, ejecutar, etiqueta_articulo, familia_id, moneda, mostrar_flash, num,
-                          nombre_frecuencia, panel_carga_masiva, usuario_id)
+from views.common import (plural, boton_ventana, color_ui, icono_html, ejecutar, etiqueta_articulo, familia_id, moneda, mostrar_flash, num,
+                          nombre_frecuencia, panel_carga_masiva, pedir_recarga, usuario_id)
 from views.despensa import OPC_FRECUENCIA, UNIDADES, selector_pasillo
 from views.sesion import sesion_ventana
 
@@ -179,9 +179,11 @@ def form_articulo_ingrediente(rid: int, pasillos: list[str]) -> None:
 # que entra desde la derecha. styles.py les pone fondo blanco por el contenedor st-key-rec_drawer_*.
 
 def dialogo_receta(receta_id: int, nombre: str) -> None:
-    """Abre la ventana con el nombre de la receta en el título (@st.dialog fija el título al decorar)."""
+    """Abre la ventana con el nombre de la receta en el título (@st.dialog fija el título al decorar).
+    Guarda sin cerrarse: al cerrarla con la X, `pedir_recarga` hace que se actualice la página."""
+    st.session_state.pop(MSG_DIALOGO, None)
     st.dialog(f"Editar: {nombre}", width="medium", position="right", icon=":material/edit:",
-              on_dismiss="rerun")(_contenido_dialogo_receta)(receta_id)
+              on_dismiss=pedir_recarga)(_contenido_dialogo_receta)(receta_id)
 
 
 def _contenido_dialogo_receta(receta_id: int) -> None:
@@ -256,6 +258,7 @@ def ventana_importar_recetas() -> None:
                   "Las recetas que ya existen se omiten; una receta con errores en alguna fila no se importa.")
 
 
+@st.fragment
 def encabezado_recetario() -> None:
     """Título a la izquierda y, a la derecha, "Nueva receta" e "Importar Excel", que abren su ventana corrediza."""
     with st.container(key="rec_encabezado"):
@@ -274,7 +277,8 @@ def encabezado_recetario() -> None:
 
 
 def render(db) -> None:
-    encabezado_recetario()
+    with st.container(key="ht_frag_encabezado_rec"):
+        encabezado_recetario()
     mostrar_flash()
 
     with st.container(border=True):
@@ -310,10 +314,9 @@ def tarjeta_con_acciones(r) -> None:
         st.markdown(tarjeta_receta(r), unsafe_allow_html=True)
         with st.container(key=f"rec_acc_{r.RecetaId}"):
             b = st.columns([3, 1], vertical_alignment="center")
-        if b[0].button("Editar receta", key=f"edit_rec_{r.RecetaId}", width="stretch",
-                       help="Editar los datos y los ingredientes"):
-            st.session_state.pop(MSG_DIALOGO, None)
-            dialogo_receta(r.RecetaId, r.RecetaNombre)
+        with b[0]:
+            boton_ventana("Editar receta", dialogo_receta, r.RecetaId, r.RecetaNombre, key=f"edit_rec_{r.RecetaId}",
+                          width="stretch", help="Editar los datos y los ingredientes")
         # Eliminar va dentro de "Más": no compite con Editar, que es la acción frecuente.
         with b[1].popover("⋯ Más", help=f"Más acciones de {r.RecetaNombre}", width="stretch"):
             st.markdown(f"**:material/delete: Eliminar '{escape(r.RecetaNombre)}'**")

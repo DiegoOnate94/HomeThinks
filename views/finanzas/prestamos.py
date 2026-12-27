@@ -13,7 +13,8 @@ import reloj
 import services as svc
 import styles
 from database import SessionLocal
-from views.common import ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje, usuario_id
+from views.common import (boton_ventana, ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje,
+                          usuario_id)
 from views.finanzas import input_monto
 from views.sesion import sesion_ventana
 
@@ -399,9 +400,9 @@ def form_mas(prestamo, t: dict) -> None:
                      ok=f"{texto} eliminado.")
 
 
-def tarjeta_prestamo(prestamo, t: dict) -> str | None:
-    """Dibuja el préstamo; devuelve la acción pulsada ("pago", "editar", "mas"), cuya ventana se abre después."""
-    accion = None
+def tarjeta_prestamo(prestamo, t: dict) -> None:
+    """Dibuja el préstamo con sus botones («Editar», «Registrar pago», «Más opciones»), que abren su ventana."""
+    ventana = (prestamo.PrestamoId, prestamo.PrestamoTipo, prestamo.PrestamoContraparte)
     k = prestamo.PrestamoId
     mon = prestamo.moneda
     with st.container(border=True):
@@ -420,8 +421,9 @@ def tarjeta_prestamo(prestamo, t: dict) -> str | None:
         with st.container(key=f"prs_cab_{prestamo.PrestamoId}"):
             cab = st.columns([6, 1], vertical_alignment="center")
         cab[0].markdown(f"#### {t['icono']} {escape(prestamo.PrestamoContraparte)}")
-        if cab[1].button(":material/edit: Editar", key=f"prs_btn_editar_{k}", help="Editar datos del préstamo"):
-            accion = "editar"
+        with cab[1]:
+            boton_ventana(":material/edit: Editar", ventana_accion, "editar", *ventana, key=f"prs_btn_editar_{k}",
+                          help="Editar datos del préstamo")
         st.caption(" · ".join(detalle))
         intereses = svc.intereses_prestamo(prestamo)
         c = st.columns(3)
@@ -456,12 +458,12 @@ def tarjeta_prestamo(prestamo, t: dict) -> str | None:
             tabla_abonos(prestamo)
         with st.container(key=f"prs_acc_par2_{prestamo.PrestamoId}"):
             c = st.columns(2)
-        if c[0].button(":material/payments: Registrar pago", width="stretch", key=f"prs_btn_pago_{k}"):
-            accion = "pago"
-        if c[1].button(":material/more_horiz: Más opciones", width="stretch", key=f"prs_btn_mas_{k}",
-                       help="Eliminar un pago, condonar o eliminar el préstamo"):
-            accion = "mas"
-    return accion
+        with c[0]:
+            boton_ventana(":material/payments: Registrar pago", ventana_accion, "pago", *ventana, width="stretch",
+                          key=f"prs_btn_pago_{k}")
+        with c[1]:
+            boton_ventana(":material/more_horiz: Más opciones", ventana_accion, "mas", *ventana, width="stretch",
+                          key=f"prs_btn_mas_{k}", help="Eliminar un pago, condonar o eliminar el préstamo")
 
 
 def seccion_cerrados(tipo: str, prestamos: list, t: dict) -> None:
@@ -489,16 +491,14 @@ def seccion_cerrados(tipo: str, prestamos: list, t: dict) -> None:
                 ejecutar(svc.reactivar_prestamo, familia_id(), pid, ok="Préstamo reactivado.")
 
 
-def panel_tipo(todos: list, tipo: str):
-    """Dibuja la pestaña con los préstamos de ese tipo; devuelve (acción, préstamo) si se pulsó una acción de uno."""
+def panel_tipo(todos: list, tipo: str) -> None:
+    """Dibuja la pestaña con los préstamos de ese tipo."""
     t = TEXTOS[tipo]
     prestamos = [p for p in todos if p.PrestamoTipo == tipo]
     activos = [p for p in prestamos if p.PrestamoEstado == "A"]
     seccion_metricas(tipo, prestamos, t)
-    pedida = None
     for prestamo in activos:
-        if accion := tarjeta_prestamo(prestamo, t):
-            pedida = (accion, prestamo)
+        tarjeta_prestamo(prestamo, t)
     if not prestamos:
         with st.container(border=True):
             boton = "Prestar dinero" if tipo == svc.PRESTAMO_OTORGADO else "Me prestaron"
@@ -506,7 +506,6 @@ def panel_tipo(todos: list, tipo: str):
     elif not activos:
         st.info(t["vacio"])
     seccion_cerrados(tipo, prestamos, t)
-    return pedida
 
 
 # ---------------------------------------------------------------------------
@@ -538,10 +537,10 @@ ACCIONES = {
 }
 
 
-def ventana_accion(accion: str, prestamo) -> None:
+def ventana_accion(accion: str, prestamo_id: int, tipo: str, contraparte: str) -> None:
     titulo, icono = ACCIONES[accion]
-    st.dialog(f"{titulo} · {prestamo.PrestamoContraparte}", width="medium", position="right",
-              icon=icono)(_contenido_accion)(accion, prestamo.PrestamoId, prestamo.PrestamoTipo)
+    st.dialog(f"{titulo} · {contraparte}", width="medium", position="right",
+              icon=icono)(_contenido_accion)(accion, prestamo_id, tipo)
 
 
 def _contenido_accion(accion: str, prestamo_id: int, tipo: str) -> None:
@@ -560,6 +559,7 @@ def _contenido_accion(accion: str, prestamo_id: int, tipo: str) -> None:
             form_mas(prestamo, t)
 
 
+@st.fragment
 def encabezado() -> None:
     """Título a la izquierda y, a la derecha, un botón para registrar cada tipo de préstamo."""
     with st.container(key="prs_encabezado"):
@@ -578,16 +578,15 @@ def encabezado() -> None:
 
 
 def render(db) -> None:
-    encabezado()
+    with st.container(key="ht_frag_encabezado_prs"):
+        encabezado()
     mostrar_flash()
     if any(not svc.saldo_visible(c) for c in svc.listar_cuentas(db, familia_id(), tipo="AHO", con_bolsillos=False)):
         st.caption(":material/lock: No se muestran los préstamos de las cuentas privadas de otra persona.")
     prestamos = svc.listar_prestamos(db, familia_id(), incluir_cerrados=True, tipo=None)
     tab_me_deben, tab_debo = st.tabs([":material/call_made: Me deben", ":material/call_received: Debo"])
     with tab_me_deben:
-        pedida = panel_tipo(prestamos, svc.PRESTAMO_OTORGADO)
+        panel_tipo(prestamos, svc.PRESTAMO_OTORGADO)
     with tab_debo:
         st.caption("Préstamos de familiares o amigos. Los créditos con bancos se manejan en 'Créditos'.")
-        pedida = panel_tipo(prestamos, svc.PRESTAMO_RECIBIDO) or pedida
-    if pedida:
-        ventana_accion(*pedida)
+        panel_tipo(prestamos, svc.PRESTAMO_RECIBIDO)

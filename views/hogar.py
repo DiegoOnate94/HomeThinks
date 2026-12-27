@@ -13,7 +13,7 @@ import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.acceso import PARAM_INVITACION
-from views.common import (MESES, cambiar_familia, campos_codigo, campos_nueva_clave, ejecutar, familia_id,
+from views.common import (MESES, boton_ventana, cambiar_familia, campos_codigo, campos_nueva_clave, ejecutar, familia_id,
                           familias_archivadas, form_crear_familia,
                           guardar_seguridad, mostrar_flash, selector_pais, usuario_id)
 from views.sesion import sesion_ventana
@@ -69,7 +69,6 @@ def _opciones_miembro(db, m: svc.MiembroVista, soy_admin: bool, soy_dueno: bool)
 
 def _miembros(db, familia: svc.FamiliaVista) -> None:
     soy_admin = familia.rol == svc.ROL_ADMIN
-    opciones = None
     with st.container(border=True):
         st.markdown("#### :material/groups: Miembros")
         for m in svc.listar_miembros(db, familia.familia_id):
@@ -83,16 +82,14 @@ def _miembros(db, familia: svc.FamiliaVista) -> None:
             c[0].markdown(f"**{escape(m.nombre)}**{' (tú)' if yo else ''} <small>· {escape(m.user)}</small><br>"
                           + " ".join(chips), unsafe_allow_html=True)
             if not m.es_propietario and (soy_admin or yo):
-                if c[1].button(":material/tune: Opciones", key=f"hog_opc_{m.usuario_id}", width="stretch",
-                               help=f"Opciones de {m.nombre}"):
-                    opciones = m
+                with c[1]:
+                    boton_ventana(":material/tune: Opciones", ventana_miembro, m.usuario_id, m.nombre,
+                                  key=f"hog_opc_{m.usuario_id}", width="stretch", help=f"Opciones de {m.nombre}")
         if familia.es_personal:
             st.caption("Esta familia es personal: solo tú puedes verla.")
         elif not familia.es_propietario:
             st.caption("Solo el propietario puede invitar o agregar personas."
                        + ("" if soy_admin else " Los roles los cambia un administrador."))
-    if opciones is not None:
-        ventana_miembro(opciones.usuario_id, opciones.nombre)
 
 
 def _url_invitacion(token: str) -> tuple[str, bool]:
@@ -296,10 +293,9 @@ def _contenido_miembro(miembro_id: int) -> None:
         _opciones_miembro(db, m, familia.rol == svc.ROL_ADMIN, familia.es_propietario)
 
 
-def encabezado(familia: svc.FamiliaVista) -> None:
+@st.fragment
+def encabezado(admin: bool, invita: bool) -> None:
     """Título a la izquierda y, a la derecha, los botones que abren las ventanas corredizas."""
-    admin = familia.rol == svc.ROL_ADMIN
-    invita = familia.es_propietario and not familia.es_personal
     with st.container(key="hog_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
@@ -326,7 +322,8 @@ def encabezado(familia: svc.FamiliaVista) -> None:
 def render_familia(db) -> None:
     familias = svc.listar_familias(db, usuario_id())
     familia = next(f for f in familias if f.familia_id == familia_id())
-    encabezado(familia)
+    with st.container(key="ht_frag_encabezado_hog"):
+        encabezado(familia.rol == svc.ROL_ADMIN, familia.es_propietario and not familia.es_personal)
     mostrar_flash()
     with st.container(key="hog_cols"):
         izq, der = st.columns([3, 2])
@@ -395,6 +392,7 @@ def _dato(etiqueta: str, valor: str | None) -> None:
                 unsafe_allow_html=True)
 
 
+@st.fragment
 def encabezado_cuenta() -> None:
     """Título a la izquierda y "Editar mis datos" a la derecha, que abre su ventana corrediza."""
     with st.container(key="mic_encabezado"):
@@ -408,11 +406,11 @@ def encabezado_cuenta() -> None:
 
 
 def render_cuenta(db) -> None:
-    encabezado_cuenta()
+    with st.container(key="ht_frag_encabezado_mic"):
+        encabezado_cuenta()
     mostrar_flash()
     u = svc.obtener_usuario_activo(db, usuario_id())
     estado = svc.estado_seguridad(u)
-    abrir = None
     with st.container(key="hog_cols"):
         izq, der = st.columns(2)
     with izq, st.container(border=True):
@@ -424,19 +422,14 @@ def render_cuenta(db) -> None:
         st.markdown("#### :material/devices: Sesiones")
         st.caption("Si dejaste la sesión abierta en otro equipo o perdiste un teléfono, ciérrala en todos. "
                    "También se cierra aquí: vuelves a iniciar sesión con tu contraseña.")
-        if st.button(":material/logout: Cerrar sesión en todos los equipos", key="mic_btn_sesiones"):
-            abrir = ventana_sesiones
+        boton_ventana(":material/logout: Cerrar sesión en todos los equipos", ventana_sesiones, key="mic_btn_sesiones")
     with der:
         with st.container(border=True):
             st.markdown("#### :material/key: Contraseña")
             st.caption(f"Debes cambiarla antes del {estado.clave_vence:%d/%m/%Y}.")
-            if st.button(":material/key: Cambiar contraseña", key="mic_btn_clave"):
-                abrir = ventana_clave
+            boton_ventana(":material/key: Cambiar contraseña", ventana_clave, key="mic_btn_clave")
         with st.container(border=True):
             st.markdown("#### :material/lock_reset: Código de recuperación")
             st.caption("Con él creas una contraseña nueva si olvidas la tuya. Sirve una sola vez. "
                        f"Debes cambiarlo antes del {estado.codigo_vence:%d/%m/%Y}.")
-            if st.button(":material/lock_reset: Cambiar código", key="mic_btn_codigo"):
-                abrir = ventana_codigo
-    if abrir:
-        abrir()
+            boton_ventana(":material/lock_reset: Cambiar código", ventana_codigo, key="mic_btn_codigo")

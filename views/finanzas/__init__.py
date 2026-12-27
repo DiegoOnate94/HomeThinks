@@ -10,7 +10,7 @@ import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (MESES, ejecutar, familia_id, flash, moneda, mostrar_flash, navegar, num, pedir_recarga, plural, porcentaje,
+from views.common import (MESES, boton_ventana, ejecutar, familia_id, flash, moneda, mostrar_flash, navegar, num, pedir_recarga, plural, porcentaje,
                           firma_filas, rango_periodo, recargar_si_pedido, restaurar_seleccion, selector_id, usuario_id)
 from views.sesion import sesion_ventana
 
@@ -1816,8 +1816,8 @@ def fila_subcategoria(s, pasillos: list[str]) -> None:
         ejecutar_baja(svc.eliminar_subcategoria, familia_id(), s.SubCategoriaId, nombre=s.SubCategoriaNombre)
 
 
-def bloque_categoria(cat, etiquetas: list[str], pasillos: dict[int, list[str]]) -> bool:
-    """Dibuja la categoría; devuelve True si se pulsó "Editar categoría" (la ventana se abre después)."""
+def bloque_categoria(cat, etiquetas: list[str], pasillos: dict[int, list[str]]) -> None:
+    """Dibuja la categoría, con «Editar categoría», que abre su ventana."""
     subs = svc.subcategorias_activas(cat)
     color = cat.CategoriaColor or "#94A3B8"
     etiqueta = cat.etiqueta.EtiquetaNombre if cat.etiqueta else None
@@ -1840,9 +1840,9 @@ def bloque_categoria(cat, etiquetas: list[str], pasillos: dict[int, list[str]]) 
             if c[1].form_submit_button(":material/add: Agregar", width="stretch"):
                 ejecutar(svc.crear_subcategoria, familia_id(), cat.CategoriaId, nombre,
                          ok=f"Subcategoría '{nombre}' agregada a {cat.CategoriaNombre}.")
-        return st.button(":material/edit: Editar categoría", key=f"fin_edit_cat_{cat.CategoriaId}",
-                         help=f"Cambiar nombre, rubro o color de '{cat.CategoriaNombre}', desactivarla o eliminarla")
-    return False
+        boton_ventana(":material/edit: Editar categoría", ventana_editar_categoria, cat.CategoriaId,
+                      cat.CategoriaNombre, key=f"fin_edit_cat_{cat.CategoriaId}",
+                      help=f"Cambiar nombre, rubro o color de '{cat.CategoriaNombre}', desactivarla o eliminarla")
 
 
 def categorias_desactivadas(categorias: list, tipo: str) -> None:
@@ -1913,6 +1913,7 @@ def ventana_nueva_categoria() -> None:
         form_nueva_categoria(_rubros(svc.listar_categorias(db, familia_id())))
 
 
+@st.fragment
 def encabezado_categorias() -> None:
     """Título a la izquierda y "Nueva categoría" a la derecha, que abre su ventana corrediza."""
     with st.container(key="cat_encabezado"):
@@ -1927,7 +1928,8 @@ def encabezado_categorias() -> None:
 
 
 def render_categorias(db) -> None:
-    encabezado_categorias()
+    with st.container(key="ht_frag_encabezado_cat"):
+        encabezado_categorias()
     mostrar_flash()
     seccion_categorias(db)
 
@@ -1944,7 +1946,6 @@ def seccion_categorias(db) -> None:
     # Con key: si no caben lado a lado, la columna derecha baja debajo de la izquierda (ver styles.py).
     with st.container(key="cat_cols"):
         izq, der = st.columns([3, 2])
-    editar = None
     with izq:
         for tipo in TIPOS_MOV:
             with st.container(border=True):
@@ -1954,14 +1955,11 @@ def seccion_categorias(db) -> None:
                 if not activas:
                     st.caption("Sin categorías activas." if propias else "Sin categorías.")
                 for cat in activas:
-                    if bloque_categoria(cat, etiquetas, pasillos):
-                        editar = cat
+                    bloque_categoria(cat, etiquetas, pasillos)
                 categorias_desactivadas([c for c in propias if c.CategoriaEstado != "A"], tipo)
     with der:
         gastos = [c for c in categorias if c.TipoMovimientoId == svc.TIPOS_MOVIMIENTO["Gasto"] and c.CategoriaEstado == "A"]
         panel_etiquetas(db, set(etiquetas), [s for c in gastos for s in svc.subcategorias_activas(c)])
-    if editar is not None:
-        ventana_editar_categoria(editar.CategoriaId, editar.CategoriaNombre)
 
 
 def form_nueva_categoria(etiquetas: list[str]) -> None:

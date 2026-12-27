@@ -8,7 +8,8 @@ import reloj
 import services as svc
 import styles
 from database import SessionLocal
-from views.common import ejecutar, familia_id, firma_filas, flash, mostrar_flash, num, plural, usuario_id
+from views.common import (boton_ventana, ejecutar, familia_id, firma_filas, flash, mostrar_flash, num, plural,
+                          usuario_id)
 from views.finanzas import editor_reparto, etiqueta_cuenta, input_monto, input_tasa, monto_cuenta
 from views.sesion import sesion_ventana
 
@@ -127,7 +128,6 @@ def seccion_pendientes(pendientes: list) -> None:
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
             ejecutar(svc.registrar_pendientes_recurrentes, familia_id(), usuario_id=usuario_id(),
                      ok=f"{plural(len(pendientes), 'movimiento recurrente registrado', 'movimientos recurrentes registrados')}.")
-        registrar = None
         siguientes = {}  # solo la primera ocurrencia de cada recurrente se puede registrar u omitir (van en orden)
         for o in pendientes:
             siguientes.setdefault(o.recurrente.MovimientoRecurrenteId, o)
@@ -145,17 +145,15 @@ def seccion_pendientes(pendientes: list) -> None:
             if not es_siguiente:
                 fila[2].caption("Registra antes la anterior")
                 continue
-            if fila[2].button(":material/check_circle: Registrar", width="stretch",
-                              key=f"rec_reg_btn_{rec.MovimientoRecurrenteId}_{o.fecha.isoformat()}",
-                              help="Revisa monto, cuenta y fecha antes de registrarlo"):
-                registrar = o
+            with fila[2]:
+                boton_ventana(":material/check_circle: Registrar", ventana_registrar, rec.MovimientoRecurrenteId, o.fecha,
+                              width="stretch", key=f"rec_reg_btn_{rec.MovimientoRecurrenteId}_{o.fecha.isoformat()}",
+                              help="Revisa monto, cuenta y fecha antes de registrarlo")
             if fila[3].button(":material/skip_next: Omitir", key=f"rec_omit_{rec.MovimientoRecurrenteId}_{o.fecha.isoformat()}",
                               width="stretch", help="Salta esta fecha sin registrar movimiento."):
                 st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
                 ejecutar(svc.omitir_ocurrencia_recurrente, familia_id(), rec.MovimientoRecurrenteId, o.fecha,
                          ok=f"Se omitió '{rec.MovimientoRecurrenteDescripcion}' del {o.fecha.strftime('%d/%m/%Y')}.")
-    if registrar is not None:
-        ventana_registrar(registrar.recurrente.MovimientoRecurrenteId, registrar.fecha)
 
 
 def seccion_proximos(recurrentes: list) -> None:
@@ -327,8 +325,9 @@ def panel_acciones(db, rec) -> None:
     nombre = rec.MovimientoRecurrenteDescripcion
     with st.container(key="rcr_par2_acciones"):
         c = st.columns(4)
-    if c[0].button(":material/edit: Editar", width="stretch", key=f"rec_edit_btn_{rec.MovimientoRecurrenteId}"):
-        ventana_editar(rec.MovimientoRecurrenteId, nombre)
+    with c[0]:
+        boton_ventana(":material/edit: Editar", ventana_editar, rec.MovimientoRecurrenteId, nombre, width="stretch",
+                      key=f"rec_edit_btn_{rec.MovimientoRecurrenteId}")
     if rec.MovimientoRecurrenteEstado == "A":
         if c[1].button(":material/pause: Pausar", width="stretch", key=f"rec_pausa_{rec.MovimientoRecurrenteId}",
                        help="Deja de generar pendientes hasta que lo reanudes."):
@@ -416,6 +415,7 @@ def ventana_registrar(recurrente_id: int, fecha: date) -> None:
                        [e.EtiquetaNombre for e in svc.listar_etiquetas(db, familia_id())])
 
 
+@st.fragment
 def encabezado() -> None:
     """Título a la izquierda y "Nuevo recurrente" a la derecha, que abre su ventana corrediza."""
     with st.container(key="rcr_encabezado"):
@@ -430,7 +430,8 @@ def encabezado() -> None:
 
 
 def render(db) -> None:
-    encabezado()
+    with st.container(key="ht_frag_encabezado_rcr"):
+        encabezado()
     mostrar_flash()
     recurrentes = svc.recurrentes_visibles(db, familia_id())
     pendientes = svc.pendientes_recurrentes(recurrentes)

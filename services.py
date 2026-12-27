@@ -4371,7 +4371,7 @@ def _parte_en_subcategorias(subs: list[int]):
         .correlate(Movimiento).exists())
 
 
-def _porciones(familia_id: int, *condiciones):
+def _partes_movimientos(familia_id: int, *condiciones):
     """Subconsulta con los `Movimiento` que cumplen `condiciones`, separando de las compras con tarjeta la parte de
     cada etiqueta que tiene subcategoría propia. Columnas: mov_id, fecha, tipo_id, categoria_id, sub_id, afecta y
     monto; las partes de un movimiento suman su monto. Toda suma por categoría o subcategoría debe salir de aquí."""
@@ -6068,7 +6068,7 @@ def totales_y_categorias(db: Session, familia_id: int, meses: list[tuple[int, in
         return [], []
     dia_inicio = dia_inicio or dia_inicio_mes(db, familia_id)
     periodos = [periodo_mes(a, m, dia_inicio) for a, m in meses]
-    por = _porciones(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
+    por = _partes_movimientos(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
                      Movimiento.TransferenciaId.is_(None), _filtro_movimientos(db, familia_id),
                      Movimiento.MovimientoFecha >= min(p.inicio for p in periodos),
                      Movimiento.MovimientoFecha <= max(p.fin for p in periodos))
@@ -7646,7 +7646,7 @@ class EjecucionPresupuesto:
 def _consulta_ejecucion(db: Session, familia_id: int, anio: int, mes: int):
     """Una fila por tope del mes. Mismas columnas que `_consulta_sin_presupuesto`, para unirlas."""
     inicio, fin = _rango_mes(db, familia_id, anio, mes)
-    por = _porciones(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
+    por = _partes_movimientos(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
                      Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
                      Movimiento.MovimientoAfectaPresupuesto.is_(True),
                      Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin)
@@ -7702,7 +7702,7 @@ def _consulta_sin_presupuesto(db: Session, familia_id: int, anio: int, mes: int)
     """Una fila por subcategoría con gastos del mes fuera del presupuesto. De las cuentas privadas de otra persona
     solo se ven los gastos que cuentan en un tope: aquí, ninguno."""
     inicio, fin = _rango_mes(db, familia_id, anio, mes)
-    por = _porciones(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
+    por = _partes_movimientos(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
                      Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
                      Movimiento.MovimientoFecha >= inicio, Movimiento.MovimientoFecha < fin,
                      _en_cuenta_visible(familia_id))

@@ -302,6 +302,27 @@ def recargar_si_pedido() -> None:
         st.rerun()
 
 
+def boton_ventana(etiqueta: str, abrir, *args, key: str, ancho: str = "stretch", derecha: bool = False,
+                  **opciones) -> None:
+    """Botón que abre una ventana con `abrir(*args)` sin recargar la página: va en su propio fragmento, así que al
+    pulsarlo solo se ejecutan el botón y la ventana. `args` son los de la última carga de la página: valores simples
+    (id, nombre) o datos ya cargados. `ancho="content"` para una fila horizontal; `derecha` lo alinea a la derecha."""
+    with st.container(key=f"ht_frag_{key}", width=ancho):  # ht_frag_: sin él el fragmento se vería como una tarjeta
+        _boton_ventana(etiqueta, abrir, args, derecha, {"key": key, **opciones})
+
+
+@st.fragment
+def _boton_ventana(etiqueta: str, abrir, args: tuple, derecha: bool, opciones: dict) -> None:
+    recargar_si_pedido()  # por si la ventana guarda sin cerrarse (on_dismiss=pedir_recarga)
+    if derecha:
+        with st.container(horizontal=True, horizontal_alignment="right", gap="small", key=f"{opciones['key']}_der"):
+            pulsado = st.button(etiqueta, **opciones)
+    else:
+        pulsado = st.button(etiqueta, **opciones)
+    if pulsado:
+        abrir(*args)
+
+
 def ejecutar(fn, *args, ok: str | None = None, **kwargs) -> bool:
     """Ejecuta un servicio en una sesión nueva; muestra errores de negocio y recarga si hubo éxito."""
     with SessionLocal() as db:

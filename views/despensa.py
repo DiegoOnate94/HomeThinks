@@ -6,7 +6,7 @@ import streamlit as st
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, mostrar_flash, nombre_frecuencia,
+from views.common import (plural, boton_ventana, ejecutar, familia_id, flash, form_agregar_compra, moneda, mostrar_flash, nombre_frecuencia,
                           num, panel_carga_masiva)
 from views.sesion import sesion_ventana
 
@@ -202,6 +202,7 @@ def cantidad(valor) -> str:
     return texto.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+@st.fragment
 def encabezado_articulos(pasillos: list[str]) -> None:
     """Título a la izquierda y, a la derecha, "Nuevo artículo" e "Importar Excel", que abren su ventana corrediza."""
     with st.container(key="art_encabezado"):
@@ -318,7 +319,8 @@ def render(db) -> None:
     con_inactivos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)
     pasillos = svc.pasillos_de_articulos(con_inactivos)
     todos = [v for v in con_inactivos if v.articulo.ArticuloEstado == "A"]
-    encabezado_articulos(pasillos)
+    with st.container(key="ht_frag_encabezado_art"):
+        encabezado_articulos(pasillos)
     mostrar_flash()
 
     st.session_state.setdefault("art_orden", ("nombre", False))
@@ -471,7 +473,6 @@ def tabla_articulos(articulos: list, orden: str, desc: bool, firma: tuple = ()) 
     fila (solo los artículos que manejan inventario); el resto, con "Editar", que abre su ventana corrediza.
     """
     pagina, paginas, inicio, fin = rango_pagina_articulos(len(articulos), firma + (orden, desc))
-    editar = None  # artículo cuyo "Editar" se pulsó: su ventana se abre al terminar la tabla
     anchos = [3.2, 1.4, 1.3, 1.7, 1.3, 1.7, 1.3]
     cambios: dict[int, dict] = {}  # ArticuloId -> campos editados en esta página
     nombres: dict[int, str] = {}
@@ -532,13 +533,10 @@ def tabla_articulos(articulos: list, orden: str, desc: bool, firma: tuple = ()) 
                 detalle.append(a.ArticuloPasillo)
             c[0].markdown(f"{alerta}**{escape(nombre)}**{marca}  \n<small>{escape(' · '.join(detalle))}</small>",
                           unsafe_allow_html=True)
-            with c[6], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
-                if st.button(":material/edit: Editar", key=f"acc_{k}",
-                             help="Editar, agregar a una lista de compras o eliminar"):
-                    editar = k
+            with c[6]:
+                boton_ventana(":material/edit: Editar", ventana_editar_articulo, k, key=f"acc_{k}", derecha=True,
+                              help="Editar, agregar a una lista de compras o eliminar")
     pie_tabla(cambios, nombres, pagina, paginas, inicio, fin, len(articulos))
-    if editar is not None:
-        ventana_editar_articulo(editar)
 
 
 def descartar_cambios() -> None:

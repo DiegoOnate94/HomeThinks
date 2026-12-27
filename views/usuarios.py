@@ -9,7 +9,7 @@ import reloj
 import services as svc
 import styles  # (Sistema de Diseño Paper Card; el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import ejecutar, flash, mostrar_flash, navegar, plural, usuario_id
+from views.common import boton_ventana, ejecutar, flash, mostrar_flash, navegar, plural, usuario_id
 from views.hogar import AYUDA_ROLES
 
 FILTROS = {
@@ -260,7 +260,8 @@ def _contenido_opciones(u: svc.UsuarioAdminVista) -> None:
         _opciones(u)
 
 
-def encabezado(db) -> None:
+@st.fragment
+def encabezado(familias: list[svc.FamiliaVista]) -> None:
     """Título a la izquierda y "Nuevo usuario" a la derecha, que abre su ventana corrediza."""
     with st.container(key="usr_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
@@ -270,7 +271,7 @@ def encabezado(db) -> None:
         nuevo = st.button(":material/person_add: Nuevo usuario", type="primary", key="usr_btn_nuevo",
                           help="Con contraseña temporal y, si quieres, en una familia tuya")
     if nuevo:
-        ventana_nuevo(svc.familias_para_nuevo_usuario(db, usuario_id()))  # ya las trajo el acceso: no consulta
+        ventana_nuevo(familias)
 
 
 def _filtrar(usuarios: list[svc.UsuarioAdminVista], texto: str, filtro: str) -> list[svc.UsuarioAdminVista]:
@@ -302,14 +303,14 @@ def render(db) -> None:
         styles.render_page_header("Administrador de Usuarios", "Contraseñas, roles y acceso de todos")
         st.error("Solo el administrador de la app puede ver esta sección.", icon=":material/error:")
         return
-    encabezado(db)
+    with st.container(key="ht_frag_encabezado_usr"):
+        encabezado(svc.familias_para_nuevo_usuario(db, usuario_id()))  # ya las trajo el acceso: no consulta
     mostrar_flash()
     usuarios = svc.listar_usuarios_admin(db, usuario_id())
     solicitudes = svc.listar_solicitudes_clave(db, usuario_id())
     _kpis(usuarios, len(solicitudes))
     _clave_generada()
     _solicitudes(solicitudes)
-    opciones = None
 
     with st.container(border=True):
         st.markdown("#### :material/manage_accounts: Usuarios")
@@ -332,10 +333,9 @@ def render(db) -> None:
             if u.usuario_id == usuario_id():
                 c[1].button("Mi Cuenta", key="usr_mi_cuenta", width="stretch", on_click=navegar,
                             args=("cuenta", "Mi Cuenta"), help="Tu contraseña y tu código se cambian en Mi Cuenta.")
-            elif c[1].button(":material/tune: Opciones", key=f"usr_opc_{u.usuario_id}", width="stretch",
-                             help=f"Opciones de {u.nombre}"):
-                opciones = u
+            else:
+                with c[1]:
+                    boton_ventana(":material/tune: Opciones", ventana_opciones, u, key=f"usr_opc_{u.usuario_id}",
+                                  width="stretch", help=f"Opciones de {u.nombre}")
         st.caption(f"{plural(len(lista), 'usuario')} · Las contraseñas temporales se cambian al entrar. "
                    "Nadie, ni el administrador, puede ver las contraseñas guardadas.")
-    if opciones is not None:
-        ventana_opciones(opciones)

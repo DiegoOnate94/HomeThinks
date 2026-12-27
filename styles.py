@@ -191,7 +191,7 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
   background-color: transparent;
   border: none !important;
   box-shadow: none;
-  padding: 0;
+  padding: 0 !important;  /* también donde una pantalla ajusta el de sus tarjetas en el móvil */
 }
 /* Una tarjeta dentro de otra no repite sombra */
 [data-testid="stExpander"] [data-testid="stForm"],

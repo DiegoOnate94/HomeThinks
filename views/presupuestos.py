@@ -6,8 +6,8 @@ import streamlit as st
 import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
-from views.common import (MESES, ajuste_inicio_mes, ejecutar, familia_id, icono_html, mostrar_flash, moneda, num,
-                          porcentaje, rango_periodo)
+from views.common import (MESES, ajuste_inicio_mes, boton_ventana, ejecutar, familia_id, icono_html, mostrar_flash,
+                          moneda, num, porcentaje, rango_periodo)
 from views.sesion import sesion_ventana
 
 UMBRAL_ALERTA = 85
@@ -91,8 +91,8 @@ def resumen(ejecucion) -> None:
             st.progress(min(pct / 100, 1.0), text=f"{porcentaje(pct)} del presupuesto total consumido")
 
 
-def fila_ejecucion(e, pasillos: list[str] = ()) -> bool:
-    """Dibuja el rubro; devuelve True si se pulsó "Editar" (la ventana se abre después de la lista)."""
+def fila_ejecucion(e, anio: int, mes: int, pasillos: list[str] = ()) -> None:
+    """Dibuja el rubro, con «Editar», que abre su ventana."""
     pct = float(e.porcentaje)
     if pct > 100:
         icono, estado = ":red[:material/error:]", f"Excedido en {moneda(-e.restante)}"
@@ -107,8 +107,10 @@ def fila_ejecucion(e, pasillos: list[str] = ()) -> bool:
                     + chip_pasillos(list(pasillos)), unsafe_allow_html=True)
         st.progress(min(pct / 100, 1.0),
                     text=f"{moneda(e.ejecutado)} de {moneda(e.presupuesto)} · {porcentaje(pct)} · {estado}")
-    return c[1].button(":material/edit: Editar", width="stretch", key=f"pre_edit_{e.presupuesto_id}",
-                       help=f"Editar o quitar el tope de {e.subcategoria_nombre}")
+    with c[1]:
+        boton_ventana(":material/edit: Editar", ventana_editar, e.presupuesto_id, e.subcategoria_nombre, anio, mes,
+                      width="stretch", key=f"pre_edit_{e.presupuesto_id}",
+                      help=f"Editar o quitar el tope de {e.subcategoria_nombre}")
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +166,7 @@ def _contenido_copiar(anio: int, mes: int) -> None:
         form_copiar(anio, mes)
 
 
+@st.fragment
 def encabezado(anio: int, mes: int) -> None:
     """Título a la izquierda y, a la derecha, "Definir presupuesto" y "Copiar" para el mes elegido."""
     with st.container(key="pre_encabezado"):
@@ -264,7 +267,9 @@ def form_copiar(anio: int, mes: int) -> None:
 
 
 def render(db) -> None:
-    encabezado(*preparar_periodo(db))
+    periodo = preparar_periodo(db)
+    with st.container(key="ht_frag_encabezado_pre"):
+        encabezado(*periodo)
     mostrar_flash()
     anio, mes = selector_periodo(db)
     ejecucion, fuera = svc.ejecucion_y_sin_presupuesto(db, familia_id(), anio, mes)
@@ -280,16 +285,12 @@ def render(db) -> None:
                 st.caption(f":green[:material/check_circle:] bajo {UMBRAL_ALERTA} % · :orange[:material/warning:] desde {UMBRAL_ALERTA} % · :red[:material/error:] más de 100 %. "
                            "Solo cuentan gastos activos; las transferencias no suman.")
                 etiqueta_actual = object()
-                editar = None
                 pasillos = svc.pasillos_por_subcategoria(svc.pasillos_con_subcategoria(db, familia_id()))
                 for e in ejecucion:  # ya viene ordenada por etiqueta
                     if e.etiqueta_nombre != etiqueta_actual:
                         etiqueta_actual = e.etiqueta_nombre
                         st.markdown(f"**:material/sell: {escape(etiqueta_actual or 'Sin etiqueta').upper()}**")
-                    if fila_ejecucion(e, pasillos.get(e.subcategoria_id, [])):
-                        editar = e
-                if editar is not None:
-                    ventana_editar(editar.presupuesto_id, editar.subcategoria_nombre, anio, mes)
+                    fila_ejecucion(e, anio, mes, pasillos.get(e.subcategoria_id, []))
         else:
             with st.container(border=True):
                 st.info(f"No hay presupuesto definido para {MESES[mes - 1]} {anio}. Usa «Definir presupuesto» o "

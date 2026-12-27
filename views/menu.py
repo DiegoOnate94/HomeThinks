@@ -9,7 +9,8 @@ import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import color_ui, ejecutar, familia_id, flash, icono_html, mostrar_flash, num, plural, usuario_id
+from views.common import (boton_ventana, color_ui, ejecutar, familia_id, flash, icono_html, mostrar_flash, num, plural,
+                          usuario_id)
 from views.sesion import sesion_ventana
 
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
@@ -413,8 +414,13 @@ def form_editar_comida(m, por_nombre: dict) -> None:
                      ok="Comida actualizada.")
 
 
-def encabezado_menu() -> tuple[bool, bool, bool]:
-    """Título a la izquierda y, a la derecha, "Asignar receta", "Copiar" y "Eliminar", que abren su ventana."""
+RANGO_VENTANAS = "menu_rango_ventanas"  # (desde, hasta) que se está viendo; falta si no se puede abrir una ventana
+
+
+@st.fragment
+def encabezado_menu() -> None:
+    """Título a la izquierda y, a la derecha, "Asignar receta", "Copiar" y "Eliminar", que abren su ventana para el
+    rango que se está viendo (RANGO_VENTANAS: se dibuja antes que el selector de fechas, así que lo lee al pulsar)."""
     with st.container(key="menu_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
@@ -426,7 +432,16 @@ def encabezado_menu() -> tuple[bool, bool, bool]:
                            help="Copiar las comidas de un rango de fechas a otro")
         eliminar = st.button(":material/delete: Eliminar", key="menu_btn_eliminar",
                              help="Eliminar las comidas de un rango de fechas")
-    return asignar, copiar, eliminar
+    rango = st.session_state.get(RANGO_VENTANAS)
+    if rango is None:  # rango incompleto o sin recetas: la página ya dice qué falta
+        return
+    if asignar:
+        st.session_state.pop(PENDIENTE_MENU, None)  # una confirmación que quedó sin responder
+        ventana_asignar(*rango)
+    elif copiar:
+        ventana_copiar(*rango)
+    elif eliminar:
+        ventana_eliminar(*rango)
 
 
 CLAVE_RANGO = "menu_rango_vista"
@@ -445,7 +460,9 @@ def mover_rango(dias: int | None) -> None:
 
 
 def render(db) -> None:
-    asignar, copiar, eliminar = encabezado_menu()
+    st.session_state.pop(RANGO_VENTANAS, None)
+    with st.container(key="ht_frag_encabezado_menu"):
+        encabezado_menu()
     mostrar_flash()
 
     hoy = reloj.hoy()
@@ -470,13 +487,7 @@ def render(db) -> None:
         st.info("Primero crea recetas en el :material/menu_book: Recetario.")
         return
 
-    if asignar:
-        st.session_state.pop(PENDIENTE_MENU, None)  # una confirmación que quedó sin responder
-        ventana_asignar(desde, hasta)
-    elif copiar:
-        ventana_copiar(desde, hasta)
-    elif eliminar:
-        ventana_eliminar(desde, hasta)
+    st.session_state[RANGO_VENTANAS] = (desde, hasta)
 
     pendientes = sum(1 for m in menu if not m.MenuDiaPreparado)
     st.caption(f"{plural(len(menu), 'comida planificada', 'comidas planificadas')} · {plural(pendientes, 'pendiente')} de preparar.")
@@ -500,18 +511,15 @@ def render(db) -> None:
             st.markdown(grilla_semana(desde, hasta, hoy, por_dia), unsafe_allow_html=True)
             st.caption("Abajo, cada día con sus acciones: marcar como preparada, editar o quitar.")
 
-    editar = None  # comida cuyo "Editar" se pulsó: su ventana se abre al terminar la lista
     dia = desde
     while dia <= hasta:
         with st.container(border=True):
-            editar = dia_menu(dia, hoy, por_dia.get(dia, [])) or editar
+            dia_menu(dia, hoy, por_dia.get(dia, []))
         dia += timedelta(days=1)
-    if editar is not None:
-        ventana_editar_comida(editar)
 
 
-def dia_menu(dia: date, hoy: date, comidas: list) -> int | None:
-    """Tarjeta de un día del planificador con sus comidas y acciones. Devuelve la comida a editar, si se pidió."""
+def dia_menu(dia: date, hoy: date, comidas: list) -> None:
+    """Tarjeta de un día del planificador con sus comidas y acciones."""
     with st.container(key=f"menu_dia_{dia.isoformat()}"):
         st.subheader((":material/today: " if dia == hoy else "") + fecha_larga(dia))
     if not comidas:
@@ -520,13 +528,11 @@ def dia_menu(dia: date, hoy: date, comidas: list) -> int | None:
         k = m.MenuDiaId
         # El contenedor con key reacomoda la fila en móvil: acciones en una sola línea (ver styles.py).
         with st.container(key=f"menu_row_{k}"):
-            if fila_comida(m, k):
-                return k
-    return None
+            fila_comida(m, k)
 
 
-def fila_comida(m, k: int) -> bool:
-    """Una comida del día: tarjeta, Preparada/Desmarcar, Editar y Quitar. Devuelve True si se pulsó Editar."""
+def fila_comida(m, k: int) -> None:
+    """Una comida del día: tarjeta, Preparada/Desmarcar, Editar (abre su ventana) y Quitar."""
     c = st.columns([5, 2, 1.5, 1.5], vertical_alignment="center")
     c[0].markdown(tarjeta_comida(m), unsafe_allow_html=True)
     if not m.MenuDiaPreparado:
@@ -542,14 +548,13 @@ def fila_comida(m, k: int) -> bool:
             st.caption("Se repone al stock lo que se descontó al prepararla.")
             if st.button("Desmarcar y reponer stock", key=f"unprep_{k}", type="primary"):
                 desmarcar_comida(k, m.receta.RecetaNombre)
-    # Editar abre la ventana corrediza (render la abre al terminar la lista).
-    editar = c[2].button(":material/edit: Editar", key=f"edit_menu_{k}", width="stretch",
-                         help="Ya preparada: desmárcala para editarla" if m.MenuDiaPreparado
-                         else f"Editar {m.receta.RecetaNombre}", disabled=bool(m.MenuDiaPreparado))
+    with c[2]:
+        boton_ventana(":material/edit: Editar", ventana_editar_comida, k, key=f"edit_menu_{k}", width="stretch",
+                      help="Ya preparada: desmárcala para editarla" if m.MenuDiaPreparado
+                      else f"Editar {m.receta.RecetaNombre}", disabled=bool(m.MenuDiaPreparado))
     with c[3].popover(":material/delete: Quitar", width="stretch", help=f"Quitar {m.receta.RecetaNombre} del menú"):
         st.write(f"¿Quitar **{m.receta.RecetaNombre}** del menú?")
         if m.MenuDiaPreparado:
             st.caption("Ya fue preparada: el stock descontado no se repone.")
         if st.button(":material/delete: Quitar", key=f"del_menu_{k}", type="primary"):
             ejecutar(svc.eliminar_menu_dia, familia_id(), k, ok="Comida quitada del menú.")
-    return editar

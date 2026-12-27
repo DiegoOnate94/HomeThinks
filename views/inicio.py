@@ -456,6 +456,31 @@ def _grilla_menu(db, hoy: date, lectura: bool) -> None:
                         elegida.MenuComensales, bool(elegida.MenuDiaPreparado), lectura)
 
 
+@st.fragment
+def _dias_mes(hoy: date, marcas: dict[date, tuple[str, str]], lectura: bool) -> None:
+    """Mes en curso, un botón por día. Es un fragmento: al pulsar un día se abre su ventana sin recargar el Dashboard.
+    `marcas`: {día con notas: (sufijo de su clave, títulos de sus notas)}."""
+    elegido = None
+    # ini_cal_grid: 7 columnas también en el teléfono; hoy resaltado y un punto en los días con notas
+    # (sufijos _hoy, _ev = con evento, _no = solo notas; ver styles.py).
+    with st.container(key="ini_cal_grid"):
+        cab = st.columns(7)
+        for col, nombre in zip(cab, DIAS):
+            col.markdown(f"<div class='ht-cal-cab'>{nombre[:2]}</div>", unsafe_allow_html=True)
+        for semana in calendar.Calendar(firstweekday=0).monthdatescalendar(hoy.year, hoy.month):
+            cols = st.columns(7)
+            for col, d in zip(cols, semana):
+                if d.month != hoy.month:
+                    continue
+                marca, ayuda = marcas.get(d, ("", None))
+                with col.container(key=f"ini_cd_{d.isoformat()}{marca}{'_hoy' if d == hoy else ''}"):
+                    if st.button(str(d.day), key=f"ini_cb_{d.isoformat()}", type="tertiary", width="stretch",
+                                 help=ayuda):
+                        elegido = d
+    if elegido is not None:
+        _ventana_dia(elegido, lectura)
+
+
 def _calendario(db, hoy: date, lectura: bool) -> None:
     """Mes en curso: cada día es un botón que abre sus notas y eventos; debajo, lo próximo."""
     mes = hoy.replace(day=1)
@@ -466,27 +491,12 @@ def _calendario(db, hoy: date, lectura: bool) -> None:
                                         max(ultimo, hoy + timedelta(days=svc.DIAS_PROXIMOS_CALENDARIO)))
     for n in notas_todas:
         dias_con.setdefault(n.CalendarioNotaFecha, []).append(n)
-    elegido = None
+    marcas = {d: ("_ev" if any(n.CalendarioNotaTipo == "E" for n in notas) else "_no",
+                  ", ".join(n.CalendarioNotaTitulo for n in notas)) for d, notas in dias_con.items()}
     with st.container(border=True):
         _titulo(f"{MESES[mes.month - 1]} {mes.year}")
-        # ini_cal_grid: 7 columnas también en el teléfono; hoy resaltado y un punto en los días con notas
-        # (sufijos _hoy, _ev = con evento, _no = solo notas; ver styles.py).
-        with st.container(key="ini_cal_grid"):
-            cab = st.columns(7)
-            for col, nombre in zip(cab, DIAS):
-                col.markdown(f"<div class='ht-cal-cab'>{nombre[:2]}</div>", unsafe_allow_html=True)
-            for semana in calendar.Calendar(firstweekday=0).monthdatescalendar(mes.year, mes.month):
-                cols = st.columns(7)
-                for col, d in zip(cols, semana):
-                    if d.month != mes.month:
-                        continue
-                    notas = dias_con.get(d, [])
-                    marca = ("_ev" if any(n.CalendarioNotaTipo == "E" for n in notas) else "_no") if notas else ""
-                    with col.container(key=f"ini_cd_{d.isoformat()}{marca}{'_hoy' if d == hoy else ''}"):
-                        ayuda = ", ".join(n.CalendarioNotaTitulo for n in notas) or None
-                        if st.button(str(d.day), key=f"ini_cb_{d.isoformat()}", type="tertiary", width="stretch",
-                                     help=ayuda):
-                            elegido = d
+        with st.container(key="ht_frag_ini_calendario"):
+            _dias_mes(hoy, marcas, lectura)
         st.markdown(f"<div class='ht-leyenda'><span><i class='{CLASE_TIPO['E']}'></i>Evento</span>"
                     f"<span><i class='{CLASE_TIPO['N']}'></i>Nota</span></div>", unsafe_allow_html=True)
         proximas = svc.proximas_notas_calendario(notas_todas, hoy)
@@ -498,8 +508,6 @@ def _calendario(db, hoy: date, lectura: bool) -> None:
                 st.caption(f"… y {len(proximas) - 3} más.")
         st.button(":material/event_note: Abrir calendario", key="ini_ir_calendario", width="stretch",
                   on_click=_ir_calendario, args=(hoy,))
-    if elegido is not None:
-        _ventana_dia(elegido, lectura)
 
 
 # ---------------------------------------------------------------------------

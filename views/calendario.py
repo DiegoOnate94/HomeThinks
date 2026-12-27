@@ -237,8 +237,9 @@ def _contenido_editar(n) -> None:
                          ok=f"'{datos['titulo'].strip()}' actualizado.")
 
 
-def _acciones_nota(n) -> bool:
-    """Botones de la nota; devuelve True si se pulsó Editar (su ventana se abre después de la lista)."""
+@st.fragment
+def _acciones_nota(n) -> None:
+    """Botones de la nota. Es un fragmento: «Editar» abre su ventana sin recargar la página."""
     nid = n.CalendarioNotaId
     with st.container(key=f"cal_acc_{nid}", horizontal=True, horizontal_alignment="right"):
         editar = st.button(":material/edit: Editar", key=f"cal_btn_editar_{nid}")
@@ -247,28 +248,28 @@ def _acciones_nota(n) -> bool:
             if st.button(":material/delete: Sí, eliminar", type="primary", key=f"cal_del_{nid}", width="stretch"):
                 ejecutar(svc.eliminar_nota_calendario, familia_id(), nid,
                          ok=f"'{n.CalendarioNotaTitulo}' eliminado del calendario.")
-    return editar
+    if editar:
+        ventana_editar(n)
 
 
 def _panel_dia(dia: date, hoy: date, notas: list, lectura: bool) -> None:
-    editar = None
     with st.container(border=True):
         st.markdown(f"#### {':material/today: ' if dia == hoy else ''}{fecha_larga(dia)}")
         if not notas:
             st.markdown("<div class='ht-empty'>No hay notas ni eventos este día.</div>", unsafe_allow_html=True)
         for n in notas:
             st.markdown(fila_nota_html(n), unsafe_allow_html=True)
-            if not lectura and _acciones_nota(n):
-                editar = n
+            if not lectura:
+                with st.container(key=f"ht_frag_cal_{n.CalendarioNotaId}"):
+                    _acciones_nota(n)
         if not notas and not lectura:
             st.caption("Para anotar algo en este día, usa «Nueva nota o evento», arriba.")
 
     if lectura:
         st.caption("Tu rol en esta familia es de solo lectura: puedes consultar el calendario, sin agregar notas.")
-    if editar is not None:
-        ventana_editar(editar)
 
 
+@st.fragment
 def encabezado(dia: date, lectura: bool) -> None:
     """Título a la izquierda y "Nueva nota o evento" a la derecha, que abre su ventana corrediza."""
     with st.container(key="cal_encabezado"):
@@ -292,7 +293,8 @@ def render(db) -> None:
     dia: date = st.session_state.setdefault(K_DIA, hoy)
     mes: date = st.session_state.setdefault(K_MES, _mes_de(dia))
     lectura = solo_lectura(db)
-    encabezado(dia, lectura)
+    with st.container(key="ht_frag_encabezado_cal"):
+        encabezado(dia, lectura)
     mostrar_flash()
     if st.session_state.pop(ABRIR_NUEVA, False) and not lectura:
         ventana_nueva(dia)
