@@ -9383,15 +9383,18 @@ def registrar_ocurrencia_recurrente(db: Session, familia_id: int, recurrente_id:
     - `fecha_ocurrencia` (opcional) debe ser la próxima pendiente: las ocurrencias van en orden.
     - `monto` permite el valor real si varía (p. ej. servicios públicos); por defecto el del recurrente.
     - `fecha_registro` es la fecha del movimiento (por defecto la de la ocurrencia) y `cuenta_id` permite
-      pagarlo desde otra cuenta esta vez.
+      pagarlo desde otra cuenta esta vez. Si esa cuenta es en otra moneda, `monto` es obligatorio y va en ella.
     - Un Gasto en una tarjeta de crédito queda además como compra en Tarjetas, con las opciones de `tarjeta`:
       `{"cuotas": int, "tasa": % M.V., "etiquetas": [(nombre, monto)]}` (por defecto 1 cuota sin interés).
     """
     rec = _get_recurrente(db, familia_id, recurrente_id)
     proxima = _validar_proxima(rec, fecha_ocurrencia)
-    importe = rec.MovimientoRecurrenteMonto if monto in (None, "") else monto
     descripcion = rec.MovimientoRecurrenteDescripcion
     cuenta = _get_cuenta(db, familia_id, cuenta_id or rec.CuentaId, solo_activa=True)
+    if monto in (None, "") and cuenta.MonedaId != rec.cuenta.MonedaId:
+        raise ServiceError(f"'{descripcion}' es en {codigo_moneda(rec.cuenta)} y '{cuenta.CuentaNombre}' en "
+                           f"{codigo_moneda(cuenta)}: indica el monto en la moneda de la cuenta.")
+    importe = rec.MovimientoRecurrenteMonto if monto in (None, "") else monto
     es_compra = cuenta.CuentaTipo == "TCR" and rec.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID
     if es_compra:
         opciones = tarjeta or {}

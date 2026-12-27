@@ -60,8 +60,8 @@ def seccion_metricas(cdts: list) -> None:
                 st.caption(f":material/currency_exchange: {r.moneda.MonedaCodigo if r.moneda else 'COP'}")
             with st.container(key=f"cdt_resumen_{i}"):
                 c = st.columns(3)
-            c[0].metric("Capital invertido", _m(r.invertido, r.moneda))
-            c[1].metric("Intereses por cobrar", _m(r.intereses_por_cobrar, r.moneda),
+            c[0].metric("Capital invertido", svc.fmt_monto(r.invertido, r.moneda))
+            c[1].metric("Intereses por cobrar", svc.fmt_monto(r.intereses_por_cobrar, r.moneda),
                         help="Intereses netos (después de retención) que faltan por recibir de los CDT activos.")
             if r.proximo_pago:
                 c[2].metric("Próximo pago", r.proximo_pago.strftime("%d/%m/%Y"),

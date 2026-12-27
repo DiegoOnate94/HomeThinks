@@ -153,12 +153,12 @@ def seccion_metricas(tipo: str, prestamos: list, t: dict) -> None:
                 st.caption(f":material/currency_exchange: {r.moneda.MonedaCodigo if r.moneda else 'COP'}")
             with st.container(key=f"prs_resumen_{tipo}_{i}"):
                 c = st.columns(3)
-            c[0].metric(t["pendiente"], _m(r.por_cobrar, r.moneda),
+            c[0].metric(t["pendiente"], svc.fmt_monto(r.por_cobrar, r.moneda),
                         delta=f"{plural(r.activos, 'préstamo activo', 'préstamos activos')}" + (f" · {plural(r.vencidos, 'vencido')}" if r.vencidos
                                                                       else ""),
                         delta_color="inverse" if r.vencidos else "off",
                         help="Saldo pendiente de los préstamos activos.")
-            c[1].metric(t["pagado"], _m(r.recuperado, r.moneda),
+            c[1].metric(t["pagado"], svc.fmt_monto(r.recuperado, r.moneda),
                         delta=f"+ {_m(r.intereses, r.moneda)} en intereses" if r.intereses > 0 else None,
                         delta_color="off", help="Capital ya pagado de los préstamos activos.")
             if r.proximo_vence:

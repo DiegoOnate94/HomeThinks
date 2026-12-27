@@ -10,7 +10,8 @@ import styles
 from database import SessionLocal
 from views.common import (boton_ventana, ejecutar, familia_id, firma_filas, flash, mostrar_flash, num, plural,
                           usuario_id)
-from views.finanzas import editor_reparto, etiqueta_cuenta, input_monto, input_tasa, monto_cuenta
+from views.finanzas import (editor_reparto, es_moneda_base, etiqueta_cuenta, input_monto, input_tasa,
+                            monto_cuenta)
 from views.sesion import sesion_ventana
 
 NONCE = "rec_form_nonce"
@@ -52,12 +53,11 @@ def seccion_metricas(recurrentes: list, pendientes: list) -> None:
         for i, r in enumerate(resumenes):
             if len(resumenes) > 1:
                 st.caption(f":material/currency_exchange: {r.moneda.MonedaCodigo if r.moneda else 'COP'}")
-            ref = _CuentaMoneda(r.moneda)
             c = st.columns(3)
-            c[0].metric("Ingresos fijos / mes", monto_cuenta(r.ingresos_mes, ref),
+            c[0].metric("Ingresos fijos / mes", svc.fmt_monto(r.ingresos_mes, r.moneda),
                         help="Estimado: cada recurrente activo llevado a su equivalente mensual.")
-            c[1].metric("Gastos fijos / mes", monto_cuenta(r.gastos_mes, ref),
-                        delta=f"Balance {monto_cuenta(r.ingresos_mes - r.gastos_mes, ref)}", delta_color="off")
+            c[1].metric("Gastos fijos / mes", svc.fmt_monto(r.gastos_mes, r.moneda),
+                        delta=f"Balance {svc.fmt_monto(r.ingresos_mes - r.gastos_mes, r.moneda)}", delta_color="off")
             if i == 0:
                 c[2].metric("Pendientes por registrar", len(pendientes),
                             help="Ocurrencias cuya fecha ya llegó y aún no se registran como movimiento.")
@@ -91,10 +91,15 @@ def form_registrar(o, cuentas: list, etiquetas: list[str]) -> None:
     ids = list(por_id)
     cuenta_id = st.selectbox("Cuenta", ids, index=ids.index(rec.CuentaId) if rec.CuentaId in ids else 0,
                              format_func=lambda i: etiqueta_cuenta(por_id[i]), key=f"{k}_cta")
+    # El monto del recurrente solo sirve de propuesta en su moneda: $ 50.000 no son US$ 50.000.
+    misma_moneda = por_id[cuenta_id].MonedaId == rec.cuenta.MonedaId
+    if not misma_moneda:
+        st.caption(f":material/currency_exchange: El recurrente es de {_monto(rec)} y esta cuenta es en "
+                   f"{svc.codigo_moneda(por_id[cuenta_id])}: escribe el monto en la moneda de la cuenta.")
     with st.container(key=f"{k}_par2_monto"):
         c = st.columns(2)
     monto = input_monto(c[0], "Monto real", por_id[cuenta_id], f"{k}_monto_{cuenta_id}",
-                        value=num(rec.MovimientoRecurrenteMonto),
+                        value=num(rec.MovimientoRecurrenteMonto) if misma_moneda else 0.0,
                         help="Ajústalo si este periodo el valor fue distinto (p. ej. servicios públicos).")
     fecha = c[1].date_input("Fecha", value=o.fecha, format="DD/MM/YYYY", key=f"{k}_fecha")
     tarjeta, valido = None, True
@@ -210,10 +215,16 @@ def campos_recurrente(db, cuentas: list, k: str, rec=None) -> dict:
                             else 0,
                             format_func=lambda i: "Ninguna" if i is None else por_sub[i].SubCategoriaNombre)
     frecs = list(svc.FRECUENCIAS_RECURRENTE)
+    misma_moneda = rec is not None and por_cta[cuenta_id].MonedaId == rec.cuenta.MonedaId
     with st.container(key=f"{k}_par2_monto"):
         c = st.columns(2)
     monto = input_monto(c[0], "Monto", por_cta[cuenta_id], f"{k}_monto_{por_cta[cuenta_id].MonedaId}",
-                        value=num(rec.MovimientoRecurrenteMonto) if rec else 0.0)
+                        value=num(rec.MovimientoRecurrenteMonto) if misma_moneda else 0.0)
+    if rec and not misma_moneda:
+        st.caption(f":material/currency_exchange: Antes era de {_monto(rec)}: escribe el monto en la moneda de la "
+                   "cuenta nueva.")
+    if not es_moneda_base(por_cta[cuenta_id]):
+        st.caption(":material/currency_exchange: En otra moneda no suma en los totales del mes ni en el presupuesto.")
     frecuencia = c[1].selectbox("Frecuencia", frecs, key=f"{k}_frec",
                                 index=frecs.index(rec.MovimientoRecurrenteFrecuencia) if rec else frecs.index("M"),
                                 format_func=lambda f: svc.FRECUENCIAS_RECURRENTE[f][0])
