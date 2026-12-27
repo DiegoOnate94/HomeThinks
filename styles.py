@@ -1757,7 +1757,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 }
 /* Planificador, Artículos y Listas de Compras en el teléfono: sus botones no caben en una línea; el principal
    ocupa la primera y los otros dos se reparten la segunda (sin dejar uno solo colgando). Listas de Compras
-   tiene cuatro: "Supermercados" va en una tercera línea, para que ningún texto se corte. En Presupuestos
+   tiene cuatro: van de a dos por línea, para dejar cerca los artículos de la lista. En Presupuestos
    los dos tampoco caben juntos: cada uno ocupa su línea a todo el ancho. */
 @media (max-width: 640px) {
   :is(.st-key-menu_encabezado, .st-key-lc_encabezado, .st-key-pre_encabezado, .st-key-hog_encabezado, .st-key-art_encabezado) > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
@@ -1774,11 +1774,8 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo)) button {
     width: 100% !important;
   }
-  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) > [data-testid="stElementContainer"]:is(.st-key-lc_btn_marcar, .st-key-lc_btn_agregar) {
+  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) > [data-testid="stElementContainer"]:is(.st-key-lc_btn_generar, .st-key-lc_btn_marcar, .st-key-lc_btn_agregar, .st-key-lc_btn_supermercados) {
     flex: 1 1 calc(50% - 1rem) !important;
-  }
-  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) > [data-testid="stElementContainer"].st-key-lc_btn_supermercados {
-    flex: 1 1 100% !important;
   }
   [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) button {
     padding-inline: 0.5rem !important;

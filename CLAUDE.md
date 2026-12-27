@@ -106,6 +106,8 @@
 
 - **Quitar un artículo (✕):** no pide confirmación; en su lugar queda una fila con «Deshacer» (`fila_quitado()`, solo el último quitado de cada lista, en `lc_quitado_item_<lista>`). `svc.quitar_item_lista()` devuelve un `ItemQuitado` y `svc.restaurar_item_lista()` lo recrea igual, con su marca.
 
+- **Lo primero, los artículos:** en el teléfono el primer pasillo debe verse sin desplazarse. Lo que se usa de vez en cuando (ordenar por pasillo, copiar como texto, recalcular) va en «Opciones» (`opciones_lista()`), en la misma línea que «Abrir todos» (`lc_barra_<lista>`; con un texto más largo no caben juntos). «Agregar marcados» sale solo si hay marcados, y el panel «Marcados para comprar» empieza plegado si hay una lista pendiente. No agregar encima de los artículos nada que no haga falta siempre.
+
 ## Pasillos plegados en las listas
 
 - Con «Ordenar por pasillo», las listas pendientes y compradas muestran cada pasillo plegado (`pasillos_plegables()` en `views/compras.py`): solo se dibujan los artículos de los abiertos (`lc_abiertos_<lista>` en la sesión), y «Abrir todos» / «Plegar todos» cambia todos. El título es un botón (`lc_pas_*`) y no un `st.expander`, que se recrea al cambiar su texto («3 marcados») y perdería el foco del campo en uso. Los totales y el cierre cuentan también lo marcado en pasillos plegados.

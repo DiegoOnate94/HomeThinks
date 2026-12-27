@@ -62,12 +62,12 @@ def compartir_lista(lista, agrupar: bool) -> None:
         st.code(svc.lista_como_texto(lista, agrupar, solo_pendientes=solo), language=None, wrap_lines=True)
 
 
-def panel_marcados(marcados: list) -> None:
+def panel_marcados(marcados: list, plegado: bool) -> None:
     """Artículos marcados para comprar: entran en la próxima lista que se genere. Se marcan con el botón
-    "Marcar artículos" del encabezado."""
+    "Marcar artículos" del encabezado. `plegado`: si hay una lista pendiente, para no alejar sus artículos."""
     if not marcados:
         return
-    with st.expander(f":material/shopping_cart: Marcados para comprar ({len(marcados)})", expanded=True):
+    with st.expander(f":material/shopping_cart: Marcados para comprar ({len(marcados)})", expanded=not plegado):
         st.caption("Se incluyen al generar la lista (aunque no estén en el menú ni bajo el mínimo) y la marca se "
                    "quita. También puedes pasarlos a una lista pendiente con 'Agregar marcados'.")
         for a in marcados:
@@ -177,15 +177,19 @@ def fila_marcar(a, bloqueada: bool = False) -> None:
                           on_change=cambiar_cantidad_marca, args=(k,), disabled=bloqueada)
 
 
-def acciones_lista_pendiente(lista, marcados: list) -> None:
-    """Agregar los marcados a esta lista y recalcularla con el stock y el menú actuales."""
-    lid = lista.ListaCompraId
-    c = st.columns(2)
-    if c[0].button(f":material/add: Agregar marcados ({len(marcados)})", key=f"lc_add_marc_{lid}", disabled=not marcados,
-                   width="stretch", help="Agrega a esta lista los artículos marcados para comprar."):
-        ejecutar(svc.agregar_marcados_a_lista, familia_id(), lid, usuario_id=usuario_id(),
+def boton_agregar_marcados(lista, marcados: list) -> None:
+    """Pasa a esta lista los artículos marcados para comprar. Sin marcados no se dibuja."""
+    if marcados and st.button(f":material/add: Agregar marcados ({len(marcados)})", width="stretch",
+                              key=f"lc_add_marc_{lista.ListaCompraId}",
+                              help="Agrega a esta lista los artículos marcados para comprar."):
+        ejecutar(svc.agregar_marcados_a_lista, familia_id(), lista.ListaCompraId, usuario_id=usuario_id(),
                  ok=f"{plural(len(marcados), 'artículo marcado agregado', 'artículos marcados agregados')} a la lista.")
-    with c[1].popover(":material/refresh: Recalcular lista", width="stretch"):
+
+
+def recalcular_lista(lista) -> None:
+    """Recalcula la lista con el stock y el menú actuales."""
+    lid = lista.ListaCompraId
+    with st.expander(":material/refresh: Recalcular lista"):
         st.caption("Vuelve a calcular con el stock y el menú actuales: ajusta las cantidades calculadas, quita "
                    "lo que el stock ya cubre, agrega lo que ahora falta y conserva lo agregado a mano (avisa si "
                    "el stock ya lo cubre).")
@@ -210,6 +214,16 @@ def acciones_lista_pendiente(lista, marcados: list) -> None:
                           + "\n".join(f"- {a}" for a in res.avisos))
             flash(texto, "warning" if res.avisos else "success")
             st.rerun()
+
+
+def opciones_lista(lista, barra) -> bool:
+    """«Opciones» de la lista pendiente: orden, copiar como texto y recalcular, que se usan de vez en cuando y en el
+    teléfono dejaban el primer artículo a más de una pantalla. Devuelve si se ordena por pasillo."""
+    with barra.popover(":material/tune: Opciones"):
+        agrupar = toggle_agrupar(lista.ListaCompraId)
+        compartir_lista(lista, agrupar)
+        recalcular_lista(lista)
+    return agrupar
 
 
 def detalle_recetas(articulo, usos: list, con_rango: bool) -> None:
@@ -278,12 +292,12 @@ def _plegar_todos(clave: str, abiertos: set) -> None:
     st.session_state[clave] = abiertos
 
 
-def pasillos_plegables(contenedor, lista_id: int, grupos: dict[str, list], detalle):
+def pasillos_plegables(contenedor, lista_id: int, grupos: dict[str, list], detalle, barra=None):
     """Recorre los grupos de `agrupar_por_pasillo` dibujando el título de cada pasillo, y entrega (pasillo, ítems,
     abierto): quien llama dibuja los artículos solo si está abierto. Empiezan plegados, y lo que no se dibuja no se
     envía al navegador. `detalle(dets)` = texto junto al nombre. Va dentro de un st.fragment. El título es un botón y no
     un st.expander: con `on_change`, un expander se recrea (y se pierde el foco del campo en uso) cuando cambia su
-    texto. Sin agrupar (clave "") no hay título."""
+    texto. Sin agrupar (clave "") no hay título. `barra`: dónde va «Abrir todos» (por defecto, sobre los pasillos)."""
     clave = f"lc_abiertos_{lista_id}"
     if "" in grupos:
         yield "", grupos[""], True
@@ -291,9 +305,9 @@ def pasillos_plegables(contenedor, lista_id: int, grupos: dict[str, list], detal
     abiertos = st.session_state.setdefault(clave, set())
     if len(grupos) > 1:
         todos = abiertos >= set(grupos)
-        contenedor.button(":material/unfold_less: Plegar todos" if todos else ":material/unfold_more: Abrir todos",
-                          key=f"lc_todos_pas_{lista_id}", type="tertiary", on_click=_plegar_todos,
-                          args=(clave, set() if todos else set(grupos)))
+        (barra or contenedor).button(":material/unfold_less: Plegar todos" if todos else ":material/unfold_more: Abrir todos",
+                                     key=f"lc_todos_pas_{lista_id}", type="tertiary", on_click=_plegar_todos,
+                                     args=(clave, set() if todos else set(grupos)))
     for pasillo, dets in grupos.items():
         abierto = pasillo in abiertos
         contenedor.button(f":material/{'expand_more' if abierto else 'chevron_right'}: **{escape(pasillo)}** · "
@@ -675,11 +689,13 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     items: list[dict] = []
     estimado = Decimal(0)
     pagado_items = Decimal(0)
-    agrupar = toggle_agrupar(lid)
-    compartir_lista(lista, agrupar)
-    st.caption("Marca lo que compraste y escribe el **total pagado** por cada artículo: se calcula el "
-               "precio por unidad y se compara con el precio de referencia y con tu última compra "
-               "(▲ rojo = subió, ▼ verde = bajó).")
+    st.caption("Marca lo que compraste y escribe el **total pagado**.",
+               help="Con el total se calcula el precio por unidad y se compara con el precio de referencia y con tu "
+                    "última compra (▲ rojo = subió, ▼ verde = bajó).")
+    # Una sola línea sobre los artículos: opciones a la izquierda y «Abrir todos» a la derecha.
+    barra = st.container(key=f"lc_barra_{lid}", horizontal=True, horizontal_alignment="distribute",
+                         vertical_alignment="center")
+    agrupar = opciones_lista(lista, barra)
     activos = {x.SupermercadoId: x for x in supers if x.SupermercadoEstado == "A"}
     sup_key = f"lc_super_{lid}"
     # El selector va al cierre (abajo); las filas comparan con lo elegido en la ejecución anterior.
@@ -703,7 +719,8 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
         total = plural(len(dets), "artículo")
         return f"{total} · {plural(n, 'marcado')}" if n else total
 
-    for pasillo, dets, abierto in pasillos_plegables(tabla, lid, agrupar_por_pasillo(lista.detalles, agrupar), cuantos):
+    for pasillo, dets, abierto in pasillos_plegables(tabla, lid, agrupar_por_pasillo(lista.detalles, agrupar), cuantos,
+                                                     barra):
         if abierto:
             tabla.markdown(CABECERA_TABLA, unsafe_allow_html=True)
         # «Deshacer» va en el lugar del artículo quitado: junto al que le seguía en su pasillo.
@@ -1222,7 +1239,7 @@ def render(db) -> None:
 
     marcados = svc.listar_por_comprar(db, familia_id(), activos=articulos)
     listas = svc.listar_listas_compra(db, familia_id())
-    panel_marcados(marcados)
+    panel_marcados(marcados, plegado=any(l.ListaEstado == "P" for l in listas))
     descartar_marcas(listas)
 
     if not listas:
@@ -1240,12 +1257,13 @@ def render(db) -> None:
         sel = selector_id("Lista", list(por_id), lambda i: etiqueta_lista(por_id[i]), "lc_lista",
                           ir_a_nuevas=True)
         lista = por_id[sel]
-        rango_txt = ""
+        # Corto, para que en el teléfono quepa en una línea.
         if lista.ListaCompraFechaDesde and lista.ListaCompraFechaHasta:
-            rango_txt = (f" · menú del {lista.ListaCompraFechaDesde.strftime('%d/%m/%Y')} "
-                         f"al {lista.ListaCompraFechaHasta.strftime('%d/%m/%Y')}")
-        st.caption(f"Creada el {lista.ListaCompraFecha.strftime('%d/%m/%Y')}{rango_txt} · "
-                   f"estimado {moneda(lista.ListaCompraTotal)}")
+            datos = (f"Menú del {lista.ListaCompraFechaDesde.strftime('%d/%m')} "
+                     f"al {lista.ListaCompraFechaHasta.strftime('%d/%m/%Y')}")
+        else:
+            datos = f"Creada el {lista.ListaCompraFecha.strftime('%d/%m/%Y')}"
+        st.caption(datos + (f" · estimado {moneda(lista.ListaCompraTotal)}" if lista.ListaCompraTotal else ""))
 
         art_ids = [d.ArticuloId for d in lista.detalles]
         recetas = svc.recetas_por_articulo_lista(db, familia_id(), lista)
@@ -1254,7 +1272,7 @@ def render(db) -> None:
         precios_sup = svc.precios_por_supermercado(listas, art_ids)
         if lista.ListaEstado == "P":
             cargar_marcas(lista)
-            acciones_lista_pendiente(lista, marcados)
+            boton_agregar_marcados(lista, marcados)
             ultimos, pago = svc.ultimos_precios_pagados(listas, art_ids), datos_pago(db)
             with st.container(key="lc_pendiente"):  # styles.py: sin tarjeta propia dentro de esta
                 detalle_lista_pendiente(lista, ultimos, pago, recetas, supers, precios_sup, solo_lectura(db))
