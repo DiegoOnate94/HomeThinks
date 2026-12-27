@@ -117,13 +117,14 @@ def etiqueta_subcategoria(s) -> str:
     return f"{s.categoria.CategoriaNombre} › {s.SubCategoriaNombre}"
 
 
-def ejecutar_baja(fn, *args, nombre: str) -> None:
-    """Elimina o inactiva (si tiene histórico) y avisa cuál de las dos ocurrió."""
+def ejecutar_baja(fn, *args, nombre: str, aviso=None) -> None:
+    """Elimina o inactiva (si tiene histórico) y avisa cuál de las dos ocurrió. `aviso`: el `st.empty()` con la
+    nota de encima del botón, que el error reemplaza; si el botón es lo último de una ventana, debajo no se vería."""
     with SessionLocal() as db:
         try:
             eliminada = fn(db, *args)
         except svc.ServiceError as e:
-            st.error(str(e))
+            (aviso or st).error(str(e))
             return
     flash(f"'{nombre}' eliminada." if eliminada else
           f"'{nombre}' tiene movimientos asociados: se inactivó para conservar el histórico.")
@@ -393,9 +394,10 @@ def opciones_cuenta(db, c, cuentas: list, titulares: dict, compartida: list, mon
     if not compartida:
         form_moneda_cuenta(c, list(monedas))
     st.divider()
-    st.caption("Si la cuenta tiene movimientos se inactiva en lugar de eliminarse.")
+    aviso = st.empty()
+    aviso.caption("Si la cuenta tiene movimientos se inactiva en lugar de eliminarse.")
     if st.button(":material/delete: Eliminar cuenta", key=f"fin_del_cta_{c.CuentaId}", width="stretch"):
-        ejecutar_baja(svc.eliminar_cuenta, familia_id(), c.CuentaId, nombre=c.CuentaNombre)
+        ejecutar_baja(svc.eliminar_cuenta, familia_id(), c.CuentaId, nombre=c.CuentaNombre, aviso=aviso)
 
 
 def lista_bolsillos(padre, bolsillos) -> None:
@@ -456,10 +458,11 @@ def opciones_bolsillo(padre, b) -> None:
     if st.button(":material/north_east: Convertir en cuenta independiente", key=f"fin_sacar_bol_{b.CuentaId}"):
         ejecutar(svc.mover_cuenta, familia_id(), b.CuentaId, None,
                  ok=f"'{b.CuentaNombre}' es ahora una cuenta independiente.")
-    st.caption("Si el bolsillo tiene movimientos se inactiva en lugar de eliminarse. Antes devuelve su "
-               "saldo a la cuenta con **Mover dinero**.")
+    aviso = st.empty()
+    aviso.caption("Si el bolsillo tiene movimientos se inactiva en lugar de eliminarse. Antes devuelve su "
+                  "saldo a la cuenta con **Mover dinero**.")
     if st.button(":material/delete: Eliminar bolsillo", key=f"fin_del_bol_{b.CuentaId}"):
-        ejecutar_baja(svc.eliminar_cuenta, familia_id(), b.CuentaId, nombre=b.CuentaNombre)
+        ejecutar_baja(svc.eliminar_cuenta, familia_id(), b.CuentaId, nombre=b.CuentaNombre, aviso=aviso)
 
 
 def form_mover_dinero_bolsillo(padre, bolsillo) -> None:
