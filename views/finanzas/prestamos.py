@@ -15,7 +15,7 @@ import styles
 from database import SessionLocal
 from views.common import (boton_ventana, ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje,
                           usuario_id)
-from views.finanzas import input_monto
+from views.finanzas import formato_campo, input_monto
 from views.sesion import sesion_ventana
 
 SIN_CUENTA = 0
@@ -99,16 +99,22 @@ def _cuando(fecha: date) -> str:
     return f"hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
 
 
-def _input_valor(contenedor, etiqueta: str, cuenta, key: str, **kwargs) -> float:
+def _input_valor(contenedor, etiqueta: str, cuenta, key: str, moneda=None, **kwargs) -> float:
+    """Campo de dinero en la moneda de la cuenta; sin cuenta, en `moneda` (la del préstamo; None = COP)."""
     if cuenta is not None:
         return input_monto(contenedor, etiqueta, cuenta, key, **kwargs)
-    return contenedor.number_input(etiqueta, min_value=0.0, step=10000.0, format="%.0f", key=key, **kwargs)
+    base = moneda is None or moneda.MonedaId == svc.DEFAULT_MONEDA_ID
+    return contenedor.number_input(etiqueta if base else f"{etiqueta} ({moneda.MonedaCodigo})", min_value=0.0,
+                                   **formato_campo(base), key=key, **kwargs)
 
 
-def _selector_cuenta(cuentas: list, key: str, etiqueta: str, *, ayuda: str, moneda_id: int | None = None):
+def _selector_cuenta(cuentas: list, key: str, etiqueta: str, *, ayuda: str, moneda_id: int | None = None,
+                     preferida: int | None = None):
+    """Propone la cuenta principal; si no está entre las de `moneda_id`, `preferida` (la cuenta del préstamo)."""
     por_id = {c.CuentaId: c for c in cuentas if moneda_id is None or c.MonedaId == moneda_id}
     ids = [SIN_CUENTA, *por_id]
-    principal = next((ids.index(i) for i, c in por_id.items() if c.CuentaEsPrincipal), 0)
+    principal = next((ids.index(i) for i, c in por_id.items() if c.CuentaEsPrincipal),
+                     ids.index(preferida) if preferida in por_id else 0)
     elegido = st.selectbox(etiqueta, ids, index=principal, key=key, help=ayuda,
                            format_func=lambda i: "Efectivo / fuera de mis cuentas" if i == SIN_CUENTA
                            else svc.etiqueta_cuenta(por_id[i]))
@@ -276,7 +282,7 @@ def form_pago(prestamo, cuentas: list, subcategorias: list, t: dict) -> None:
     saldo = num(prestamo.PrestamoSaldo)
     st.markdown(f"Saldo pendiente: **{_m(saldo, mon)}**")
     cuenta = _selector_cuenta(cuentas, f"{k}_cta", t["cuenta_pago"], ayuda=t["cuenta_pago_ayuda"],
-                              moneda_id=prestamo.MonedaId)
+                              moneda_id=prestamo.MonedaId, preferida=prestamo.CuentaId)
     # Con cuota fija, el pago viene lleno con lo que falta de la próxima cuota. La clave cambia con cada
     # pago y con la cuota para volver a proponer el valor correcto.
     proxima = svc.proxima_cuota_prestamo(prestamo)
@@ -301,11 +307,11 @@ def form_pago(prestamo, cuentas: list, subcategorias: list, t: dict) -> None:
         if proxima:
             interes_mes = min(interes_mes, sugerido)
         propuesto = saldo if saldar else (min(sugerido - interes_mes, saldo) if proxima else 0.0)
-        capital = _input_valor(c[0], "Capital", cuenta, f"{k}_cap_{sufijo_capital}", value=propuesto,
+        capital = _input_valor(c[0], "Capital", cuenta, f"{k}_cap_{sufijo_capital}", mon, value=propuesto,
                                max_value=saldo)
-        interes = _input_valor(c[1], "Intereses", cuenta, f"{k}_int_{sufijo}", value=interes_mes)
+        interes = _input_valor(c[1], "Intereses", cuenta, f"{k}_int_{sufijo}", mon, value=interes_mes)
     else:
-        valor = _input_valor(st, "Valor del pago", cuenta, f"{k}_valor_{sufijo_capital}",
+        valor = _input_valor(st, "Valor del pago", cuenta, f"{k}_valor_{sufijo_capital}", mon,
                              value=saldo if saldar else sugerido)
         capital, interes = (num(x) for x in svc.repartir_pago_prestamo(prestamo, valor))
         if interes > 0:

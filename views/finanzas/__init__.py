@@ -35,12 +35,25 @@ def monto_cuenta(valor, cuenta) -> str:
     return texto if es_moneda_base(cuenta) else f"{texto}\u00a0{svc.codigo_moneda(cuenta)}"
 
 
+def moneda_de(cuenta):
+    """La función que escribe un monto en la moneda de la cuenta: '$ 1.000.000' o 'US$ 45,50'."""
+    return lambda valor: svc.fmt_monto(valor, cuenta.moneda)
+
+
+def formato_campo(base: bool = True) -> dict:
+    """Paso y decimales de un campo de dinero: sin decimales en COP (`base`), con 2 en otras monedas."""
+    return {"step": 10000.0, "format": "%.0f"} if base else {"step": 10.0, "format": "%.2f"}
+
+
+def tasa_cambio(valor: float) -> str:
+    """'3.998,00'"""
+    return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def input_monto(contenedor, etiqueta: str, cuenta, key: str, **kwargs) -> float:
     """number_input en la moneda de la cuenta: sin decimales en COP, con 2 decimales en otras monedas."""
-    base = es_moneda_base(cuenta)
     return contenedor.number_input(f"{etiqueta} ({svc.codigo_moneda(cuenta)})", min_value=0.0,
-                                   step=10000.0 if base else 10.0, format="%.0f" if base else "%.2f",
-                                   key=key, **kwargs)
+                                   **formato_campo(es_moneda_base(cuenta)), key=key, **kwargs)
 
 
 def indice_principal(cuentas: list) -> int:
@@ -82,14 +95,15 @@ def ejecutar_baja(fn, *args, nombre: str) -> None:
 # Mis Cuentas
 # ---------------------------------------------------------------------------
 def form_editar_tarjeta(t) -> None:
+    formato = formato_campo(es_moneda_base(t))["format"]
     with st.form(f"form_edit_tcr_{t.CuentaId}", border=False):
         st.markdown("**:material/edit: Datos de la tarjeta**")
         # "_par2_" en la key: dos campos por línea en el teléfono (ver styles.py).
         with st.container(key=f"cta_tcr_par2_cupo_{t.CuentaId}"):
             cupo = st.number_input("Cupo total", min_value=0.0, value=num(t.CuentaCupoTotal), step=100000.0,
-                                   format="%.0f")
+                                   format=formato)
             manejo = st.number_input("Cuota de manejo", min_value=0.0, value=num(t.CuentaCuotaManejo),
-                                     step=1000.0, format="%.0f")
+                                     step=1000.0, format=formato)
         with st.container(key=f"cta_tcr_par2_dias_{t.CuentaId}"):
             c = st.columns(2)
         corte = c[0].number_input("Día de corte", min_value=1, max_value=31, value=int(t.CuentaDiaCorte or 15))
@@ -444,7 +458,7 @@ def form_nuevo_bolsillo(padre) -> None:
         st.markdown("**:material/wallet: Nuevo bolsillo**")
         with st.container(key=f"cta_bol_par2_{padre.CuentaId}"):
             nombre = st.text_input("Nombre", placeholder="Ej: Viaje")
-            saldo = st.number_input("Saldo inicial", min_value=0.0, step=10000.0, format="%.0f",
+            saldo = st.number_input("Saldo inicial", min_value=0.0, **formato_campo(es_moneda_base(padre)),
                                     help="Dinero que ya tienes separado en este bolsillo.")
         if st.form_submit_button("Crear bolsillo", type="primary"):
             ejecutar(svc.crear_cuenta, familia_id(), nombre, "AHO", saldo_inicial=saldo, padre_id=padre.CuentaId,
@@ -492,6 +506,7 @@ def form_nueva_cuenta(monedas: list, titulares: dict) -> None:
     por_id = {m.MonedaId: m for m in monedas}
     moneda_id = c[2].selectbox("Moneda", list(por_id), format_func=lambda i: etiqueta_moneda(por_id[i]),
                                key=f"fin_cta_moneda_{n}")
+    formato = formato_campo(moneda_id == svc.DEFAULT_MONEDA_ID)["format"]
     saldo = cupo = disponible = corte = pago = manejo = None
     if tipo == "AHO":
         c = filas[1]
@@ -500,14 +515,14 @@ def form_nueva_cuenta(monedas: list, titulares: dict) -> None:
         col_titular = c[1]
     else:
         c = filas[1]
-        cupo = c[0].number_input("Cupo total", min_value=0.0, step=100000.0, format="%.0f",
+        cupo = c[0].number_input("Cupo total", min_value=0.0, step=100000.0, format=formato,
                                  key=f"fin_cta_cupo_{n}")
         corte = c[1].number_input("Día de corte", min_value=1, max_value=31, value=15, step=1,
                                   key=f"fin_cta_corte_{n}")
         pago = c[2].number_input("Día de pago", min_value=1, max_value=31, value=30, step=1,
                                  key=f"fin_cta_pago_{n}")
         manejo = filas[2][0].number_input(
-            "Cuota de manejo mensual", min_value=0.0, step=1000.0, format="%.0f", key=f"fin_cta_manejo_{n}",
+            "Cuota de manejo mensual", min_value=0.0, step=1000.0, format=formato, key=f"fin_cta_manejo_{n}",
             help="Cobro fijo del banco en cada corte; se suma al pago mínimo.")
         col_titular = filas[2][1]
         sin_deuda = st.checkbox("La tarjeta no tiene deuda (cupo disponible = cupo total)", value=True,
@@ -521,7 +536,7 @@ def form_nueva_cuenta(monedas: list, titulares: dict) -> None:
                 c = st.columns(3)
             disponible = c[0].number_input(
                 "Cupo disponible actual", min_value=0.0, max_value=max(cupo, 0.0), value=0.0,
-                step=100000.0, format="%.0f", key=f"fin_cta_disp_{n}")
+                step=100000.0, format=formato, key=f"fin_cta_disp_{n}")
     titular_id = selector_titular(col_titular, "Titular", titulares, key=f"fin_cta_titular_{n}")
     privada = st.checkbox("Cuenta privada (solo el titular ve los saldos)", key=f"fin_cta_privada_{n}",
                           help=AYUDA_PRIVADA)
@@ -661,6 +676,7 @@ def selector_compra_pago(db, tarjeta, monto: float, key: str) -> tuple:
 
     Devuelve (compra_id | None, aplicar_a_compras).
     """
+    moneda = moneda_de(tarjeta)  # montos en la moneda de la tarjeta
     if not svc.saldo_visible(tarjeta):
         st.caption(":material/lock: Tarjeta privada: el pago se aplica a las compras más antiguas primero.")
         return None, True
@@ -691,7 +707,8 @@ def selector_compra_pago(db, tarjeta, monto: float, key: str) -> tuple:
     return compra_id, True
 
 
-def texto_aplicaciones(aplicadas) -> str:
+def texto_aplicaciones(aplicadas, tarjeta) -> str:
+    moneda = moneda_de(tarjeta)
     return "".join(f"\n- {desc}: −{moneda(m)}" for desc, m in aplicadas)
 
 
@@ -705,13 +722,14 @@ def guardar_movimiento(nonce_key: str, **kwargs) -> None:
             aplicadas = svc.aplicaciones_pago(db, movimiento_id=mov.MovimientoId)
             cuenta = svc.obtener_cuenta(db, familia_id(), mov.CuentaId)
             monto_txt = f"{svc.fmt_monto(kwargs['monto'], cuenta.moneda)} {svc.codigo_moneda(cuenta)}"
+            abonado = texto_aplicaciones(aplicadas, cuenta)
         except svc.ServiceError as e:
             st.error(str(e))
             return
     st.session_state[nonce_key] = st.session_state.get(nonce_key, 0) + 1  # limpia monto y descripción
     st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1  # la tabla cambió: sin selección
     flash(f"{kwargs['tipo']} de {monto_txt} registrado."
-          + (f"\n\nAbonado a las compras de la tarjeta:{texto_aplicaciones(aplicadas)}" if aplicadas else ""))
+          + (f"\n\nAbonado a las compras de la tarjeta:{abonado}" if aplicadas else ""))
     st.rerun()
 
 
@@ -951,10 +969,9 @@ def form_transferencia(db) -> None:
             if monto > 0 and monto_destino > 0:
                 cod_o, cod_d = svc.codigo_moneda(origen), svc.codigo_moneda(destino)
                 if monto_destino >= monto:
-                    tasa = f"1 {cod_o} = {monto_destino / monto:,.2f} {cod_d}"
+                    tasa = f"1 {cod_o} = {tasa_cambio(monto_destino / monto)} {cod_d}"
                 else:
-                    tasa = f"1 {cod_d} = {monto / monto_destino:,.2f} {cod_o}"
-                tasa = tasa.replace(",", "X").replace(".", ",").replace("X", ".")
+                    tasa = f"1 {cod_d} = {tasa_cambio(monto / monto_destino)} {cod_o}"
                 c[1].caption(f":material/currency_exchange: Cambio de moneda {cod_o} → {cod_d}. Tasa aplicada: {tasa}")
             else:
                 c[1].caption(f":material/currency_exchange: Cambio de moneda {svc.codigo_moneda(origen)} → {svc.codigo_moneda(destino)}: "
@@ -986,7 +1003,7 @@ def form_transferencia(db) -> None:
                     recibido = f" (llegaron {monto_cuenta(monto_destino, destino)})" if cambio else ""
                     flash(f"Transferencia de {monto_cuenta(monto, origen)} de '{origen.CuentaNombre}' a "
                           f"'{destino.CuentaNombre}' registrada{recibido}."
-                          + (f"\n\nAbonado a las compras de la tarjeta:{texto_aplicaciones(aplicadas)}"
+                          + (f"\n\nAbonado a las compras de la tarjeta:{texto_aplicaciones(aplicadas, destino)}"
                              if aplicadas else ""))
                     st.rerun()
 
@@ -1000,8 +1017,8 @@ def texto_tasa(t) -> str:
     if not sale or not llega:
         return "—"
     if llega >= sale:
-        return f"1 {cod_o} = {llega / sale:,.2f} {cod_d}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"1 {cod_d} = {sale / llega:,.2f} {cod_o}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return f"1 {cod_o} = {tasa_cambio(llega / sale)} {cod_d}"
+    return f"1 {cod_d} = {tasa_cambio(sale / llega)} {cod_o}"
 
 
 def panel_reversar(t) -> None:
@@ -1046,11 +1063,13 @@ COMPRAS_NONCE = "fin_tabla_ctc_nonce"
 
 
 def editor_reparto(catalogo: Iterable[str], valor: float, key: str,
-                   actual: list[tuple[str, float]] | None = None) -> tuple[list[tuple[str, float]], bool]:
+                   actual: list[tuple[str, float]] | None = None, *, tarjeta) -> tuple[list[tuple[str, float]], bool]:
     """Reparto opcional del valor entre etiquetas (ej. 200.000 = Diego 50.000 + Alex 50.000 + Ahorro 100.000).
 
     Devuelve ([(etiqueta, monto)], es_valido). Sin etiquetas elegidas devuelve ([], True).
     """
+    en_pesos = es_moneda_base(tarjeta)
+    moneda = moneda_de(tarjeta)
     montos_actuales = dict(actual or [])
     opciones = list(dict.fromkeys([*catalogo, *montos_actuales]))
     elegidas = st.multiselect(
@@ -1065,15 +1084,17 @@ def editor_reparto(catalogo: Iterable[str], valor: float, key: str,
     with st.container(key=f"{key}_par2_montos"):  # de a dos en el teléfono (styles.py, _par2_)
         cols = st.columns(min(len(elegidas), 3))
     filas = []
-    base = round(valor / len(elegidas))
+    base = round(valor / len(elegidas), None if en_pesos else 2)
+    valor_key = int(valor) if en_pesos else f"{valor:.2f}"
     for i, nombre in enumerate(elegidas):
         defecto = montos_actuales.get(nombre, valor if len(elegidas) == 1 else
-                                      (valor - base * (len(elegidas) - 1) if i == len(elegidas) - 1 else base))
-        monto = cols[i % 3].number_input(nombre, min_value=0.0, value=float(defecto), step=10000.0, format="%.0f",
-                                         key=f"{key}_m_{nombre}_{len(elegidas)}_{int(valor)}")
+                                      (round(valor - base * (len(elegidas) - 1), 2) if i == len(elegidas) - 1 else base))
+        monto = cols[i % 3].number_input(nombre, min_value=0.0, value=float(defecto),
+                                         **formato_campo(en_pesos),
+                                         key=f"{key}_m_{nombre}_{len(elegidas)}_{valor_key}")
         if monto > 0:
             filas.append((nombre, monto))
-    suma = sum(m for _, m in filas)
+    suma = round(sum(m for _, m in filas), 2)
     if suma > valor:
         st.error(f"El reparto ({moneda(suma)}) supera el valor de la compra ({moneda(valor)}).")
         return filas, False
@@ -1175,18 +1196,17 @@ def opciones_compra(tarjeta, valor: float, k: str, etiquetas: Iterable[str], *, 
     Transacciones. Devuelve (argumentos de `svc.registrar_compra_tarjeta`, es_valido).
 
     `sugerir_sin_gasto`: en una tarjeta sin deuda registrada propone cargarle compras anteriores, sin gasto."""
-    base = es_moneda_base(tarjeta)
     with st.container(key="tcr_compra_par2_cuotas"):
         cuotas = st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
                                  key=f"{k}_cuotas")
         # Sugerido: el valor total (la clave cambia con el valor para volver a sugerirlo al editarlo).
         saldo = st.number_input("Saldo pendiente", min_value=0.0, max_value=max(valor, 0.0), value=valor,
-                                step=10000.0 if base else 10.0, format="%.0f" if base else "%.2f",
+                                **formato_campo(es_moneda_base(tarjeta)),
                                 key=f"{k}_saldo_{valor:.2f}",
                                 help="Capital que falta por pagar de esta compra. Sugerido: el valor total; "
                                      "redúcelo si ya pagaste cuotas.")
     tasa = input_tasa(k, cuotas_n=cuotas)
-    reparto, valido = editor_reparto(etiquetas, valor, key=f"{k}_rep")
+    reparto, valido = editor_reparto(etiquetas, valor, key=f"{k}_rep", tarjeta=tarjeta)
     # Sin deuda registrada
     nueva = sugerir_sin_gasto and num(tarjeta.CuentaCupoDisponible) >= num(tarjeta.CuentaCupoTotal)
     if nueva:
@@ -1232,7 +1252,8 @@ def form_nueva_compra(tarjeta, etiquetas: dict, subcategorias: list) -> None:
     # Filas "_par2_": dos campos por línea en el teléfono (styles.py).
     with st.container(key="tcr_compra_par2_valor"):
         c = st.columns(2)
-    valor = c[0].number_input("Valor total", min_value=0.0, step=10000.0, format="%.0f", key=f"{k}_valor")
+    valor = c[0].number_input("Valor total", min_value=0.0, **formato_campo(es_moneda_base(tarjeta)),
+                              key=f"{k}_valor")
     fecha = c[1].date_input("Fecha de compra", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha",
                             min_value=fecha_min_compra(), max_value=reloj.hoy(),
                             help=f"No puede ser futura ni de hace más de {svc.MAX_CUOTAS} meses.")
@@ -1289,6 +1310,7 @@ def ventana_editar_compra(tarjeta_id: int, compra_id: int) -> None:
 
 def form_editar_compra(compra, etiquetas: dict, subcategorias: list) -> None:
     k = compra.CompraTarjetaId
+    moneda = moneda_de(compra.cuenta)
     st.markdown(f"**{escape(compra.CompraTarjetaDescripcion)}**  \n<small>{escape(compra.cuenta.CuentaNombre)} · "
                 f"{compra.CompraTarjetaFecha.strftime('%d/%m/%Y')} · valor {moneda(compra.CompraTarjetaValorTotal)}"
                 "</small>", unsafe_allow_html=True)
@@ -1296,7 +1318,7 @@ def form_editar_compra(compra, etiquetas: dict, subcategorias: list) -> None:
     descripcion = st.text_input("Descripción", value=compra.CompraTarjetaDescripcion, key=f"{p}_desc")
     with st.container(key=f"{p}_par2_saldo"):
         saldo = st.number_input("Saldo pendiente", min_value=0.0, max_value=num(compra.CompraTarjetaValorTotal),
-                                value=num(compra.CompraTarjetaSaldo), step=10000.0, format="%.0f",
+                                value=num(compra.CompraTarjetaSaldo), **formato_campo(es_moneda_base(compra.cuenta)),
                                 key=f"{p}_saldo")
         cuotas = st.number_input("Cuotas", min_value=1, max_value=svc.MAX_CUOTAS,
                                  value=int(compra.CompraTarjetaCuotas), step=1, key=f"{p}_cuotas")
@@ -1309,7 +1331,7 @@ def form_editar_compra(compra, etiquetas: dict, subcategorias: list) -> None:
                           max_value=reloj.hoy())
     actual = [(x.etiqueta.EtiquetaNombre, num(x.CompraTarjetaEtiquetaMonto)) for x in compra.distribucion]
     reparto, valido = editor_reparto(etiquetas, num(compra.CompraTarjetaValorTotal), key=f"{p}_rep",
-                                     actual=actual)
+                                     actual=actual, tarjeta=compra.cuenta)
     extra = {}
     if compra.movimiento is not None and compra.movimiento.MovimientoEstado == "A":
         sub = svc.subcategoria_compra_tarjeta(compra)
@@ -1332,6 +1354,7 @@ def form_editar_compra(compra, etiquetas: dict, subcategorias: list) -> None:
 def avisos_tarjeta(tarjeta, activas: list, estado=None) -> None:
     """Avisos de consistencia entre la deuda de la tarjeta y el saldo de sus compras más los intereses y la
     cuota de manejo del corte ya cargados (como en svc.cargos_cargados_tarjeta)."""
+    moneda = moneda_de(tarjeta)
     deuda = num(tarjeta.CuentaCupoTotal) - num(tarjeta.CuentaCupoDisponible)
     compras = sum(num(x.CompraTarjetaSaldo) for x in activas)
     cargos = num(estado.cargados_por_pagar) if estado is not None else 0.0
@@ -1359,6 +1382,7 @@ def avisos_tarjeta(tarjeta, activas: list, estado=None) -> None:
 def recalcular_cupo(tarjeta, deuda: float, compras: float, cargos: float) -> None:
     """«Recalcular cupo»: deja la deuda igual al saldo de las compras registradas más los intereses y la
     cuota de manejo del corte ya cargados, con confirmación."""
+    moneda = moneda_de(tarjeta)
     detallado = compras + cargos
     disponible = num(tarjeta.CuentaCupoTotal) - detallado
     with st.popover(":material/refresh: Recalcular cupo",
@@ -1387,6 +1411,7 @@ def compras_registradas(db, tarjeta, compras: list, estado) -> None:
     """`compras`: todas las de la tarjeta, también las anuladas. El valor de cada compra se reparte en una
     columna por etiqueta; debajo va lo que paga cada una en este corte, como en «Pagar tarjeta», y su saldo."""
     todas = compras
+    moneda, unidad = moneda_de(tarjeta), svc.unidad_moneda(tarjeta)
     with st.container(border=True):
         # Con key: el interruptor toma el ancho de su texto y baja de fila si no cabe (ver styles.py).
         with st.container(key="tcr_hdr"):
@@ -1404,8 +1429,8 @@ def compras_registradas(db, tarjeta, compras: list, estado) -> None:
                  f"{firma_filas((x.CompraTarjetaId, x.CompraTarjetaEstado) for x in compras)}")
         etiquetas = svc.etiquetas_de_compras(compras)
         # Con prefijo: una etiqueta puede llamarse como otra columna («Cuota», «Saldo»…).
-        filas_tabla = [fila_compra(x, estado) | {f"etq_{e}": moneda(r[e]) if e in r else "—" for e in etiquetas}
-                       for x in compras for r in [svc.repartir_por_etiqueta(x, x.CompraTarjetaValorTotal)]]
+        filas_tabla = [fila_compra(x, estado, moneda) | {f"etq_{e}": moneda(r[e]) if e in r else "—" for e in etiquetas}
+                       for x in compras for r in [svc.repartir_por_etiqueta(x, x.CompraTarjetaValorTotal, unidad)]]
         # El valor va junto a la fecha para que se vea sin desplazar la tabla en móvil.
         evento = st.dataframe(filas_tabla, hide_index=True, width="stretch",
                               key=clave, on_select="rerun", selection_mode="single-row",
@@ -1419,7 +1444,7 @@ def compras_registradas(db, tarjeta, compras: list, estado) -> None:
         panel_compra(compras[filas[0]] if filas and filas[0] < len(compras) else None)
         if etiquetas and estado:
             cuotas = svc.cuotas_por_etiqueta(estado)
-            activas = [svc.repartir_por_etiqueta(x, x.CompraTarjetaSaldo) for x in todas
+            activas = [svc.repartir_por_etiqueta(x, x.CompraTarjetaSaldo, unidad) for x in todas
                        if x.CompraTarjetaEstado == "A"]
             saldos = {e: sum(num(r.get(e, 0)) for r in activas) for e in dict.fromkeys([*etiquetas, *cuotas])}
             totales = {e: num(cuotas.get(e, 0)) for e in saldos if saldos[e] or cuotas.get(e)}
@@ -1428,7 +1453,7 @@ def compras_registradas(db, tarjeta, compras: list, estado) -> None:
                 pagos, _ = svc.reparto_pago_tarjeta(db, estado, "minimo", compras=todas)
                 pendiente = {e: sum(num(f.por_etiqueta.get(e, 0)) for f in pagos) for e in totales}
             if totales:
-                tabla_total_etiquetas(totales, pendiente, saldos)
+                tabla_total_etiquetas(totales, moneda, pendiente, saldos)
                 st.caption(f"Total a pagar: cuotas, intereses y cuota de manejo del corte "
                            f"{estado.corte.strftime('%d/%m/%Y')}. Las compras del próximo corte solo están en "
                            "«Saldo de las compras».")
@@ -1613,6 +1638,7 @@ def panel_etiquetas(db, rubros: set[str] = frozenset(), subcategorias: list = ()
 
 def texto_cargos_faltantes(estado, con_monto: bool = False) -> str:
     """«intereses y cuota de manejo», o solo el que falta por cargar en este corte."""
+    moneda = moneda_de(estado.cuenta)
     partes = [(art, nombre, monto) for art, nombre, monto, cargado in (
         ("los ", "intereses", estado.intereses, estado.intereses_cargados),
         ("la ", "cuota de manejo", estado.cuota_manejo, estado.manejo_cargado)) if monto > 0 and not cargado]
@@ -1621,6 +1647,7 @@ def texto_cargos_faltantes(estado, con_monto: bool = False) -> str:
 
 def resumen_estado(estado) -> None:
     """Estado de cuenta vigente: fechas, pago mínimo, intereses, cuota de manejo y pago total."""
+    moneda = moneda_de(estado.cuenta)
     st.markdown(f"<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
                 f"color:#64748B'>:material/description: Estado de cuenta · corte {estado.corte.strftime('%d/%m/%Y')} · "
                 f"pagar antes del {estado.fecha_pago.strftime('%d/%m/%Y')}</small>", unsafe_allow_html=True)
@@ -1652,7 +1679,7 @@ def resumen_estado(estado) -> None:
                      ok=f"Cargos del corte registrados: {moneda(estado.cargos_sin_registrar)}.")
 
 
-def fila_compra(x, estado) -> dict:
+def fila_compra(x, estado, moneda) -> dict:
     linea = estado.linea(x.CompraTarjetaId) if estado and x.CompraTarjetaEstado == "A" else None
     if x.CompraTarjetaEstado != "A":
         cuota = "Anulada"
@@ -1679,9 +1706,9 @@ def fila_compra(x, estado) -> dict:
     }
 
 
-def tabla_total_etiquetas(totales: dict[str, float], pendiente: dict[str, float] | None = None,
+def tabla_total_etiquetas(totales: dict[str, float], moneda, pendiente: dict[str, float] | None = None,
                           saldos: dict[str, float] | None = None) -> None:
-    """Cuadro «Total por etiqueta». `pendiente`: lo que falta por pagar de cada una, si ya hubo pagos en el periodo.
+    """Cuadro «Total por etiqueta». `moneda`: la que escribe los montos (`moneda_de(tarjeta)`). `pendiente`: lo que falta por pagar de cada una, si ya hubo pagos en el periodo.
     `saldos`: saldo de las compras de cada una, también las del próximo corte."""
     st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
                 f"color:{styles.SUBTITULO}'>Total por etiqueta</small>", unsafe_allow_html=True)
@@ -1693,7 +1720,7 @@ def tabla_total_etiquetas(totales: dict[str, float], pendiente: dict[str, float]
                  hide_index=True, width="stretch")
 
 
-def tabla_reparto_pago(filas, etiquetas: list[str]) -> None:
+def tabla_reparto_pago(filas, etiquetas: list[str], moneda) -> None:
     """Detalle del pago por compra (capital, interés) con una columna por etiqueta y fila de totales."""
     if not filas:
         return
@@ -1708,7 +1735,7 @@ def tabla_reparto_pago(filas, etiquetas: list[str]) -> None:
                   "Total": moneda(sum(num(f.total) for f in filas)), **{e: moneda(v) for e, v in totales.items()}})
     st.dataframe(datos, hide_index=True, width="stretch")
     if etiquetas:
-        tabla_total_etiquetas(totales)
+        tabla_total_etiquetas(totales, moneda)
 
 
 def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
@@ -1716,6 +1743,7 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
         st.info("Necesitas una cuenta de ahorro / efectivo para pagar la tarjeta.")
         return
     k = f"fin_pagar_{tarjeta.CuentaId}"
+    moneda = moneda_de(tarjeta)
     modo = st.radio("Modalidad", list(svc.MODOS_PAGO_TARJETA), format_func=svc.MODOS_PAGO_TARJETA.get,
                     horizontal=True, key=f"{k}_modo")
     por_id = {c.CuentaId: c for c in origenes}
@@ -1740,7 +1768,7 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
                                    help="Lo que se descuenta de la cuenta de origen por el cambio de moneda.")
         cod_o, cod_d = svc.codigo_moneda(origen), svc.codigo_moneda(tarjeta)
         c[1].caption(f":material/currency_exchange: La tarjeta está en {cod_d} y la cuenta en {cod_o}"
-                     + (f". Tasa aplicada: 1 {cod_d} = {monto_origen / importe:,.2f} {cod_o}"
+                     + (f". Tasa aplicada: 1 {cod_d} = {tasa_cambio(monto_origen / importe)} {cod_o}"
                         if importe > 0 and monto_origen else ": indica cuánto sale de la cuenta."))
     saldo_origen = num(origen.CuentaSaldoActual)
     if not cambio and importe > saldo_origen and svc.saldo_visible(origen):
@@ -1754,7 +1782,7 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
     # El botón va antes de la tabla, que es larga: en el teléfono quedaba al final de la página.
     zona_pagar = st.container(key="tcr_pago_accion")
     if importe > 0:
-        tabla_reparto_pago(*svc.reparto_pago_tarjeta(db, estado, modo, monto))
+        tabla_reparto_pago(*svc.reparto_pago_tarjeta(db, estado, modo, monto), moneda)
     with zona_pagar:
         if not estado.cargos_registrados and estado.cargos > 0:
             st.caption(f"Al pagar se cargan a la tarjeta {texto_cargos_faltantes(estado, con_monto=True)} de este corte.")
@@ -1777,7 +1805,7 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
                                    if cambio else "")
                   + (f"\n\nPor etiqueta:" + "".join(f"\n- {e}: {moneda(v)}" for e, v in por_etq.items())
                      if por_etq else "")
-                  + (f"\n\nAbonado a las compras:{texto_aplicaciones(aplicadas)}" if aplicadas else ""))
+                  + (f"\n\nAbonado a las compras:{texto_aplicaciones(aplicadas, tarjeta)}" if aplicadas else ""))
             st.rerun()
 
 

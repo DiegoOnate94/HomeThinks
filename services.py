@@ -6417,8 +6417,7 @@ def _distribucion_etiquetas(db: Session, familia_id: int, etiquetas, valor: Deci
         suma += importe
         resultado.append((_resolver_etiqueta(db, familia_id, nombre), importe))
     if suma > valor:
-        raise ServiceError(f"El reparto entre etiquetas ({_fmt_moneda(suma)}) supera el valor de la compra "
-                           f"({_fmt_moneda(valor)}).")
+        raise ServiceError("El reparto entre etiquetas supera el valor de la compra.")
     return resultado
 
 
@@ -6526,15 +6525,15 @@ def eliminar_etiqueta(db: Session, familia_id: int, etiqueta_id: int, *, quitar_
 SIN_ETIQUETA = "Sin etiqueta"
 
 
-def repartir_por_etiqueta(compra, monto) -> dict[str, Decimal]:
+def repartir_por_etiqueta(compra, monto, unidad: Decimal = Decimal(1)) -> dict[str, Decimal]:
     """Reparte `monto` de una compra entre sus etiquetas en proporción a su reparto; lo no asignado va a
-    'Sin etiqueta'. La suma es exactamente `monto`."""
+    'Sin etiqueta'. La suma es exactamente `monto`. `unidad`: `unidad_moneda()` de la tarjeta."""
     monto = Decimal(str(monto or 0))
     resultado: dict[str, Decimal] = {}
     valor = Decimal(compra.CompraTarjetaValorTotal) if compra is not None else _CERO
     if compra is not None and valor > 0 and compra.distribucion:
         for d in compra.distribucion:
-            parte = (monto * Decimal(d.CompraTarjetaEtiquetaMonto) / valor).quantize(_PESO)
+            parte = (monto * Decimal(d.CompraTarjetaEtiquetaMonto) / valor).quantize(unidad)
             resultado[d.etiqueta.EtiquetaNombre] = resultado.get(d.etiqueta.EtiquetaNombre, _CERO) + parte
         asignado = sum((Decimal(d.CompraTarjetaEtiquetaMonto) for d in compra.distribucion), _CERO)
         if asignado >= valor:  # reparto completo: el redondeo va a la última etiqueta, no a 'Sin etiqueta'
@@ -6686,7 +6685,9 @@ def actualizar_compra_tarjeta(db: Session, familia_id: int, compra_id: int, *, d
             _asignar_distribucion(db, compra, _distribucion_etiquetas(db, familia_id, etiquetas,
                                                                   Decimal(compra.CompraTarjetaValorTotal)),
                                   subs_etiquetas)
-        if subcategoria_id is not ... and mov is not None:
+        # Sin subcategoría antes ni ahora: conserva la categoría que tuviera el gasto (la edición solo muestra la
+        # subcategoría; así quedan las copias de una tarjeta compartida si la otra familia no tiene esa subcategoría).
+        if subcategoria_id is not ... and mov is not None and (sub is not None or mov.SubCategoriaId is not None):
             mov.SubCategoriaId = sub.SubCategoriaId if sub else None
             mov.CategoriaId = sub.CategoriaId if sub else None
         if afecta is not None:
@@ -6975,6 +6976,12 @@ def listar_transacciones(db: Session, familia_id: int, *, limite: Optional[int] 
 # los días desde la compra). Las compras a 1 cuota no generan intereses. La cuota de manejo se cobra en cada corte. Una compra se factura desde el primer corte
 # posterior a su fecha; el número de cuota en curso se deduce del capital ya pagado.
 _PESO = Decimal("1")
+_CENTAVO = Decimal("0.01")
+
+
+def unidad_moneda(cuenta: Cuenta) -> Decimal:
+    """A qué se redondean los cálculos (cuotas, intereses, reparto): al peso en COP y al centavo en otras monedas."""
+    return _PESO if cuenta.MonedaId in (None, DEFAULT_MONEDA_ID) else _CENTAVO
 MODOS_PAGO_TARJETA = {"minimo": "Pago mínimo", "total": "Pago total", "otro": "Otro valor"}
 
 
@@ -7008,7 +7015,7 @@ def cuota_en_corte(fecha_compra: date, corte: date, dia_corte: int) -> int:
     return (corte.year - primero.year) * 12 + corte.month - primero.month + 1
 
 
-def interes_periodo(saldo, tasa_mv, dias: int = 30) -> Decimal:
+def interes_periodo(saldo, tasa_mv, dias: int = 30, unidad: Decimal = _PESO) -> Decimal:
     """Interés de un periodo: saldo × tasa % M.V. si es un mes completo (30 días); para el primer corte,
     proporcional a los días desde la compra con la tasa equivalente: saldo × ((1 + i)^(días/30) − 1)."""
     i = Decimal(str(tasa_mv or 0)) / 100
@@ -7016,9 +7023,9 @@ def interes_periodo(saldo, tasa_mv, dias: int = 30) -> Decimal:
     if i <= 0 or saldo <= 0 or dias <= 0:
         return _CERO
     if dias >= 30:
-        return (saldo * i).quantize(_PESO)
+        return (saldo * i).quantize(unidad)
     factor = Decimal(str((1 + float(i)) ** (dias / 30) - 1))
-    return (saldo * factor).quantize(_PESO)
+    return (saldo * factor).quantize(unidad)
 
 
 def periodo_tarjeta(cuenta: Cuenta, hoy: Optional[date] = None) -> tuple[date, date, date]:
@@ -7245,6 +7252,7 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
                     pagado: Decimal, cargados: set[str]) -> EstadoTarjeta:
     """Calcula el estado de cuenta con lo que ya consultó `estados_cuenta_tarjetas`."""
     corte, fecha_pago, desde = periodo
+    unidad = unidad_moneda(cuenta)
     lineas = []
     for c in compras:
         abonado = abonos.get(c.CompraTarjetaId, _CERO)
@@ -7257,12 +7265,14 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
         if cortes > 0:
             # La cuota en curso sale del capital ya pagado (valor − saldo al corte) / valor de cada cuota.
             valor_cuota = valor / n
-            pagadas = int((valor - saldo_corte) / valor_cuota + Decimal("0.001"))
+            # La holgura cubre el redondeo de las cuotas ya pagadas (10 dólares en 12 cuotas: 0,83 en vez de 0,8333).
+            holgura = Decimal("0.001") + min(unidad / 2 * n / valor_cuota, Decimal("0.5"))
+            pagadas = int((valor - saldo_corte) / valor_cuota + holgura)
             cuota = min(pagadas + 1, n)
-            capital = saldo_corte if cuota >= n or saldo_corte <= valor_cuota else valor_cuota.quantize(_PESO)
+            capital = saldo_corte if cuota >= n or saldo_corte <= valor_cuota else valor_cuota.quantize(unidad)
             if n > 1:
                 interes = interes_periodo(saldo_corte, c.CompraTarjetaTasa,
-                                          (corte - c.CompraTarjetaFecha).days if cortes == 1 else 30)
+                                          (corte - c.CompraTarjetaFecha).days if cortes == 1 else 30, unidad)
         lineas.append(LineaEstadoTarjeta(compra=c, cuota=int(cuota), cuotas=n, saldo_corte=saldo_corte,
                                          capital=capital, interes=interes, abonado=abonado))
     return EstadoTarjeta(
@@ -7330,8 +7340,8 @@ def recalcular_cupo_tarjeta(db: Session, familia_id: int, cuenta_id: int) -> Cue
     if abs(esperada - deuda) < 1:
         raise ServiceError("La deuda de la tarjeta ya es igual al saldo de las compras más los cargos del corte.")
     if esperada > total:
-        raise ServiceError(f"El saldo de las compras y los cargos ({_fmt_moneda(esperada)}) supera el cupo total "
-                           f"({_fmt_moneda(total)}): corrige el cupo total primero.")
+        raise ServiceError(f"El saldo de las compras y los cargos ({fmt_monto(esperada, cuenta.moneda)}) supera el cupo "
+                           f"total ({fmt_monto(total, cuenta.moneda)}): corrige el cupo total primero.")
     with _transaccion(db):
         cuenta.CuentaCupoDisponible = (total - esperada).quantize(_Q4)
         # Las compras sin Gasto quedan descontadas del cupo: al anularlas se devuelve su saldo.
@@ -7404,7 +7414,7 @@ def etiquetas_de_compras(compras: Iterable) -> list[str]:
 def cuotas_por_etiqueta(estado: EstadoTarjeta) -> dict[str, Decimal]:
     """Lo que le toca a cada etiqueta en el corte (capital + intereses de las cuotas). Suma el pago mínimo: la cuota
     de manejo va a 'Sin etiqueta'. No descuenta lo ya pagado y no consulta la BD."""
-    repartos = [repartir_por_etiqueta(l.compra, l.total) for l in estado.lineas]
+    repartos = [repartir_por_etiqueta(l.compra, l.total, unidad_moneda(estado.cuenta)) for l in estado.lineas]
     if estado.cuota_manejo > 0:
         repartos.append({SIN_ETIQUETA: estado.cuota_manejo})
     return {e: sum((r.get(e, _CERO) for r in repartos), _CERO) for e in _ordenar_etiquetas(repartos)}
@@ -7418,6 +7428,7 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
     La cuota de manejo y los saldos de la tarjeta sin compra asociada van a 'Sin etiqueta'. `compras`: las de la
     tarjeta (`listar_compras_tarjeta`), si ya se cargaron, para no consultarlas otra vez."""
     importe = monto_pago_tarjeta(estado, modo, monto)
+    unidad = unidad_moneda(estado.cuenta)
     filas: list[FilaPagoTarjeta] = []
     if importe <= 0:
         return filas, []
@@ -7426,7 +7437,7 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
                         key=lambda c: (c.CompraTarjetaFecha, c.CompraTarjetaId)))
     # Cargos (intereses por compra + cuota de manejo) aún no cubiertos por pagos del periodo.
     factor = estado.cargos_por_pagar / estado.cargos if estado.cargos > 0 else _CERO
-    interes_pend = {l.compra.CompraTarjetaId: (l.interes * factor).quantize(_PESO) for l in estado.lineas}
+    interes_pend = {l.compra.CompraTarjetaId: (l.interes * factor).quantize(unidad) for l in estado.lineas}
     manejo_pend = max(estado.cargos_por_pagar - sum(interes_pend.values(), _CERO), _CERO)
     if modo == "minimo":
         capital = {l.compra.CompraTarjetaId: l.capital_pendiente for l in estado.lineas}
@@ -7447,7 +7458,7 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
         cap, inte = capital.get(cid, _CERO), interes_pend.get(cid, _CERO)
         if cap + inte > 0:
             filas.append(FilaPagoTarjeta(compra.CompraTarjetaDescripcion, cuota, cap, inte,
-                                         repartir_por_etiqueta(compra, cap + inte)))
+                                         repartir_por_etiqueta(compra, cap + inte, unidad)))
     if manejo_pend > 0:
         filas.append(FilaPagoTarjeta("Cuota de manejo", "—", _CERO, manejo_pend, {SIN_ETIQUETA: manejo_pend}))
     otros = importe - sum((f.total for f in filas), _CERO)
@@ -7475,8 +7486,9 @@ def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int,
         raise ServiceError("No hay saldo pendiente por pagar en este estado de cuenta."
                            if modo != "otro" else "El monto debe ser mayor que cero.")
     if importe > estado.pago_total:
-        texto = (f"El pago ({_fmt_moneda(importe)}) supera la deuda registrada de '{estado.cuenta.CuentaNombre}' "
-                 f"({_fmt_moneda(estado.pago_total)})")
+        moneda = estado.cuenta.moneda
+        texto = (f"El pago ({fmt_monto(importe, moneda)}) supera la deuda registrada de '{estado.cuenta.CuentaNombre}' "
+                 f"({fmt_monto(estado.pago_total, moneda)})")
         if estado.saldo_compras + estado.cargados_por_pagar > estado.deuda:  # el cupo no refleja las compras
             raise ServiceError(f"{texto}: hay compras cuyo saldo no está descontado del cupo disponible. "
                                "Usa 'Recalcular cupo' en Tarjetas o ajusta el cupo disponible de la tarjeta.")
@@ -10190,6 +10202,7 @@ class Vencimiento:
     concepto: str
     monto: Optional[Decimal]
     entrada: bool    # True = dinero que entra (ingreso recurrente, pago de CDT, préstamo por cobrar)
+    moneda: Optional[Moneda] = None  # la del monto (None = COP)
 
     def dias(self, hoy: date) -> int:
         return (self.fecha - hoy).days
@@ -10249,7 +10262,7 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, credito
         r = o.recurrente
         res.append(Vencimiento(o.fecha, "Recurrente", r.MovimientoRecurrenteDescripcion,
                                Decimal(r.MovimientoRecurrenteMonto),
-                               r.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID))
+                               r.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID, r.cuenta.moneda))
 
     for c in creditos:
         q = proxima_cuota_credito(c)
@@ -10266,12 +10279,13 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, credito
             # Lo facturado en ese corte que falta por pagar; las compras posteriores van al siguiente.
             corte = f"{'próximo corte' if estado.corte > hoy else 'corte'} {estado.corte.strftime('%d/%m')}"
             res.append(Vencimiento(estado.fecha_pago, "Tarjeta", f"{t.CuentaNombre} · a pagar del {corte}",
-                                   estado.minimo_pendiente if saldo_visible(t) else None, False))
+                                   estado.minimo_pendiente if saldo_visible(t) else None, False, t.moneda))
 
     for cdt in cdts:
         p = proximo_pago_cdt(cdt)
         if p is not None and p.CDTPagoFecha <= limite:
-            res.append(Vencimiento(p.CDTPagoFecha, "CDT", nombre_cdt(cdt), Decimal(p.CDTPagoMontoNeto), True))
+            res.append(Vencimiento(p.CDTPagoFecha, "CDT", nombre_cdt(cdt), Decimal(p.CDTPagoMontoNeto), True,
+                                   cdt.moneda))
 
     for tipo, lista in prestamos.items():
         for p in lista:
@@ -10280,7 +10294,7 @@ def _vencimientos(db: Session, familia_id: int, hoy: date, dias: int, *, credito
                 res.append(Vencimiento(pago.fecha, "Préstamo",
                                        f"{TIPOS_PRESTAMO[tipo]}: {p.PrestamoContraparte}"
                                        + (" · cuota" if pago.es_cuota else ""),
-                                       pago.monto, tipo == PRESTAMO_OTORGADO))
+                                       pago.monto, tipo == PRESTAMO_OTORGADO, p.moneda))
 
     res.sort(key=lambda v: (v.fecha, v.tipo, clave_alfabetica(v.concepto)))
     return res

@@ -539,7 +539,7 @@ def opciones_tarjeta(lid: int, cuenta, etiquetas: list[str], valor: float) -> tu
         cuotas = st.number_input("Número de cuotas", min_value=1, max_value=svc.MAX_CUOTAS, value=1, step=1,
                                  key=f"{k}_cuotas")
     tasa = input_tasa(k, cuotas_n=cuotas)
-    reparto, valido = editor_reparto(etiquetas, float(valor or 0), key=f"{k}_rep")
+    reparto, valido = editor_reparto(etiquetas, float(valor or 0), key=f"{k}_rep", tarjeta=cuenta)
     st.caption(":material/info: La compra queda también en **Tarjetas** con estas cuotas, tasa y etiquetas"
                " (una por subcategoría si repartes el gasto por pasillo).")
     return {"cuotas": int(cuotas), "tasa": tasa, "etiquetas": reparto}, valido

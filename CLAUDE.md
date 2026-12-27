@@ -150,6 +150,12 @@
 - En una tarjeta compartida, la subcategoría de cada etiqueta no se propaga (como la clasificación).
 - `_arranque(id(svc))` en `app.py`: al publicar sin reiniciar el proceso, `init_db()` vuelve a correr y crea las tablas y columnas nuevas.
 
+## Cuentas y tarjetas en otra moneda
+
+- En lo que es de una cuenta o tarjeta, los montos se escriben con `moneda_de(cuenta)` de `views/finanzas` (o `svc.fmt_monto(valor, cuenta.moneda)`), nunca con `moneda()` de `views/common.py`, que siempre es en pesos; los campos llevan `**formato_campo(es_moneda_base(cuenta))` (o `input_monto()`).
+- Las cuotas, los intereses y el reparto entre etiquetas de una tarjeta se redondean con `svc.unidad_moneda(cuenta)`: al peso en COP y al centavo en otras monedas.
+- El pago de un préstamo propone la cuenta principal si es de su moneda; si no, la cuenta del préstamo (`_selector_cuenta(preferida=)`).
+
 ## Cargos del corte de la tarjeta
 
 - Los intereses y la cuota de manejo de cada corte se cargan como dos Gastos (`registrar_cargos_tarjeta()`). `CuentaUltimoCargoCorte` anota el corte, pero no basta: un cargo cuenta como cargado solo si su Gasto sigue activo (`EstadoTarjeta.intereses_cargados`, `manejo_cargado`), porque pudo anularse o eliminarse. `estados_cuenta_tarjetas()` lo reconoce por la descripción (`_texto_cargo()`), en la misma consulta de los pagos: no cambiar ese texto ni permitir editarlo. Volver a cargar registra solo el que falta. Lo ya cargado y sin pagar es `cargados_por_pagar`.

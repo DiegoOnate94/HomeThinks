@@ -247,7 +247,7 @@ def _vencimientos(r: svc.ResumenInicio) -> None:
             monto = ""
             if v.monto is not None:
                 clase = "ht-list-amount ht-amount-in" if v.entrada else "ht-list-amount"
-                monto = f"<span class='{clase}'>{'+' if v.entrada else ''}{moneda(v.monto)}</span>"
+                monto = f"<span class='{clase}'>{'+' if v.entrada else ''}{svc.fmt_monto(v.monto, v.moneda)}</span>"
             filas.append(
                 "<div class='ht-list-row'>"
                 f"<div class='ht-date-badge'><div class='ht-date-day'>{v.fecha.day}</div>"
