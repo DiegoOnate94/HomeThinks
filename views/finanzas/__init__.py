@@ -1320,8 +1320,10 @@ def recalcular_cupo(tarjeta, deuda: float, compras: float, cargos: float) -> Non
                         f"disponible {moneda(disponible)}.")
 
 
-def compras_registradas(tarjeta, compras: list, estado) -> None:
-    """`compras`: todas las de la tarjeta, también las anuladas."""
+def compras_registradas(db, tarjeta, compras: list, estado) -> None:
+    """`compras`: todas las de la tarjeta, también las anuladas. La cuota del corte de cada compra se reparte en una
+    columna por etiqueta y debajo va el total de cada una, como en «Pagar tarjeta»."""
+    todas = compras
     with st.container(border=True):
         # Con key: el interruptor toma el ancho de su texto y baja de fila si no cabe (ver styles.py).
         with st.container(key="tcr_hdr"):
@@ -1337,14 +1339,31 @@ def compras_registradas(tarjeta, compras: list, estado) -> None:
         # a otra compra.
         clave = (f"fin_tabla_ctc_{tarjeta.CuentaId}_{st.session_state.get(COMPRAS_NONCE, 0)}_{int(ver_anuladas)}_"
                  f"{firma_filas((x.CompraTarjetaId, x.CompraTarjetaEstado) for x in compras)}")
+        por_compra, totales = svc.reparto_cuotas_tarjeta(estado) if estado else ({}, {})
+        con_etiquetas = any(e != svc.SIN_ETIQUETA for e in totales)  # sin etiquetas repetirían «Total cuota»
+        etiquetas = [e for e in totales if con_etiquetas and any(e in r for r in por_compra.values())]
+        # Con prefijo: una etiqueta puede llamarse como otra columna («Cuota», «Saldo»…).
+        filas_tabla = [fila_compra(x, estado)
+                       | {f"etq_{e}": moneda(r[e]) if e in r else "—" for e in etiquetas}
+                       for x in compras for r in [por_compra.get(x.CompraTarjetaId, {})]]
         # El valor va junto a la fecha para que se vea sin desplazar la tabla en móvil.
-        evento = st.dataframe([fila_compra(x, estado) for x in compras], hide_index=True, width="stretch",
+        evento = st.dataframe(filas_tabla, hide_index=True, width="stretch",
                               key=clave, on_select="rerun", selection_mode="single-row",
                               column_order=("Fecha", "Valor total", "Descripción", "Saldo", "Etiquetas",
                                             "Subcategoría", "Cuota", "Tasa", "Capital del mes",
-                                            "Interés del mes", "Total cuota"))
+                                            "Interés del mes", "Total cuota", *(f"etq_{e}" for e in etiquetas)),
+                              column_config={f"etq_{e}": st.column_config.TextColumn(
+                                  e, help="Parte de la cuota del mes (Total cuota) que le corresponde")
+                                  for e in etiquetas})
         filas = evento.selection.rows if evento else []
         panel_compra(compras[filas[0]] if filas and filas[0] < len(compras) else None)
+        if con_etiquetas:
+            pendiente = None
+            if estado.pagado > 0:  # lo mismo que muestra «Pagar tarjeta» con el pago mínimo
+                pagos, _ = svc.reparto_pago_tarjeta(db, estado, "minimo", compras=todas)
+                pendiente = {e: sum(num(f.por_etiqueta.get(e, 0)) for f in pagos) for e in totales}
+            tabla_total_etiquetas({e: num(v) for e, v in totales.items()}, pendiente)
+            st.caption(f"Cuotas, intereses y cuota de manejo del corte {estado.corte.strftime('%d/%m/%Y')}.")
 
 
 TARJETA_ELEGIDA = "fin_tar_tarjeta"  # selector de tarjeta de la página (lo lee también el encabezado)
@@ -1382,7 +1401,7 @@ def seccion_tarjetas(db, tarjetas: list, hay_ocultas: bool) -> None:
             resumen_estado(estado)
         avisos_tarjeta(tarjeta, [x for x in compras if x.CompraTarjetaEstado == "A"], estado)
 
-    compras_registradas(tarjeta, compras, estado)
+    compras_registradas(db, tarjeta, compras, estado)
 
 
 # Ventanas corredizas de Tarjetas (como en Mis Cuentas y Transacciones): actúan sobre la tarjeta elegida en la
@@ -1569,6 +1588,17 @@ def fila_compra(x, estado) -> dict:
     }
 
 
+def tabla_total_etiquetas(totales: dict[str, float], pendiente: dict[str, float] | None = None) -> None:
+    """Cuadro «Total por etiqueta». `pendiente`: lo que falta por pagar de cada una, si ya hubo pagos en el periodo."""
+    st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
+                f"color:{styles.SUBTITULO}'>Total por etiqueta</small>", unsafe_allow_html=True)
+    total = sum(totales.values()) or 1
+    st.dataframe([{"Etiqueta": e, "Total a pagar": moneda(v),
+                   **({"Falta por pagar": moneda(pendiente[e])} if pendiente is not None else {}),
+                   "% del pago": porcentaje(100 * v / total)} for e, v in totales.items()],
+                 hide_index=True, width="stretch")
+
+
 def tabla_reparto_pago(filas, etiquetas: list[str]) -> None:
     """Detalle del pago por compra (capital, interés) con una columna por etiqueta y fila de totales."""
     if not filas:
@@ -1584,11 +1614,7 @@ def tabla_reparto_pago(filas, etiquetas: list[str]) -> None:
                   "Total": moneda(sum(num(f.total) for f in filas)), **{e: moneda(v) for e, v in totales.items()}})
     st.dataframe(datos, hide_index=True, width="stretch")
     if etiquetas:
-        st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
-                    "color:#64748B'>Total por etiqueta</small>", unsafe_allow_html=True)
-        total = sum(totales.values()) or 1
-        st.dataframe([{"Etiqueta": e, "Total a pagar": moneda(v), "% del pago": porcentaje(100 * v / total)}
-                      for e, v in totales.items()], hide_index=True, width="stretch")
+        tabla_total_etiquetas(totales)
 
 
 def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:

@@ -7226,15 +7226,37 @@ class FilaPagoTarjeta:
         return self.capital + self.interes
 
 
-def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=None) -> tuple[list, list[str]]:
+def _ordenar_etiquetas(repartos: Iterable[dict]) -> list[str]:
+    """Etiquetas de varios repartos {etiqueta: monto} en orden de aparición, con 'Sin etiqueta' al final."""
+    nombres = list(dict.fromkeys(nombre for r in repartos for nombre in r))
+    return [n for n in nombres if n != SIN_ETIQUETA] + ([SIN_ETIQUETA] if SIN_ETIQUETA in nombres else [])
+
+
+def reparto_cuotas_tarjeta(estado: EstadoTarjeta) -> tuple[dict[int, dict[str, Decimal]], dict[str, Decimal]]:
+    """Cuota del corte (capital + intereses) de cada compra repartida entre sus etiquetas:
+    ({CompraTarjetaId: {etiqueta: monto}}, {etiqueta: total}). Los totales suman el pago mínimo del corte: la cuota
+    de manejo va a 'Sin etiqueta'. No descuenta lo ya pagado y no consulta la BD."""
+    por_compra = {l.compra.CompraTarjetaId: repartir_por_etiqueta(l.compra, l.total) for l in estado.lineas}
+    repartos = list(por_compra.values())
+    if estado.cuota_manejo > 0:
+        repartos.append({SIN_ETIQUETA: estado.cuota_manejo})
+    return por_compra, {e: sum((r.get(e, _CERO) for r in repartos), _CERO) for e in _ordenar_etiquetas(repartos)}
+
+
+def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=None, *,
+                         compras: Optional[list] = None) -> tuple[list, list[str]]:
     """Cómo se distribuye un pago (mínimo, total u otro valor) entre las compras —capital e intereses— y
     entre las etiquetas de cada compra. Devuelve ([FilaPagoTarjeta], etiquetas en orden de aparición).
 
-    La cuota de manejo y los saldos de la tarjeta sin compra asociada van a 'Sin etiqueta'."""
+    La cuota de manejo y los saldos de la tarjeta sin compra asociada van a 'Sin etiqueta'. `compras`: las de la
+    tarjeta (`listar_compras_tarjeta`), si ya se cargaron, para no consultarlas otra vez."""
     importe = monto_pago_tarjeta(estado, modo, monto)
     filas: list[FilaPagoTarjeta] = []
     if importe <= 0:
         return filas, []
+    con_saldo = (_compras_con_saldo(db, estado.cuenta.CuentaId) if compras is None else
+                 sorted((c for c in compras if c.CompraTarjetaEstado == "A" and Decimal(c.CompraTarjetaSaldo) > 0),
+                        key=lambda c: (c.CompraTarjetaFecha, c.CompraTarjetaId)))
     # Cargos (intereses por compra + cuota de manejo) aún no cubiertos por pagos del periodo.
     factor = estado.cargos_por_pagar / estado.cargos if estado.cargos > 0 else _CERO
     interes_pend = {l.compra.CompraTarjetaId: (l.interes * factor).quantize(_PESO) for l in estado.lineas}
@@ -7242,7 +7264,7 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
     if modo == "minimo":
         capital = {l.compra.CompraTarjetaId: l.capital_pendiente for l in estado.lineas}
     elif modo == "total":
-        capital = {c.CompraTarjetaId: Decimal(c.CompraTarjetaSaldo) for c in _compras_con_saldo(db, estado.cuenta.CuentaId)}
+        capital = {c.CompraTarjetaId: Decimal(c.CompraTarjetaSaldo) for c in con_saldo}
     else:  # otro valor: primero los cargos (intereses de cada compra y cuota de manejo), luego el capital
         restante = importe
         for cid, valor in list(interes_pend.items()):
@@ -7251,10 +7273,10 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
         manejo_pend = min(manejo_pend, restante)
         restante -= manejo_pend
         capital = _plan_capital(db, estado, restante)
-    compras = {l.compra.CompraTarjetaId: (l.compra, l.texto_cuota) for l in estado.lineas}
-    for c in _compras_con_saldo(db, estado.cuenta.CuentaId):
-        compras.setdefault(c.CompraTarjetaId, (c, "—"))
-    for cid, (compra, cuota) in compras.items():
+    detalle = {l.compra.CompraTarjetaId: (l.compra, l.texto_cuota) for l in estado.lineas}
+    for c in con_saldo:
+        detalle.setdefault(c.CompraTarjetaId, (c, "—"))
+    for cid, (compra, cuota) in detalle.items():
         cap, inte = capital.get(cid, _CERO), interes_pend.get(cid, _CERO)
         if cap + inte > 0:
             filas.append(FilaPagoTarjeta(compra.CompraTarjetaDescripcion, cuota, cap, inte,
@@ -7264,14 +7286,7 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
     otros = importe - sum((f.total for f in filas), _CERO)
     if otros > 0:  # p. ej. intereses ya cargados o compras sin detallar en el pago total
         filas.append(FilaPagoTarjeta("Otros saldos de la tarjeta", "—", otros, _CERO, {SIN_ETIQUETA: otros}))
-    etiquetas: list[str] = []
-    for f in filas:
-        for nombre in f.por_etiqueta:
-            if nombre not in etiquetas and nombre != SIN_ETIQUETA:
-                etiquetas.append(nombre)
-    if any(SIN_ETIQUETA in f.por_etiqueta for f in filas):
-        etiquetas.append(SIN_ETIQUETA)
-    return filas, etiquetas
+    return filas, _ordenar_etiquetas(f.por_etiqueta for f in filas)
 
 
 def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int, modo: str = "minimo",
