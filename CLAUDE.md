@@ -170,6 +170,8 @@
 ## Pagar tarjeta
 
 - «Pagar tarjeta» solo anota un pago hecho en el banco: la ventana lo dice arriba y su botón es «Registrar pago». En «Detalle por compra», la cuota de manejo va en su propia columna (`FilaPagoTarjeta.manejo`), nunca en «Interés».
+- **Cuenta externa:** «Pagar desde» ofrece siempre «Otra cuenta (no está en la app)» (`CUENTA_EXTERNA`; `origen_id=None` en `pagar_tarjeta()`). El pago queda como un Ingreso en la tarjeta, que no suma en los ingresos del mes (`totales_y_categorias()` excluye los que tienen `PagoTarjetaCorte`) y se anula desde Transacciones.
+- **Corte pagado:** cubierto el pago mínimo, `estados_cuenta_tarjetas()` devuelve el estado del corte siguiente (`corte_pagado` = el que se cubrió), sin esperar a la fecha límite. `PagoTarjetaCorte` (tabla aparte, por transferencia o por movimiento) anota el corte que paga cada «Pagar tarjeta», así un pago adelantado cuenta en el suyo; los pagos sin fila (transferencias, ingresos, los anteriores) cuentan por su fecha. Al calcular un corte, lo abonado a cortes posteriores vuelve a sumarse al saldo. Con un corte ya pagado, «Pago total» no incluye los cargos del siguiente (`total_adelantado`) y se anota en el ya pagado. Anular el pago devuelve la tarjeta a su corte (`_revertir_pagos_compras()` borra la marca).
 
 ## Cargos del corte de la tarjeta
 

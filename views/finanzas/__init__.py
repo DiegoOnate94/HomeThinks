@@ -306,8 +306,8 @@ def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict
                 if estado.minimo_pendiente > 0:
                     st.caption(f":material/payments: Pago mínimo {moneda(estado.minimo_pendiente)} · total "
                                f"{moneda(estado.pago_total)} · vence {estado.fecha_pago.strftime('%d/%m/%Y')}")
-                elif estado.minimo > 0:
-                    st.caption(f":material/check_circle: Pago mínimo del corte {estado.corte.strftime('%d/%m/%Y')} cubierto.")
+                if estado.corte_pagado:
+                    st.caption(f":material/check_circle: Pago mínimo del corte {estado.corte_pagado.strftime('%d/%m/%Y')} cubierto.")
             if compras_tcr.get(c.CuentaId):
                 n, saldo = compras_tcr[c.CuentaId]
                 st.caption(f":material/receipt_long: {plural(n, 'compra registrada', 'compras registradas')} · saldo {moneda(saldo)} — detalle y pago en "
@@ -1789,17 +1789,20 @@ def resumen_estado(estado) -> None:
     m[1].metric("Pago total", moneda(estado.pago_total),
                 help="Toda la deuda de la tarjeta más los cargos del corte que aún no se han cargado.")
     m[2].metric("Pagado en el periodo", moneda(estado.pagado),
-                help=f"Pagos a la tarjeta desde el {estado.desde.strftime('%d/%m/%Y')} (después del límite de "
-                     "pago del corte anterior).")
+                help="Pagos que ya hiciste para este corte." if estado.corte_pagado else
+                f"Pagos a la tarjeta desde el {estado.desde.strftime('%d/%m/%Y')} (después del límite de "
+                "pago del corte anterior).")
     m = st.columns(3)
     m[0].metric("Abono a capital", moneda(estado.capital))
     m[1].metric("Intereses del mes", moneda(estado.intereses),
                 help="Saldo de capital al corte × tasa % M.V. de cada compra (las compras a 1 cuota no generan "
                      "intereses). Valor estimado: el banco puede calcularlo por días.")
     m[2].metric("Cuota de manejo", moneda(estado.cuota_manejo))
-    if estado.minimo > 0 and estado.minimo_pendiente <= 0:
-        st.success(":material/check_circle: El pago mínimo de este estado de cuenta ya está cubierto.")
-    elif estado.pagado > 0:
+    if estado.corte_pagado:
+        st.success(f":material/check_circle: El pago mínimo del corte {estado.corte_pagado.strftime('%d/%m/%Y')} ya está "
+                   f"cubierto. Lo que ves es el siguiente corte ({estado.corte.strftime('%d/%m/%Y')})"
+                   + (", con lo registrado hasta hoy." if estado.corte > reloj.hoy() else "."))
+    if estado.pagado > 0:
         st.caption(f"Falta {moneda(estado.minimo_pendiente)} para cubrir el pago mínimo.")
     if estado.cargos > 0:
         if estado.cargos_registrados:
@@ -1877,22 +1880,32 @@ def tabla_reparto_pago(filas, etiquetas: list[str], moneda) -> None:
         tabla_total_etiquetas(totales, moneda)
 
 
+CUENTA_EXTERNA = 0  # opción de «Pagar desde»: una cuenta que no está registrada en la app
+
+
 def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
-    if not origenes:
-        st.info("Necesitas una cuenta de ahorro / efectivo para pagar la tarjeta.")
-        return
     k = f"fin_pagar_{tarjeta.CuentaId}"
     moneda = moneda_de(tarjeta)
     st.caption(":material/info: Anota aquí el pago que hiciste en tu banco. La app **no mueve dinero**: solo descuenta el "
                "pago de la cuenta que elijas y libera el cupo de la tarjeta en tus registros.")
+    if estado.corte_pagado:
+        st.caption(f":material/check_circle: El corte del {estado.corte_pagado.strftime('%d/%m/%Y')} ya está pagado: este "
+                   f"pago es para el del {estado.corte.strftime('%d/%m/%Y')}.")
     modo = st.radio("Modalidad", list(svc.MODOS_PAGO_TARJETA), format_func=svc.MODOS_PAGO_TARJETA.get,
                     horizontal=True, key=f"{k}_modo")
     por_id = {c.CuentaId: c for c in origenes}
-    origen_id = st.selectbox("Pagar desde", list(por_id), format_func=lambda i: svc.etiqueta_cuenta_corta(por_id[i]),
-                             index=indice_origen_pago(origenes, tarjeta, num(estado.minimo)), key=f"{k}_origen")
-    origen = por_id[origen_id]
-    texto_disponible(st, origen)
-    cambio = origen.MonedaId != tarjeta.MonedaId
+    origen_id = st.selectbox("Pagar desde", [*por_id, CUENTA_EXTERNA],
+                             format_func=lambda i: svc.etiqueta_cuenta_corta(por_id[i]) if i in por_id
+                             else "Otra cuenta (no está en la app)",
+                             index=indice_origen_pago(origenes, tarjeta, num(estado.minimo)) if origenes else 0,
+                             key=f"{k}_origen")
+    origen = por_id.get(origen_id)  # None = cuenta externa
+    if origen is None:
+        st.caption("No se descuenta de ninguna de tus cuentas ni cuenta como ingreso del mes. Si te equivocas, anúlalo "
+                   "en Transacciones.")
+    else:
+        texto_disponible(st, origen)
+    cambio = origen is not None and origen.MonedaId != tarjeta.MonedaId
     with st.container(key="tcr_pago_par2_monto"):
         c = st.columns(2)
     monto = None
@@ -1912,21 +1925,23 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
         c[1].caption(f":material/currency_exchange: La tarjeta está en {cod_d} y la cuenta en {cod_o}"
                      + (f". Tasa aplicada: 1 {cod_d} = {tasa_cambio(monto_origen / importe)} {cod_o}"
                         if importe > 0 and monto_origen else ": indica cuánto sale de la cuenta."))
-    saldo_origen = num(origen.CuentaSaldoActual)
-    if not cambio and importe > saldo_origen and svc.saldo_visible(origen):
+    saldo_origen = num(origen.CuentaSaldoActual) if origen is not None else 0.0
+    if origen is not None and not cambio and importe > saldo_origen and svc.saldo_visible(origen):
         st.warning(f"'{origen.CuentaNombre}' tiene {moneda(saldo_origen)} disponibles y no alcanza para pagar "
                    f"{moneda(importe)}. Elige otra cuenta en Pagar desde o cambia el monto.")
     if modo == "minimo":
         st.caption(f"Pago mínimo pendiente: **{moneda(importe)}**"
                    + (f" (ya pagaste {moneda(estado.pagado)} de {moneda(estado.minimo)})" if estado.pagado else ""))
     elif modo == "total":
-        st.caption(f"Pago total: **{moneda(importe)}** (deja todas las compras en cero).")
+        st.caption(f"Pago total: **{moneda(importe)}** (deja todas las compras en cero)."
+                   + (" No incluye los intereses ni la cuota de manejo del próximo corte, que aún no se cobran."
+                      if estado.total_adelantado and estado.cargos > 0 else ""))
     # El botón va antes de la tabla, que es larga: en el teléfono quedaba al final de la página.
     zona_pagar = st.container(key="tcr_pago_accion")
     if importe > 0:
         tabla_reparto_pago(*svc.reparto_pago_tarjeta(db, estado, modo, monto), moneda)
     with zona_pagar:
-        if not estado.cargos_registrados and estado.cargos > 0:
+        if not estado.cargos_registrados and estado.cargos > 0 and not (modo == "total" and estado.total_adelantado):
             st.caption(f"Al registrar el pago también se suma a la deuda de la tarjeta, de este corte: "
                        f"{texto_cargos_faltantes(estado, con_monto=True)}.")
         if st.button("Registrar pago", type="primary", disabled=importe <= 0 or (cambio and not monto_origen),
@@ -1936,9 +1951,10 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
                     filas, etqs = svc.reparto_pago_tarjeta(s, svc.estado_cuenta_tarjeta(s, familia_id(), tarjeta.CuentaId),
                                                            modo, monto)
                     por_etq = {e: sum(num(f.por_etiqueta.get(e, 0)) for f in filas) for e in etqs}
-                    t = svc.pagar_tarjeta(s, familia_id(), tarjeta.CuentaId, origen_id, modo, monto, fecha,
+                    t = svc.pagar_tarjeta(s, familia_id(), tarjeta.CuentaId, origen_id or None, modo, monto, fecha,
                                           usuario_id=usuario_id(), monto_origen=monto_origen)
-                    aplicadas = svc.aplicaciones_pago(s, transferencia_id=t.TransferenciaId)
+                    aplicadas = (svc.aplicaciones_pago(s, movimiento_id=t.MovimientoId) if origen is None else
+                                 svc.aplicaciones_pago(s, transferencia_id=t.TransferenciaId))
                 except svc.ServiceError as e:
                     st.error(str(e))
                     return

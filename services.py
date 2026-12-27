@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, selecti
 import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
                       sembrar_familia)
-from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaAplazada, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, ListaCompraMarca, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
+from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaAplazada, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, ListaCompraMarca, MenuDia, MenuDiaDescuento, Moneda, PagoTarjetaCorte, PasilloSubCategoria, Supermercado,
                     Movimiento, Notificacion, MovimientoRecurrente, Presupuesto, Receta, RecetaArticulo, SubCategoria, Transferencia,
                     Usuario)
 
@@ -5218,7 +5218,14 @@ def _desvincular_cuenta(db: Session, cuenta: Cuenta) -> None:
     grupo_id = cuenta.CuentaGrupoId
     if grupo_id is None:
         return
+    # Los pagos de la tarjeta conservan su corte: se anota en el movimiento que deja de estar enlazado.
+    marcas = dict(db.execute(select(Movimiento.MovimientoId, PagoTarjetaCorte.PagoTarjetaCorteFecha)
+                             .join(PagoTarjetaCorte, _marca_del_movimiento())
+                             .where(Movimiento.CuentaId == cuenta.CuentaId)).all())
     for mov in db.scalars(select(Movimiento).where(Movimiento.CuentaId == cuenta.CuentaId)):
+        corte = marcas.get(mov.MovimientoId)
+        if corte is not None and (mov.MovimientoOrigenId is not None or mov.TransferenciaId is not None):
+            db.add(PagoTarjetaCorte(MovimientoId=mov.MovimientoId, PagoTarjetaCorteFecha=corte))
         t = mov.transferencia
         if t is not None and cuenta.CuentaId not in (t.CuentaOrigenId, t.CuentaDestinoId):
             mov.TransferenciaId = None  # espejo de una transferencia de otra cuenta: queda como movimiento normal
@@ -5229,6 +5236,8 @@ def _desvincular_cuenta(db: Session, cuenta: Cuenta) -> None:
                                  .order_by(Movimiento.MovimientoId)))
         if copias:  # una de las copias pasa a ser el original de las demás
             copias[0].MovimientoOrigenId = None
+            if corte is not None:
+                db.add(PagoTarjetaCorte(MovimientoId=copias[0].MovimientoId, PagoTarjetaCorteFecha=corte))
             for c in copias[1:]:
                 c.MovimientoOrigenId = copias[0].MovimientoId
     for compra in db.scalars(select(CompraTarjeta).where(CompraTarjeta.CuentaId == cuenta.CuentaId)):
@@ -6247,13 +6256,14 @@ def totales_meses(db: Session, familia_id: int, meses: list[tuple[int, int]],
 def totales_y_categorias(db: Session, familia_id: int, meses: list[tuple[int, int]],
                          dia_inicio: Optional[int] = None) -> tuple[list[TotalesMes], list["GastoCategoria"]]:
     """Totales de varios meses (año, mes) y los gastos por categoría del último (mayor primero), con una sola
-    consulta. Las transferencias no cuentan."""
+    consulta. Las transferencias y los pagos a tarjeta desde una cuenta que no está en la app no cuentan."""
     if not meses:
         return [], []
     dia_inicio = dia_inicio or dia_inicio_mes(db, familia_id)
     periodos = [periodo_mes(a, m, dia_inicio) for a, m in meses]
     por = _partes_movimientos(familia_id, Movimiento.FamiliaId == familia_id, Movimiento.MovimientoEstado == "A",
                      Movimiento.TransferenciaId.is_(None), _filtro_movimientos(db, familia_id),
+                     ~select(PagoTarjetaCorte.PagoTarjetaCorteId).where(_marca_del_movimiento()).exists(),
                      Movimiento.MovimientoFecha >= min(p.inicio for p in periodos),
                      Movimiento.MovimientoFecha <= max(p.fin for p in periodos))
     filas = [(f, t, cat, nombre, color, Decimal(str(v or 0))) for f, t, cat, nombre, color, v in db.execute(
@@ -6943,7 +6953,8 @@ def _aplicar_pago_a_compras(db: Session, cuenta: Cuenta, monto, *, compra_id: Op
 
 def _revertir_pagos_compras(db: Session, *, transferencia_id: Optional[int] = None,
                             movimiento_id: Optional[int] = None) -> None:
-    """Devuelve a cada compra lo que le aplicó el pago (sin superar su valor total) y borra las aplicaciones."""
+    """Devuelve a cada compra lo que le aplicó el pago (sin superar su valor total) y borra las aplicaciones y el
+    corte anotado del pago."""
     from models import PagoTarjetaAplicacion
 
     col = (PagoTarjetaAplicacion.TransferenciaId if transferencia_id is not None
@@ -6954,6 +6965,10 @@ def _revertir_pagos_compras(db: Session, *, transferencia_id: Optional[int] = No
         compra.CompraTarjetaSaldo = min(Decimal(compra.CompraTarjetaSaldo) + Decimal(ap.PagoTarjetaAplicacionMonto),
                                         Decimal(compra.CompraTarjetaValorTotal))
         db.delete(ap)
+    marca = PagoTarjetaCorte.TransferenciaId if transferencia_id is not None else PagoTarjetaCorte.MovimientoId
+    for fila in db.scalars(select(PagoTarjetaCorte).where(
+            marca == (transferencia_id if transferencia_id is not None else movimiento_id))):
+        db.delete(fila)
 
 
 def aplicaciones_pago(db: Session, *, transferencia_id: Optional[int] = None,
@@ -7246,6 +7261,7 @@ class EstadoTarjeta:
     manejo_cargado: bool        # igual, la cuota de manejo
     n_compras: int              # compras activas de la tarjeta, también las ya pagadas
     saldo_compras: Decimal      # lo que falta por pagar de esas compras
+    corte_pagado: Optional[date] = None  # último corte cubierto, si ya se muestra el siguiente
 
     @property
     def capital(self) -> Decimal:
@@ -7282,6 +7298,11 @@ class EstadoTarjeta:
         return self.deuda + self.cargos_sin_registrar
 
     @property
+    def total_adelantado(self) -> bool:
+        """El corte anterior ya se pagó y este aún no tiene cargos: pagar el total ahora no los incluye."""
+        return self.corte_pagado is not None and not (self.intereses_cargados or self.manejo_cargado)
+
+    @property
     def cargos_por_pagar(self) -> Decimal:
         """Intereses y cuota de manejo aún no cubiertos por los pagos de la ventana (lo pagado que no se
         abonó a compras cubre primero los cargos)."""
@@ -7300,7 +7321,8 @@ class EstadoTarjeta:
 def estado_cuenta_tarjeta(db: Session, familia_id: int, cuenta_id: int, hoy: Optional[date] = None, *,
                           cuenta: Optional[Cuenta] = None, compras: Optional[list] = None) -> EstadoTarjeta:
     """Estado de cuenta vigente de la tarjeta: cuota que se factura de cada compra, abono a capital,
-    intereses del mes, cuota de manejo, pago mínimo, pago total y lo ya pagado en el periodo.
+    intereses del mes, cuota de manejo, pago mínimo, pago total y lo ya pagado en el periodo. Si ese corte ya se
+    pagó, el del siguiente (`corte_pagado` dice cuál se cubrió).
     Para no repetir consultas, la página pasa lo que ya cargó: `cuenta` (la tarjeta, de `listar_cuentas`) y
     `compras` (todas las suyas, de `listar_compras_tarjeta`)."""
     if cuenta is None:
@@ -7319,6 +7341,40 @@ def _texto_cargo(tipo: str, corte: date) -> str:
     return f"💳 {tipo} · corte {corte.strftime('%d/%m/%Y')}"
 
 
+def _marca_del_movimiento():
+    """Une un Movimiento con el corte anotado de su pago: el suyo, el del original o el de su transferencia."""
+    return or_(PagoTarjetaCorte.MovimientoId == func.coalesce(Movimiento.MovimientoOrigenId, Movimiento.MovimientoId),
+               PagoTarjetaCorte.TransferenciaId == Movimiento.TransferenciaId)
+
+
+def _mes_corte(fecha: date) -> tuple[int, int]:
+    """Hay un corte por mes: compararlos por mes sigue sirviendo si cambia el día de corte."""
+    return fecha.year, fecha.month
+
+
+def _periodo_siguiente(cuenta: Cuenta, periodo: tuple[date, date, date]) -> tuple[date, date, date]:
+    dc, dp = int(cuenta.CuentaDiaCorte), int(cuenta.CuentaDiaPago)
+    corte = _corte_desplazado(periodo[0], dc, 1)
+    return corte, _pago_de_corte(corte, dc, dp), periodo[1]
+
+
+@dataclass
+class _PagoTarjeta:
+    """Un pago (o su parte aplicada a una compra) y el corte al que cuenta."""
+    monto: Decimal
+    fecha: date
+    corte: Optional[date]  # el anotado al pagar; None = cuenta por su fecha
+    compra_id: Optional[int] = None
+
+    def es_de(self, periodo: tuple[date, date, date]) -> bool:
+        if self.corte is not None:
+            return _mes_corte(self.corte) == _mes_corte(periodo[0])
+        return self.fecha > periodo[2]
+
+    def es_posterior(self, periodo: tuple[date, date, date]) -> bool:
+        return self.corte is not None and _mes_corte(self.corte) > _mes_corte(periodo[0])
+
+
 def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[date] = None, *,
                             con_reparto: bool = True, compras: Optional[list] = None) -> dict[int, EstadoTarjeta]:
     """{CuentaId: `estado_cuenta_tarjeta`} de varias tarjetas ya cargadas, con el mismo número de consultas que una
@@ -7333,48 +7389,70 @@ def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[d
     periodos = {t.CuentaId: periodo_tarjeta(t, hoy) for t in tarjetas}
     # Cada tarjeta tiene su ventana de pagos: se consulta desde la más antigua y cada una toma lo suyo.
     primera = min(desde for _, _, desde in periodos.values())
-    transferencias: dict[int, list[Transferencia]] = {i: [] for i in ids}
-    for t in db.scalars(select(Transferencia).where(
-            Transferencia.CuentaDestinoId.in_(ids), Transferencia.TransferenciaEstado == "A",
-            Transferencia.TransferenciaFecha > primera)):
-        if t.TransferenciaFecha > periodos[t.CuentaDestinoId][2]:
-            transferencias[t.CuentaDestinoId].append(t)
+    # Un pago de «Pagar tarjeta» lleva anotado su corte, que puede ser posterior a su fecha.
+    primer_corte = min(corte for corte, _, _ in periodos.values()).replace(day=1)
+    anotado = PagoTarjetaCorte.PagoTarjetaCorteFecha
+
+    def vigente(p: _PagoTarjeta, cuenta_id: int) -> bool:
+        return p.es_de(periodos[cuenta_id]) or p.es_posterior(periodos[cuenta_id])
+
+    pagos: dict[int, list[_PagoTarjeta]] = {i: [] for i in ids}
+    # Pagos de cada tarjeta cuyas aplicaciones a compras cuentan como abonos, por TransferenciaId y MovimientoId.
+    pagos_t: dict[int, dict[int, _PagoTarjeta]] = {i: {} for i in ids}
+    pagos_m: dict[int, dict[int, _PagoTarjeta]] = {i: {} for i in ids}
+    for t, marca in db.execute(
+            select(Transferencia, anotado)
+            .outerjoin(PagoTarjetaCorte, PagoTarjetaCorte.TransferenciaId == Transferencia.TransferenciaId)
+            .where(Transferencia.CuentaDestinoId.in_(ids), Transferencia.TransferenciaEstado == "A",
+                   or_(Transferencia.TransferenciaFecha > primera, anotado >= primer_corte))):
+        p = _PagoTarjeta(monto_destino_transferencia(t), t.TransferenciaFecha, marca)
+        if vigente(p, t.CuentaDestinoId):
+            pagos[t.CuentaDestinoId].append(p)
+            pagos_t[t.CuentaDestinoId][t.TransferenciaId] = p
     # En la misma consulta, los gastos de los cargos del corte: la marca CuentaUltimoCargoCorte no basta, porque el
     # gasto pudo anularse o eliminarse después.
-    textos = {t.CuentaId: {_texto_cargo(tipo, t.CuentaUltimoCargoCorte): tipo for tipo in (CARGO_INTERESES, CARGO_MANEJO)}
-              for t in tarjetas if t.CuentaUltimoCargoCorte == periodos[t.CuentaId][0]}
-    buscados = and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID, Movimiento.MovimientoFecha > primera)
+    # Se buscan los del corte vigente y los siguientes hasta el último con cargos (los de un corte pagado por adelantado).
+    textos: dict[int, dict[str, tuple[date, str]]] = {}
+    for t in tarjetas:
+        periodo = periodos[t.CuentaId]
+        while t.CuentaUltimoCargoCorte is not None and periodo[0] <= t.CuentaUltimoCargoCorte:
+            textos.setdefault(t.CuentaId, {}).update(
+                {_texto_cargo(tipo, periodo[0]): (periodo[0], tipo) for tipo in (CARGO_INTERESES, CARGO_MANEJO)})
+            periodo = _periodo_siguiente(t, periodo)
+    buscados = and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID,
+                    or_(Movimiento.MovimientoFecha > primera, anotado >= primer_corte))
     if textos:
         buscados = or_(buscados, and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID,
                                       Movimiento.MovimientoDescripcion.in_({x for d in textos.values() for x in d})))
-    ingresos: dict[int, list[Movimiento]] = {i: [] for i in ids}
-    cargados: dict[int, set[str]] = {i: set() for i in ids}
-    for m in db.scalars(select(Movimiento).where(
-            Movimiento.CuentaId.in_(ids), Movimiento.MovimientoEstado == "A", buscados)):
-        if m.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID:
-            if tipo := textos.get(m.CuentaId, {}).get(m.MovimientoDescripcion):
-                cargados[m.CuentaId].add(tipo)
-        elif m.MovimientoFecha > periodos[m.CuentaId][2]:
-            ingresos[m.CuentaId].append(m)
-
-    # Pagos de cada tarjeta cuyas aplicaciones a compras cuentan como abonos.
-    pagos_t = {i: {t.TransferenciaId for t in transferencias[i]} for i in ids}
-    pagos_m = {i: {m.MovimientoId for m in ingresos[i]} for i in ids}
     compartidas = [t.CuentaId for t in tarjetas if t.CuentaGrupoId is not None]
-    raices: dict[int, set[int]] = {}
-    for i in compartidas:
+    raices: dict[int, dict[int, _PagoTarjeta]] = {i: {} for i in compartidas}
+    cargados: dict[int, set[tuple[date, str]]] = {i: set() for i in ids}
+    for m, marca in db.execute(
+            select(Movimiento, anotado).outerjoin(PagoTarjetaCorte, _marca_del_movimiento())
+            .where(Movimiento.CuentaId.in_(ids), Movimiento.MovimientoEstado == "A", buscados)):
+        if m.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID:
+            if cargo := textos.get(m.CuentaId, {}).get(m.MovimientoDescripcion):
+                cargados[m.CuentaId].add(cargo)
+            continue
+        p = _PagoTarjeta(Decimal(m.MovimientoMonto), m.MovimientoFecha, marca)
+        if not vigente(p, m.CuentaId):
+            continue
+        pagos[m.CuentaId].append(p)
+        if m.CuentaId not in raices:
+            pagos_m[m.CuentaId][m.MovimientoId] = p
+            continue
         # Tarjeta compartida: los pagos hechos en otra familia se aplicaron a las compras de allá. Aquí se ven
         # como espejos de su transferencia o copias de su ingreso.
-        pagos_t[i] |= {m.TransferenciaId for m in ingresos[i] if m.TransferenciaId is not None}
-        raices[i] = {m.MovimientoOrigenId or m.MovimientoId for m in ingresos[i]}
-        pagos_m[i] = set()
+        if m.TransferenciaId is not None:
+            pagos_t[m.CuentaId][m.TransferenciaId] = p
+        raices[m.CuentaId][m.MovimientoOrigenId or m.MovimientoId] = p
     if todas := set().union(*raices.values()):
         for mov_id, origen_id in db.execute(select(Movimiento.MovimientoId, Movimiento.MovimientoOrigenId).where(
                 or_(Movimiento.MovimientoId.in_(todas), Movimiento.MovimientoOrigenId.in_(todas)))).all():
             for i in compartidas:
-                if mov_id in raices[i] or origen_id in raices[i]:
-                    pagos_m[i].add(mov_id)
-    abonos: dict[int, dict[int, Decimal]] = {i: {} for i in ids}
+                if p := raices[i].get(mov_id) or raices[i].get(origen_id):
+                    pagos_m[i][mov_id] = p
+    abonos: dict[int, list[_PagoTarjeta]] = {i: [] for i in ids}
     t_ids, m_ids = set().union(*pagos_t.values()), set().union(*pagos_m.values())
     if t_ids or m_ids:
         locales: dict[int, dict[int, int]] = {i: {} for i in ids}  # compra original (raíz del grupo) → compra propia
@@ -7388,14 +7466,15 @@ def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[d
             .where(PagoTarjetaAplicacion.TransferenciaId.in_(t_ids) | PagoTarjetaAplicacion.MovimientoId.in_(m_ids)))
         for ap in aplicaciones:
             for i in ids:
-                if ap.TransferenciaId not in pagos_t[i] and ap.MovimientoId not in pagos_m[i]:
+                p = pagos_t[i].get(ap.TransferenciaId) or pagos_m[i].get(ap.MovimientoId)
+                if p is None:
                     continue
                 compra_id = ap.CompraTarjetaId
                 if ap.compra.CuentaId != i:
                     compra_id = locales[i].get(ap.compra.CompraTarjetaOrigenId or ap.compra.CompraTarjetaId)
                     if compra_id is None:
                         continue
-                abonos[i][compra_id] = abonos[i].get(compra_id, _CERO) + Decimal(ap.PagoTarjetaAplicacionMonto)
+                abonos[i].append(_PagoTarjeta(Decimal(ap.PagoTarjetaAplicacionMonto), p.fecha, p.corte, compra_id))
     if compras is None:
         compras = db.scalars(
             select(CompraTarjeta)
@@ -7406,22 +7485,34 @@ def estados_cuenta_tarjetas(db: Session, tarjetas: list[Cuenta], hoy: Optional[d
     for c in sorted(compras, key=lambda c: (c.CompraTarjetaFecha, c.CompraTarjetaId)):
         if c.CompraTarjetaEstado == "A" and c.CuentaId in por_tarjeta:
             por_tarjeta[c.CuentaId].append(c)
-    return {t.CuentaId: _estado_tarjeta(
-        t, periodos[t.CuentaId], por_tarjeta[t.CuentaId], abonos[t.CuentaId],
-        sum((monto_destino_transferencia(x) for x in transferencias[t.CuentaId]), _CERO)
-        + sum((Decimal(m.MovimientoMonto) for m in ingresos[t.CuentaId]), _CERO), cargados[t.CuentaId])
-        for t in tarjetas}
+    estados = {}
+    for t in tarjetas:
+        i, periodo, corte_pagado = t.CuentaId, periodos[t.CuentaId], None
+        while True:
+            estado = _estado_tarjeta(t, periodo, por_tarjeta[i], abonos[i],
+                                     sum((p.monto for p in pagos[i] if p.es_de(periodo)), _CERO),
+                                     {tipo for corte, tipo in cargados[i] if corte == periodo[0]}, corte_pagado)
+            if estado.minimo <= 0 or estado.minimo_pendiente > 0:
+                break
+            corte_pagado, periodo = periodo[0], _periodo_siguiente(t, periodo)  # ya se pagó: el corte siguiente
+        estados[i] = estado
+    return estados
 
 
-def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: list, abonos: dict[int, Decimal],
-                    pagado: Decimal, cargados: set[str]) -> EstadoTarjeta:
+def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: list, abonos: list[_PagoTarjeta],
+                    pagado: Decimal, cargados: set[str], corte_pagado: Optional[date] = None) -> EstadoTarjeta:
     """Calcula el estado de cuenta con lo que ya consultó `estados_cuenta_tarjetas`."""
     corte, fecha_pago, desde = periodo
     unidad = unidad_moneda(cuenta)
     lineas = []
+    abonado_a: dict[int, Decimal] = {}
+    despues: dict[int, Decimal] = {}  # lo que ya se abonó por adelantado a cortes siguientes
+    for a in abonos:
+        destino = abonado_a if a.es_de(periodo) else despues if a.es_posterior(periodo) else {}
+        destino[a.compra_id] = destino.get(a.compra_id, _CERO) + a.monto
     for c in compras:
-        abonado = abonos.get(c.CompraTarjetaId, _CERO)
-        saldo_corte = Decimal(c.CompraTarjetaSaldo) + abonado
+        abonado = abonado_a.get(c.CompraTarjetaId, _CERO)
+        saldo_corte = Decimal(c.CompraTarjetaSaldo) + abonado + despues.get(c.CompraTarjetaId, _CERO)
         if saldo_corte <= 0:
             continue
         n, valor = int(c.CompraTarjetaCuotas), Decimal(c.CompraTarjetaValorTotal)
@@ -7447,6 +7538,7 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
         deuda=Decimal(cuenta.CuentaCupoTotal or 0) - Decimal(cuenta.CuentaCupoDisponible or 0),
         intereses_cargados=CARGO_INTERESES in cargados, manejo_cargado=CARGO_MANEJO in cargados,
         n_compras=len(compras), saldo_compras=sum((Decimal(c.CompraTarjetaSaldo or 0) for c in compras), _CERO),
+        corte_pagado=corte_pagado,
     )
 
 
@@ -7498,7 +7590,8 @@ def registrar_cargos_tarjeta(db: Session, familia_id: int, cuenta_id: int, *, us
                 movs.append(registrar_movimiento(
                     db, familia_id, cuenta_id, "Gasto", monto, fecha, usuario_id=usuario_id, confirmar=False,
                     descripcion=_texto_cargo(tipo, estado.corte)))
-        estado.cuenta.CuentaUltimoCargoCorte = estado.corte
+        # El último: si se anula el pago de un corte anterior, no se pierden los cargos del ya adelantado.
+        estado.cuenta.CuentaUltimoCargoCorte = max(estado.corte, estado.cuenta.CuentaUltimoCargoCorte or estado.corte)
         db.flush()
     return movs
 
@@ -7574,7 +7667,7 @@ def monto_pago_tarjeta(estado: EstadoTarjeta, modo: str, monto=None) -> Decimal:
     if modo == "minimo":
         return estado.minimo_pendiente
     if modo == "total":
-        return estado.pago_total
+        return estado.deuda if estado.total_adelantado else estado.pago_total
     if modo == "otro":
         return _dec(monto, "Monto", estricto=True).quantize(_Q4)
     raise ServiceError("Modalidad de pago inválida: use mínimo, total u otro valor.")
@@ -7635,9 +7728,10 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
                  sorted((c for c in compras if c.CompraTarjetaEstado == "A" and Decimal(c.CompraTarjetaSaldo) > 0),
                         key=lambda c: (c.CompraTarjetaFecha, c.CompraTarjetaId)))
     # Cargos (intereses por compra + cuota de manejo) aún no cubiertos por pagos del periodo.
-    factor = estado.cargos_por_pagar / estado.cargos if estado.cargos > 0 else _CERO
+    cargos_pend = _CERO if modo == "total" and estado.total_adelantado else estado.cargos_por_pagar
+    factor = cargos_pend / estado.cargos if estado.cargos > 0 else _CERO
     interes_pend = {l.compra.CompraTarjetaId: (l.interes * factor).quantize(unidad) for l in estado.lineas}
-    manejo_pend = max(estado.cargos_por_pagar - sum(interes_pend.values(), _CERO), _CERO)
+    manejo_pend = max(cargos_pend - sum(interes_pend.values(), _CERO), _CERO)
     if modo == "minimo":
         capital = {l.compra.CompraTarjetaId: l.capital_pendiente for l in estado.lineas}
     elif modo == "total":
@@ -7667,17 +7761,20 @@ def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=No
     return filas, _ordenar_etiquetas(f.por_etiqueta for f in filas)
 
 
-def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int, modo: str = "minimo",
+def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: Optional[int], modo: str = "minimo",
                   monto=None, fecha=None, *, usuario_id: Optional[int] = None, descripcion: str = "",
-                  hoy: Optional[date] = None, monto_origen=None) -> Transferencia:
+                  hoy: Optional[date] = None, monto_origen=None) -> Transferencia | Movimiento:
     """Paga la tarjeta desde `origen_id` en una transacción: carga los intereses y la cuota de manejo del
-    corte (si aún no se cargaron) y transfiere el pago.
+    corte (si aún no se cargaron) y transfiere el pago. Con `origen_id=None` se pagó desde una cuenta que no está en
+    la app: queda como un Ingreso en la tarjeta que no suma en los ingresos del mes. Anota el corte que se paga
+    (`PagoTarjetaCorte`): al cubrirse, el estado de cuenta pasa al siguiente.
 
     El importe del pago está en la moneda de la tarjeta. Si `origen_id` tiene otra moneda, `monto_origen`
     (obligatorio) es lo que sale de esa cuenta en su moneda.
 
     - `minimo`: lo que falta del pago mínimo; abona a cada compra exactamente el capital de su cuota.
-    - `total`: toda la deuda (compras y cargos); deja las compras en cero.
+    - `total`: toda la deuda (compras y cargos); deja las compras en cero. Si el corte anterior ya se pagó, no incluye
+      los cargos del siguiente, que aún no se cobran (`total_adelantado`), y cuenta para el ya pagado.
     - `otro`: `monto` libre; cubre primero los cargos y luego el capital de las cuotas y las compras más antiguas.
     """
     estado = estado_cuenta_tarjeta(db, familia_id, tarjeta_id, hoy)
@@ -7685,6 +7782,7 @@ def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int,
     if importe <= 0:
         raise ServiceError("No hay saldo pendiente por pagar en este estado de cuenta."
                            if modo != "otro" else "El monto debe ser mayor que cero.")
+    adelantado = modo == "total" and estado.total_adelantado
     if importe > estado.pago_total:
         moneda = estado.cuenta.moneda
         texto = (f"El pago ({fmt_monto(importe, moneda)}) supera la deuda registrada de '{estado.cuenta.CuentaNombre}' "
@@ -7701,8 +7799,8 @@ def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int,
         plan = _plan_capital(db, estado, a_compras)
         a_compras = sum(plan.values(), _CERO)
     texto = descripcion or f"{MODOS_PAGO_TARJETA[modo]} · corte {estado.corte.strftime('%d/%m/%Y')}"
-    origen = _get_cuenta(db, familia_id, origen_id, solo_activa=True)
-    if origen.MonedaId != estado.cuenta.MonedaId:
+    origen = _get_cuenta(db, familia_id, origen_id, solo_activa=True) if origen_id is not None else None
+    if origen is not None and origen.MonedaId != estado.cuenta.MonedaId:
         if monto_origen in (None, ""):
             raise ServiceError(f"'{origen.CuentaNombre}' está en {codigo_moneda(origen)} y la tarjeta en "
                                f"{codigo_moneda(estado.cuenta)}: indica cuánto sale de la cuenta de origen.")
@@ -7710,11 +7808,22 @@ def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int,
     else:
         sale, llega = importe, None
     with _transaccion(db):
-        registrar_cargos_tarjeta(db, familia_id, tarjeta_id, usuario_id=usuario_id, hoy=hoy, confirmar=False)
-        transferencia = registrar_transferencia(
-            db, origen_id, tarjeta_id, sale, fecha, usuario_id, texto, familia_id=familia_id,
-            plan_compras=plan, monto_a_compras=a_compras, confirmar=False, monto_destino=llega)
-    return transferencia
+        if not adelantado:
+            registrar_cargos_tarjeta(db, familia_id, tarjeta_id, usuario_id=usuario_id, hoy=hoy, confirmar=False)
+        marca = PagoTarjetaCorte(PagoTarjetaCorteFecha=estado.corte_pagado if adelantado else estado.corte)
+        if origen is None:
+            pago = registrar_movimiento(db, familia_id, tarjeta_id, "Ingreso", importe, fecha, usuario_id=usuario_id,
+                                        descripcion=f"{texto} · desde otra cuenta", confirmar=False,
+                                        aplicar_a_compras=False)
+            _aplicar_pago_a_compras(db, estado.cuenta, importe, movimiento_id=pago.MovimientoId, plan_compras=plan)
+            marca.MovimientoId = pago.MovimientoId
+        else:
+            pago = registrar_transferencia(
+                db, origen_id, tarjeta_id, sale, fecha, usuario_id, texto, familia_id=familia_id,
+                plan_compras=plan, monto_a_compras=a_compras, confirmar=False, monto_destino=llega)
+            marca.TransferenciaId = pago.TransferenciaId
+        db.add(marca)
+    return pago
 
 
 # ---------------------------------------------------------------------------

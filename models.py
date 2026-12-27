@@ -379,6 +379,18 @@ class PagoTarjetaAplicacion(Base):
     compra: Mapped["CompraTarjeta"] = relationship()
 
 
+class PagoTarjetaCorte(Base):
+    """Corte al que corresponde un pago hecho con «Pagar tarjeta», que puede adelantarse a la fecha de ese corte. Lo
+    identifica su transferencia o, si se pagó desde una cuenta que no está en la app, su Ingreso en la tarjeta. Los
+    demás pagos no tienen fila: cuentan según su fecha."""
+    __tablename__ = "PagoTarjetaCorte"
+
+    PagoTarjetaCorteId: Mapped[int] = _pk()
+    TransferenciaId: Mapped[Optional[int]] = mapped_column(ForeignKey("Transferencia.TransferenciaId"), unique=True)
+    MovimientoId: Mapped[Optional[int]] = mapped_column(ForeignKey("Movimiento.MovimientoId"), unique=True)
+    PagoTarjetaCorteFecha: Mapped[date] = mapped_column(Date, nullable=False)
+
+
 class MovimientoRecurrente(Base):
     __tablename__ = "MovimientoRecurrente"
 
