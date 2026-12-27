@@ -10454,6 +10454,8 @@ class ResumenInicio:
     listas_pendientes: list[ListaCompra]
     cuentas_ocultas: int = 0  # cuentas privadas de otra persona: no suman en saldos, deuda ni patrimonio
     cuentas_otra_moneda: int = 0  # cuentas y tarjetas visibles que no son en pesos: no suman en ningún total
+    cdts_otra_moneda: int = 0  # tampoco suman; siguen ahí aunque se haya cerrado su cuenta
+    prestamos_otra_moneda: int = 0
 
     @property
     def patrimonio_neto(self) -> Decimal:
@@ -10585,4 +10587,7 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
         cuentas_ocultas=sum(1 for c in todas if c.CuentaPadreId is None and not saldo_visible(c)),
         cuentas_otra_moneda=sum(1 for c in todas if c.CuentaPadreId is None and saldo_visible(c)
                                 and c.MonedaId != DEFAULT_MONEDA_ID),
+        cdts_otra_moneda=sum(1 for c in lista_cdts if c.CDTEstado == "A" and c.MonedaId != DEFAULT_MONEDA_ID),
+        prestamos_otra_moneda=sum(1 for p in todos_prestamos
+                                  if p.MonedaId != DEFAULT_MONEDA_ID and Decimal(p.PrestamoSaldo) > 0),
     )

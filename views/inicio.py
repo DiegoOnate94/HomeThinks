@@ -542,9 +542,14 @@ def render(db) -> None:
         st.caption(f":material/lock: Saldos, CDT, créditos, préstamos, deuda en tarjetas y patrimonio no incluyen "
                    f"{plural(r.cuentas_ocultas, 'cuenta privada', 'cuentas privadas')} de otra persona. De sus "
                    "movimientos solo suman los gastos del presupuesto.")
-    if r.cuentas_otra_moneda:
-        st.caption(f":material/currency_exchange: Los totales son en pesos: no incluyen "
-                   f"{plural(r.cuentas_otra_moneda, 'cuenta', 'cuentas')} en otra moneda ni sus movimientos.")
+    # Los CDT y préstamos se cuentan aparte: siguen pendientes aunque se haya cerrado su cuenta.
+    otra_moneda = [plural(n, uno, varios) for n, uno, varios in (
+        (r.cuentas_otra_moneda, "cuenta con sus movimientos", "cuentas con sus movimientos"),
+        (r.cdts_otra_moneda, "CDT", "CDT"), (r.prestamos_otra_moneda, "préstamo", "préstamos")) if n]
+    if otra_moneda:
+        lista = " y ".join(filter(None, (", ".join(otra_moneda[:-1]), otra_moneda[-1])))
+        st.caption(f":material/currency_exchange: Los totales son en pesos: no incluyen lo que está en otra moneda "
+                   f"({lista}).")
 
     _seccion("Finanzas")
     # En móvil los gráficos pasan al final (styles.py, .st-key-ini_graficos): primero lo diario, vencimientos y
