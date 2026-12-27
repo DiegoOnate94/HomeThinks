@@ -4306,11 +4306,22 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
 /* ---------- Insignias de Streamlit Community Cloud ----------
    En la nube, Streamlit pone dos insignias sobre la esquina inferior derecha (46 px de alto, fuera de la app: no se
    pueden quitar desde aquí). En el teléfono tapaban los botones de las barras fijas: ahí las barras suben.
+   La de "Marcar artículos" (lc_m_pie) sube en cualquier ancho: su ventana siempre llega a esa esquina.
    _NUBE_SCRIPT pone data-ht-nube en html solo en la nube; en el equipo no cambia nada. */
+[data-ht-nube] .st-key-lc_m_pie {
+  padding-bottom: 52px;
+}
 @media (max-width: 640px) {
-  [data-ht-nube] .st-key-art_pie,
-  [data-ht-nube] .st-key-lc_m_pie {
+  [data-ht-nube] .st-key-art_pie {
     padding-bottom: 52px;
+  }
+}
+/* Tablet y escritorio: filas de tres campos con un rótulo de dos líneas ("Cuota sin seguros") o un interruptor
+   encima del campo ("Con fecha de pago"): los campos se alinean por abajo. */
+@media (min-width: 641px) {
+  [class*="_grupo2_curso"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+  [class*="st-key-pre_fila_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(3) [data-testid="stDateInput"]) {
+    align-items: end;
   }
 }
 /* ---------- Paso de hoja al abrir una vista desde el menú ----------
