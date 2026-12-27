@@ -5818,6 +5818,20 @@ def _signo(tipo_id: int) -> int:
     return 1 if tipo_id == TIPO_MOVIMIENTO_INGRESO_ID else -1
 
 
+def cuenta_devolucion(cuenta: Cuenta) -> Cuenta:
+    """Dónde se deshace un movimiento: en su cuenta o, si era un bolsillo ya eliminado, en la cuenta que lo tenía.
+    Un bolsillo eliminado no se ve ni suma en el total, así que ese dinero quedaría perdido."""
+    if cuenta.CuentaPadreId is not None and cuenta.CuentaEstado != "A" and cuenta.padre.CuentaEstado == "A":
+        return cuenta.padre
+    return cuenta
+
+
+def _devolver_saldo(cuenta: Cuenta, importe: Decimal) -> None:
+    """Suma `importe` (negativo = lo resta) al saldo de `cuenta_devolucion(cuenta)`."""
+    destino = cuenta_devolucion(cuenta)
+    destino.CuentaSaldoActual = Decimal(destino.CuentaSaldoActual or 0) + importe
+
+
 def _mover_saldo(cuenta: Cuenta, tipo_id: int, importe: Decimal, nuevo_cupo: Optional[Decimal]) -> None:
     if cuenta.CuentaTipo == "TCR":
         cuenta.CuentaCupoDisponible = nuevo_cupo
@@ -6015,7 +6029,7 @@ def _anular_movimiento(db: Session, mov: Movimiento) -> Optional[int]:
     if cuenta.CuentaTipo == "TCR":
         cuenta.CuentaCupoDisponible = nuevo_cupo
     else:
-        cuenta.CuentaSaldoActual = Decimal(cuenta.CuentaSaldoActual or 0) + revertir
+        _devolver_saldo(cuenta, revertir)
     mov.MovimientoEstado = "I"
     _revertir_pagos_compras(db, movimiento_id=mov.MovimientoId)  # si era un pago a tarjeta
     lista_sin_gasto = _desvincular_de_listas(db, mov, borrar_enlace=False)  # el enlace queda como histórico
@@ -6134,7 +6148,7 @@ def eliminar_movimiento(db: Session, movimiento_id: int, familia_id: Optional[in
             if cuenta.CuentaTipo == "TCR":
                 cuenta.CuentaCupoDisponible = nuevo_cupo
             else:
-                cuenta.CuentaSaldoActual = Decimal(cuenta.CuentaSaldoActual or 0) + revertir
+                _devolver_saldo(cuenta, revertir)
         if activo:
             _revertir_pagos_compras(db, movimiento_id=mov.MovimientoId)
         lista_sin_gasto = _desvincular_de_listas(db, mov, borrar_enlace=True)
@@ -9166,8 +9180,7 @@ def eliminar_cdt(db: Session, familia_id: int, cdt_id: int, devolver_capital: bo
         raise ServiceError("Solo se pueden eliminar CDT activos.")
     with _transaccion(db):
         if devolver_capital and cdt.cuenta is not None:
-            cdt.cuenta.CuentaSaldoActual = (Decimal(cdt.cuenta.CuentaSaldoActual or 0)
-                                            + Decimal(cdt.CDTMontoInvertido))
+            _devolver_saldo(cdt.cuenta, Decimal(cdt.CDTMontoInvertido))
         db.delete(cdt)
 
 
@@ -10045,11 +10058,11 @@ def eliminar_abono_prestamo(db: Session, familia_id: int, prestamo_id: int, abon
     mov = abono.movimiento
     with _transaccion(db):
         if abono.cuenta is not None:
-            abono.cuenta.CuentaSaldoActual = Decimal(abono.cuenta.CuentaSaldoActual or 0) + (cap if recibido else -cap)
+            _devolver_saldo(abono.cuenta, cap if recibido else -cap)
         if mov is not None and mov.MovimientoEstado == "A":
             importe = Decimal(mov.MovimientoMonto)
             revertir = -importe if mov.TipoMovimientoId == TIPO_MOVIMIENTO_INGRESO_ID else importe
-            mov.cuenta.CuentaSaldoActual = Decimal(mov.cuenta.CuentaSaldoActual or 0) + revertir
+            _devolver_saldo(mov.cuenta, revertir)
         prestamo.abonos.remove(abono)  # delete-orphan
         db.flush()
         if mov is not None:
@@ -10089,8 +10102,7 @@ def eliminar_prestamo(db: Session, familia_id: int, prestamo_id: int) -> None:
     monto = Decimal(prestamo.PrestamoMonto)
     with _transaccion(db):
         if prestamo.PrestamoDescontoCuenta and prestamo.cuenta is not None:
-            prestamo.cuenta.CuentaSaldoActual = (Decimal(prestamo.cuenta.CuentaSaldoActual or 0)
-                                                 + (-monto if es_prestamo_recibido(prestamo) else monto))
+            _devolver_saldo(prestamo.cuenta, -monto if es_prestamo_recibido(prestamo) else monto)
         db.delete(prestamo)
 
 

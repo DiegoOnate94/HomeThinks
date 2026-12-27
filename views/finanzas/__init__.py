@@ -772,6 +772,13 @@ def guardar_movimiento(nonce_key: str, **kwargs) -> None:
     st.rerun()
 
 
+def texto_devolucion(cuenta) -> str:
+    """La cuenta donde se deshace un movimiento, para los textos de anular y eliminar."""
+    destino = svc.cuenta_devolucion(cuenta)
+    return f"'{destino.CuentaNombre}'" + ("" if destino is cuenta else
+                                          f" (el bolsillo '{cuenta.CuentaNombre}' ya se eliminó)")
+
+
 def panel_eliminacion(mov) -> None:
     """Confirma y ejecuta la eliminación definitiva del movimiento seleccionado."""
     activo = mov.MovimientoEstado == "A"
@@ -784,7 +791,7 @@ def panel_eliminacion(mov) -> None:
         if activo:
             efecto = ("se resta del" if es_ingreso else "se devuelve al") + (
                 " cupo disponible" if cuenta.CuentaTipo == "TCR" else " saldo")
-            st.caption(f"El monto {efecto} de '{cuenta.CuentaNombre}' y el movimiento se borra del histórico "
+            st.caption(f"El monto {efecto} de {texto_devolucion(cuenta)} y el movimiento se borra del histórico "
                        "(no se puede deshacer). Si era el gasto de una lista de compras, la lista queda sin gasto "
                        "registrado.")
         else:
@@ -882,7 +889,7 @@ def panel_anulacion(mov) -> None:
                     f"{svc.codigo_moneda(cuenta)}** · "
                     f"{escape(cuenta.CuentaNombre)}  \n<small>{escape(mov.MovimientoDescripcion or '')}</small>",
                     unsafe_allow_html=True)
-        st.caption(f"La anulación {efecto} de '{cuenta.CuentaNombre}'. El movimiento queda en el histórico como "
+        st.caption(f"La anulación {efecto} de {texto_devolucion(cuenta)}. El movimiento queda en el histórico como "
                    "anulado. Si era el gasto de una lista de compras, podrás volver a registrarlo desde esa lista.")
         if st.button(":material/block: Confirmar anulación", type="primary", key=f"fin_anular_{mov.MovimientoId}"):
             with SessionLocal() as db:
@@ -893,7 +900,7 @@ def panel_anulacion(mov) -> None:
                     return
             extra = (f" La lista de compras #{res.lista_compra_id} quedó sin gasto registrado."
                      if res.lista_compra_id else "")
-            flash(f"Movimiento #{mov.MovimientoId} anulado; '{cuenta.CuentaNombre}' quedó ajustada.{extra}")
+            flash(f"Movimiento #{mov.MovimientoId} anulado; '{svc.cuenta_devolucion(cuenta).CuentaNombre}' quedó ajustada.{extra}")
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1  # limpia la selección
             st.rerun()
 
