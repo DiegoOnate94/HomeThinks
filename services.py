@@ -4910,10 +4910,12 @@ def _cuenta_en_uso(db: Session, cuenta_id: int) -> bool:
 
 def eliminar_cuenta(db: Session, familia_id: int, cuenta_id: int) -> bool:
     """Elimina la cuenta si no tiene movimientos; si los tiene, la inactiva para conservar el histórico.
-    Un bolsillo debe estar en cero.
+    Un bolsillo debe estar en cero, y la cuenta no puede tener CDT activos.
 
     Devuelve True si se eliminó y False si se inactivó. Si era la principal, pasa a serlo otra activa.
     """
+    from models import CDT
+
     cuenta = _get_cuenta(db, familia_id, cuenta_id)
     _exigir_gestion_cuenta(cuenta)
     activos = [b.CuentaNombre for b in bolsillos_activos(cuenta)]
@@ -4925,6 +4927,11 @@ def eliminar_cuenta(db: Session, familia_id: int, cuenta_id: int) -> bool:
         # Sin esto, su dinero desaparecería del total de la cuenta.
         raise ServiceError(f"El bolsillo '{cuenta.CuentaNombre}' tiene {_fmt_saldo(cuenta, saldo)}: déjalo en cero con "
                            "«Mover dinero» antes de eliminarlo.")
+    cdts = db.scalars(select(CDT).where(CDT.CuentaId == cuenta_id, CDT.CDTEstado == "A").order_by(CDT.CDTId)).all()
+    if cdts:
+        # Su capital y sus intereses solo pueden llegar a esta cuenta: cerrada, el CDT no se podría liquidar.
+        raise ServiceError(f"'{cuenta.CuentaNombre}' tiene CDT sin liquidar ({', '.join(map(nombre_cdt, cdts))}): "
+                           "liquídalos o cancélalos en «CDT» antes de eliminarla.")
     eliminada = not _cuenta_en_uso(db, cuenta_id)
     with _transaccion(db):
         _desvincular_cuenta(db, cuenta)  # si estaba compartida, las otras familias la conservan

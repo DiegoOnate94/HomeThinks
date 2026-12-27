@@ -286,8 +286,8 @@ def tarjeta_cdt(cdt) -> None:
         total_neto = sum(num(p.CDTPagoMontoNeto) for p in cdt.pagos)
         cobrado = sum(num(p.CDTPagoMontoNeto) for p in cdt.pagos if p.CDTPagoEstado == "C")
         c = st.columns(3)
-        c[0].metric("Capital invertido", _m(cdt.CDTMontoInvertido, mon))
-        c[1].metric("Intereses netos", _m(total_neto, mon),
+        c[0].metric("Capital invertido", svc.fmt_monto(cdt.CDTMontoInvertido, mon))
+        c[1].metric("Intereses netos", svc.fmt_monto(total_neto, mon),
                     delta=f"{_m(cobrado, mon)} cobrados" if cobrado else None, delta_color="off",
                     help=f"Retención aplicada: {_pct(cdt.CDTRetencionPct or 0)}.")
         c[2].metric("Vencimiento", cdt.CDTFechaVencimiento.strftime("%d/%m/%Y"),
