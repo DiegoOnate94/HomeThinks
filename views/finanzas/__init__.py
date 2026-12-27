@@ -1473,8 +1473,8 @@ def recalcular_cupo(tarjeta, deuda: float, compras: float, cargos: float) -> Non
 
 
 def compras_registradas(db, tarjeta, compras: list, estado) -> None:
-    """`compras`: todas las de la tarjeta, también las anuladas. El valor de cada compra se reparte en una
-    columna por etiqueta; debajo va lo que paga cada una en este corte, como en «Pagar tarjeta», y su saldo."""
+    """`compras`: todas las de la tarjeta, también las anuladas. La cuota del corte de cada compra se reparte
+    en una columna por etiqueta (suman «Total cuota»); debajo va lo que paga cada una en este corte, como en «Pagar tarjeta», y su saldo."""
     todas = compras
     moneda, unidad = moneda_de(tarjeta), svc.unidad_moneda(tarjeta)
     with st.container(border=True):
@@ -1494,8 +1494,11 @@ def compras_registradas(db, tarjeta, compras: list, estado) -> None:
                  f"{firma_filas((x.CompraTarjetaId, x.CompraTarjetaEstado) for x in compras)}")
         etiquetas = svc.etiquetas_de_compras(compras)
         # Con prefijo: una etiqueta puede llamarse como otra columna («Cuota», «Saldo»…).
+        # Sin cuota en este corte (pagada, anulada o del próximo corte) van en «—».
+        cuotas_compra = {l.compra.CompraTarjetaId: svc.repartir_por_etiqueta(l.compra, l.total, unidad)
+                         for l in (estado.lineas if estado else [])}
         filas_tabla = [fila_compra(x, estado, moneda) | {f"etq_{e}": moneda(r[e]) if e in r else "—" for e in etiquetas}
-                       for x in compras for r in [svc.repartir_por_etiqueta(x, x.CompraTarjetaValorTotal, unidad)]]
+                       for x in compras for r in [cuotas_compra.get(x.CompraTarjetaId, {})]]
         # El valor va junto a la fecha para que se vea sin desplazar la tabla en móvil.
         evento = st.dataframe(filas_tabla, hide_index=True, width="stretch",
                               key=clave, on_select="rerun", selection_mode="single-row",
@@ -1503,7 +1506,7 @@ def compras_registradas(db, tarjeta, compras: list, estado) -> None:
                                             *(f"etq_{e}" for e in etiquetas), "Subcategoría", "Cuota", "Tasa",
                                             "Capital del mes", "Interés del mes", "Total cuota"),
                               column_config={f"etq_{e}": st.column_config.TextColumn(
-                                  e, help="Parte del valor total de la compra que le corresponde")
+                                  e, help="Parte de la cuota de este corte (capital e intereses) que le corresponde")
                                   for e in etiquetas})
         filas = evento.selection.rows if evento else []
         panel_compra(compras[filas[0]] if filas and filas[0] < len(compras) else None)

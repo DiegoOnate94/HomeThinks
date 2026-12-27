@@ -147,7 +147,7 @@
 
 ## Etiquetas en «Compras registradas»
 
-- La tabla de Tarjetas lleva una columna por etiqueta (claves `etq_<nombre>`, `svc.etiquetas_de_compras()`) con su parte del **valor total** de la compra, no de la cuota: las del próximo corte tienen cuota 0 y saldrían vacías. Debajo, el cuadro «Total por etiqueta» (`tabla_total_etiquetas()`, el mismo de «Pagar tarjeta») lleva lo que paga cada una en el corte (`svc.cuotas_por_etiqueta(estado)`, suma el pago mínimo) y el «Saldo de las compras». «Falta por pagar» sale solo si ya hubo pagos en el periodo, con `reparto_pago_tarjeta(..., "minimo", compras=)`. Si ninguna compra tiene etiquetas, no se muestran.
+- La tabla de Tarjetas lleva una columna por etiqueta (claves `etq_<nombre>`, `svc.etiquetas_de_compras()`) con su parte de la **cuota del corte** (capital e intereses, `linea.total`), no del valor total de la compra: suman «Total cuota», y las compras sin cuota en este corte (próximo corte, pagadas, anuladas) van en «—». Debajo, el cuadro «Total por etiqueta» (`tabla_total_etiquetas()`, el mismo de «Pagar tarjeta») lleva lo que paga cada una en el corte (`svc.cuotas_por_etiqueta(estado)`, suma el pago mínimo) y el «Saldo de las compras». «Falta por pagar» sale solo si ya hubo pagos en el periodo, con `reparto_pago_tarjeta(..., "minimo", compras=)`. Si ninguna compra tiene etiquetas, no se muestran.
 
 ## Subcategoría del presupuesto por etiqueta
 
