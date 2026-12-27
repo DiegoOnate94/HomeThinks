@@ -229,7 +229,7 @@ def form_nuevo_prestamo(tipo: str, cuentas: list, personas: list[str]) -> None:
         st.caption(":material/payments: Sin cuenta: se registra la deuda pero no se toca ningún saldo.")
     if existente or cuenta is None:
         if st.toggle(t["parcial"], key=f"{k}_parcial"):
-            saldo = _input_valor(st, t["saldo_parcial"], cuenta, f"{k}_saldo_{int(monto)}",
+            saldo = _input_valor(st, t["saldo_parcial"], cuenta, f"{k}_saldo_{monto:.2f}",
                                  value=float(monto), max_value=float(monto))
     mon = cuenta.moneda if cuenta else None
     if monto > 0 and tasa > 0:
@@ -433,13 +433,13 @@ def tarjeta_prestamo(prestamo, t: dict) -> None:
         st.caption(" · ".join(detalle))
         intereses = svc.intereses_prestamo(prestamo)
         c = st.columns(3)
-        c[0].metric(t["pendiente_uno"], _m(prestamo.PrestamoSaldo, mon))
-        c[1].metric(t["pagado_uno"], _m(svc.recuperado_prestamo(prestamo), mon),
+        c[0].metric(t["pendiente_uno"], svc.fmt_monto(prestamo.PrestamoSaldo, mon))
+        c[1].metric(t["pagado_uno"], svc.fmt_monto(svc.recuperado_prestamo(prestamo), mon),
                     delta=f"+ {_m(intereses, mon)} intereses" if intereses > 0 else None, delta_color="off")
         cuota = svc.proxima_cuota_prestamo(prestamo)
         if cuota:
             atrasadas = svc.cuotas_atrasadas_prestamo(prestamo)
-            c[2].metric("Próxima cuota", _m(cuota.monto, mon),
+            c[2].metric("Próxima cuota", svc.fmt_monto(cuota.monto, mon),
                         delta=f"{cuota.fecha.strftime('%d/%m/%Y')} · "
                               + (plural(atrasadas, "cuota atrasada", "cuotas atrasadas") if atrasadas
                                  else _cuando(cuota.fecha)),
