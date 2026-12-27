@@ -497,7 +497,9 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
         "Cuenta de pago", op_cta, lambda i: "No registrar en Finanzas" if i is None else svc.etiqueta_cuenta(por_cta[i]),
         f"lc_cuenta_{lid}", index=op_cta.index(principal_id) if principal_id in por_cta else 0,
         placeholder="No registrar en Finanzas")
-    c = st.columns(2)  # debajo de la cuenta: la subcategoría y, si hace falta, la de lo que no tiene pasillo
+    # Debajo de la cuenta: la subcategoría y, si hace falta, la de lo que no tiene pasillo (su rótulo puede ocupar
+    # dos líneas: los campos se alinean por abajo).
+    c = st.columns(2, vertical_alignment="bottom")
     # "Según el pasillo" es una opción más de la subcategoría, elegida por defecto si hay pasillos con categoría.
     op_sub = [POR_PASILLO, *op_sub] if mapa else op_sub
     elegida = c[0].selectbox(
