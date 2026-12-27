@@ -156,6 +156,8 @@
 - Las cuotas, los intereses y el reparto entre etiquetas de una tarjeta se redondean con `svc.unidad_moneda(cuenta)`: al peso en COP y al centavo en otras monedas.
 - El pago de un préstamo propone la cuenta principal si es de su moneda; si no, la cuenta del préstamo (`_selector_cuenta(preferida=)`).
 
+- **Totales en pesos:** los movimientos de cuentas en otra moneda no suman en los ingresos y gastos del mes, la tendencia, los gastos por categoría ni el presupuesto (`_en_moneda_base()`, ya incluida en `_partes_movimientos()`); siguen en Transacciones con «Otra moneda» en la columna «Presupuesto». Por eso, de una cuenta privada en otra moneda los demás no ven ningún gasto (`_filtro_movimientos()`, `recurrentes_visibles()`). El Dashboard avisa si hay cuentas en otra moneda (`ResumenInicio.cuentas_otra_moneda`).
+
 ## Cargos del corte de la tarjeta
 
 - Los intereses y la cuota de manejo de cada corte se cargan como dos Gastos (`registrar_cargos_tarjeta()`). `CuentaUltimoCargoCorte` anota el corte, pero no basta: un cargo cuenta como cargado solo si su Gasto sigue activo (`EstadoTarjeta.intereses_cargados`, `manejo_cargado`), porque pudo anularse o eliminarse. `estados_cuenta_tarjetas()` lo reconoce por la descripción (`_texto_cargo()`), en la misma consulta de los pagos: no cambiar ese texto ni permitir editarlo. Volver a cargar registra solo el que falta. Lo ya cargado y sin pagar es `cargados_por_pagar`.

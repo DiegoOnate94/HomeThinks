@@ -70,7 +70,7 @@ TEXTOS = {
         "cuenta_pago": "¿De dónde sale el pago?",
         "cuenta_pago_ayuda": "El capital se descuenta del saldo de la cuenta (no es gasto).",
         "interes_tipo": "Gasto",
-        "interes_nota": "Los intereses se registran como gasto en la cuenta (cuentan en el presupuesto).",
+        "interes_nota": "Los intereses se registran como gasto en la cuenta (en pesos, cuentan en el presupuesto).",
         "sub_interes": "Subcategoría del gasto por intereses",
         "mov_cuenta": "llegó a",
         "vacio": "No le debes dinero a nadie.",

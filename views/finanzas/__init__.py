@@ -791,7 +791,8 @@ def panel_subcategoria(mov, subcategorias: list) -> None:
         if es_gasto:
             afecta = toggle_presupuesto(mov, key=f"fin_mov_editpres_{mov.MovimientoId}")
         st.caption("Solo cambia la clasificación: el monto y la cuenta no se modifican."
-                   + (" Un gasto pasa a contar en el presupuesto de la nueva subcategoría." if es_gasto else ""))
+                   + (" Un gasto pasa a contar en el presupuesto de la nueva subcategoría."
+                      if es_gasto and es_moneda_base(mov.cuenta) else ""))
         sin_cambios = sub_id == mov.SubCategoriaId and afecta == bool(mov.MovimientoAfectaPresupuesto)
         if st.button("Guardar", type="primary", disabled=sin_cambios, key=f"fin_mov_editsub_ok_{mov.MovimientoId}"):
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
@@ -801,7 +802,12 @@ def panel_subcategoria(mov, subcategorias: list) -> None:
 
 
 def toggle_presupuesto(mov, key: str) -> bool:
-    """Interruptor «Cuenta en el presupuesto» de un gasto (MovimientoAfectaPresupuesto)."""
+    """Interruptor «Cuenta en el presupuesto» de un gasto (MovimientoAfectaPresupuesto). En otra moneda no se ofrece:
+    esos gastos nunca suman al presupuesto."""
+    if not es_moneda_base(mov.cuenta):
+        st.caption(":material/currency_exchange: Los gastos en otra moneda no suman en los gastos del mes ni en el "
+                   "presupuesto.")
+        return bool(mov.MovimientoAfectaPresupuesto)
     return st.toggle("Cuenta en el presupuesto", value=bool(mov.MovimientoAfectaPresupuesto), key=key,
                      disabled=not svc.saldo_visible(mov.cuenta),
                      help="Desactívalo para que este gasto no sume al presupuesto de su subcategoría (por ejemplo, "
@@ -916,7 +922,8 @@ def form_movimiento(db) -> None:
         repartido = monto > 0 and sum(m for e, m in compra.get("etiquetas", []) if subs_etq.get(e)) >= monto
         falta_sub = con_gasto and not repartido and bool(categorias) and (cat_id is None or (bool(subs) and sub_id is None))
         if falta_sub:
-            st.caption("Elige la categoría y la subcategoría del gasto para que cuente en el presupuesto.")
+            st.caption("Elige la categoría y la subcategoría del gasto"
+                       + (" para que cuente en el presupuesto." if es_moneda_base(cuenta_sel) else "."))
         if st.button("Registrar movimiento", type="primary", disabled=monto <= 0 or falta_sub or not valido,
                      key="fin_mov_guardar"):
             if es_compra:
@@ -1221,7 +1228,8 @@ def opciones_compra(tarjeta, valor: float, k: str, etiquetas: Iterable[str], *, 
     if not afecta_cupo:
         st.caption(":material/info: Solo se guarda el detalle: el cupo disponible no cambia.")
     elif registrar_gasto:
-        st.caption(f":material/info: Se descuentan {monto_cuenta(valor, tarjeta)} del cupo y se registra un gasto (cuenta en el presupuesto).")
+        st.caption(f":material/info: Se descuentan {monto_cuenta(valor, tarjeta)} del cupo y se registra un gasto "
+                   f"{'(cuenta en el presupuesto)' if es_moneda_base(tarjeta) else '(en otra moneda: no suma al presupuesto)'}.")
     else:
         st.caption(f":material/info: Se descuentan {monto_cuenta(saldo, tarjeta)} (saldo pendiente) del cupo **sin registrar gasto**.")
     return {"cuotas": int(cuotas), "tasa": tasa, "saldo": saldo, "etiquetas": reparto,
@@ -2158,7 +2166,8 @@ def historial_transacciones(db) -> None:
                                width=150,
                                help="Si el gasto cuenta en el presupuesto. Cuenta: su subcategoría tiene tope ese "
                                     "mes · Cuenta en parte: solo la de algunas etiquetas de la compra · Excluido: se marcó para no contar · Sin tope: su subcategoría no tiene "
-                                    "presupuesto ese mes · Sin subcategoría. Se cambia al seleccionar la fila.")})
+                                    "presupuesto ese mes · Sin subcategoría · Otra moneda: solo suman los gastos en "
+                                    "pesos. Se cambia al seleccionar la fila.")})
         if periodo is None and len(transacciones) == MOV_RECIENTES:
             st.caption("Se muestran solo las más recientes: elige un mes en **Periodo** para ver las anteriores.")
         st.caption("Las transferencias no cuentan como ingreso ni gasto. El gasto de una compra con tarjeta se "

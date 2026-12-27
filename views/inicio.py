@@ -533,6 +533,9 @@ def render(db) -> None:
         st.caption(f":material/lock: Saldos, CDT, créditos, préstamos, deuda en tarjetas y patrimonio no incluyen "
                    f"{plural(r.cuentas_ocultas, 'cuenta privada', 'cuentas privadas')} de otra persona. De sus "
                    "movimientos solo suman los gastos del presupuesto.")
+    if r.cuentas_otra_moneda:
+        st.caption(f":material/currency_exchange: Los totales son en pesos: no incluyen "
+                   f"{plural(r.cuentas_otra_moneda, 'cuenta', 'cuentas')} en otra moneda ni sus movimientos.")
 
     _seccion("Finanzas")
     # En móvil los gráficos pasan al final (styles.py, .st-key-ini_graficos): primero lo diario, vencimientos y

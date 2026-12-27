@@ -4379,10 +4379,19 @@ def _parte_en_subcategorias(subs: list[int]):
         .correlate(Movimiento).exists())
 
 
+def _en_moneda_base(familia_id: int):
+    """Condición para los `Movimiento` de cuentas en pesos (COP). Los de otra moneda no suman en los totales del mes
+    ni en el presupuesto: no hay tasa de cambio para convertirlos."""
+    return Movimiento.CuentaId.not_in(
+        select(Cuenta.CuentaId).where(Cuenta.FamiliaId == familia_id, Cuenta.MonedaId != DEFAULT_MONEDA_ID))
+
+
 def _partes_movimientos(familia_id: int, *condiciones):
     """Subconsulta con los `Movimiento` que cumplen `condiciones`, separando de las compras con tarjeta la parte de
     cada etiqueta que tiene subcategoría propia. Columnas: mov_id, fecha, tipo_id, categoria_id, sub_id, afecta y
-    monto; las partes de un movimiento suman su monto. Toda suma por categoría o subcategoría debe salir de aquí."""
+    monto; las partes de un movimiento suman su monto. Toda suma por categoría o subcategoría debe salir de aquí.
+    Solo incluye los de cuentas en pesos."""
+    condiciones = (*condiciones, _en_moneda_base(familia_id))
     asignado = (
         select(CompraTarjeta.MovimientoId.label("mov_id"),
                func.sum(CompraTarjetaEtiqueta.CompraTarjetaEtiquetaMonto).label("total"))
@@ -4412,7 +4421,8 @@ def _partes_movimientos(familia_id: int, *condiciones):
 
 def _filtro_movimientos(db: Session, familia_id: int):
     """Condición para los `Movimiento` que puede ver quien usa la app: todos los de las cuentas que ve y, de las
-    privadas de otra persona, solo los gastos que cuentan en un presupuesto (subcategoría con tope en ese mes).
+    privadas de otra persona, solo los gastos que cuentan en un presupuesto (en pesos y de una subcategoría con tope
+    en ese mes).
     La deben usar las listas y también los totales: si no, lo oculto se deduciría de la suma."""
     ocultas = _ids_cuentas_ocultas(db, familia_id)
     if not ocultas:
@@ -4434,7 +4444,7 @@ def _filtro_movimientos(db: Session, familia_id: int):
     memoria[clave] = or_(
         Movimiento.CuentaId.not_in(ocultas),
         and_(Movimiento.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID, Movimiento.TransferenciaId.is_(None),
-             or_(false(), *en_presupuesto)))
+             _en_moneda_base(familia_id), or_(false(), *en_presupuesto)))
     return memoria[clave]
 
 
@@ -4448,7 +4458,8 @@ def recurrentes_visibles(db: Session, familia_id: int) -> list[MovimientoRecurre
     subs = {sub_id for anio, mes, sub_id in _topes_presupuesto(db, familia_id)
             if (anio, mes) == (periodo.anio, periodo.mes)}
     return [r for r in recs if saldo_visible(r.cuenta)
-            or (r.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID and r.SubCategoriaId is not None
+            or (r.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID and r.cuenta.MonedaId == DEFAULT_MONEDA_ID
+                and r.SubCategoriaId is not None
                 and r.SubCategoriaId in subs)]
 
 
@@ -5820,6 +5831,7 @@ ESTADOS_PRESUPUESTO = {
     "E": "Excluido",
     "T": "Sin tope",
     "N": "Sin subcategoría",
+    "M": "Otra moneda",
 }
 
 
@@ -5827,7 +5839,7 @@ def estado_presupuesto_movimientos(db: Session, familia_id: int, movimientos: It
                                    compras: Iterable[CompraTarjeta] = ()) -> dict[int, str]:
     """{MovimientoId: código de ESTADOS_PRESUPUESTO} de los gastos activos (no transferencias): `S` si suma al
     presupuesto (subcategoría con tope en el mes del gasto), `E` si se excluyó a mano, `T` si su subcategoría no
-    tiene tope ese mes y `N` si no tiene subcategoría. Los demás movimientos no aparecen.
+    tiene tope ese mes, `N` si no tiene subcategoría y `M` si su cuenta no es en pesos. Los demás movimientos no aparecen.
     `compras`: las compras con tarjeta de esos gastos, con su reparto cargado; si unas etiquetas suman al presupuesto
     y el resto no, el código es `P`."""
     repartos = {c.MovimientoId: c for c in compras if c.MovimientoId is not None}
@@ -5839,7 +5851,9 @@ def estado_presupuesto_movimientos(db: Session, familia_id: int, movimientos: It
     topes = _topes_presupuesto(db, familia_id)
     resultado = {}
     for m in gastos:
-        if not m.MovimientoAfectaPresupuesto:
+        if m.cuenta.MonedaId != DEFAULT_MONEDA_ID:
+            resultado[m.MovimientoId] = "M"
+        elif not m.MovimientoAfectaPresupuesto:
             resultado[m.MovimientoId] = "E"
         else:
             p = periodo_de_fecha(m.MovimientoFecha, dia)
@@ -6084,7 +6098,8 @@ def _rango_mes(db: Session, familia_id: int, anio: int, mes: int) -> tuple[date,
 
 
 def totales_mes(db: Session, familia_id: int, anio: int, mes: int) -> TotalesMes:
-    """Ingresos y gastos activos del mes. Las transferencias entre cuentas propias no cuentan."""
+    """Ingresos y gastos activos del mes, solo de cuentas en pesos. Las transferencias entre cuentas propias no
+    cuentan."""
     return totales_meses(db, familia_id, [(anio, mes)])[0]
 
 
@@ -10234,6 +10249,7 @@ class ResumenInicio:
     por_comprar: list[Articulo]
     listas_pendientes: list[ListaCompra]
     cuentas_ocultas: int = 0  # cuentas privadas de otra persona: no suman en saldos, deuda ni patrimonio
+    cuentas_otra_moneda: int = 0  # cuentas y tarjetas visibles que no son en pesos: no suman en ningún total
 
     @property
     def patrimonio_neto(self) -> Decimal:
@@ -10363,4 +10379,6 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
         por_comprar=por_comprar,
         listas_pendientes=listar_listas_compra(db, familia_id, estado="P", resumen=True),
         cuentas_ocultas=sum(1 for c in todas if c.CuentaPadreId is None and not saldo_visible(c)),
+        cuentas_otra_moneda=sum(1 for c in todas if c.CuentaPadreId is None and saldo_visible(c)
+                                and c.MonedaId != DEFAULT_MONEDA_ID),
     )

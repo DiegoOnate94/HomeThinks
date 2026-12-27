@@ -283,7 +283,8 @@ def render(db) -> None:
             with st.container(border=True):
                 st.markdown("#### :material/trending_up: Ejecución por rubro")
                 st.caption(f":green[:material/check_circle:] bajo {UMBRAL_ALERTA} % · :orange[:material/warning:] desde {UMBRAL_ALERTA} % · :red[:material/error:] más de 100 %. "
-                           "Solo cuentan gastos activos; las transferencias no suman.")
+                           "Solo cuentan gastos activos en pesos; las transferencias y los gastos en otra moneda "
+                           "no suman.")
                 etiqueta_actual = object()
                 pasillos = svc.pasillos_por_subcategoria(svc.pasillos_con_subcategoria(db, familia_id()))
                 for e in ejecucion:  # ya viene ordenada por etiqueta
