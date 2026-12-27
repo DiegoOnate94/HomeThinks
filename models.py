@@ -963,6 +963,21 @@ class ListaCompraDetalle(Base):
     lista: Mapped["ListaCompra"] = relationship(back_populates="detalles")
     articulo: Mapped["Articulo"] = relationship()
     supermercado: Mapped[Optional["Supermercado"]] = relationship()
+    marca: Mapped[Optional["ListaCompraMarca"]] = relationship(cascade="all, delete-orphan")
+
+
+class ListaCompraMarca(Base):
+    """Lo marcado y escrito en un artículo de una lista pendiente mientras se hace la compra. Se borra al comprarlo
+    (`finalizar_lista_compra`) o al quitarlo de la lista. Sin fila = sin marcar."""
+    __tablename__ = "ListaCompraMarca"
+
+    ListaCompraDetalleId: Mapped[int] = mapped_column(
+        ForeignKey("ListaCompraDetalle.ListaCompraDetalleId"), primary_key=True, autoincrement=False)
+    MarcaComprado: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    MarcaTotal: Mapped[Optional[Decimal]] = mapped_column(MONTO)  # total pagado escrito
+    MarcaCantidad: Mapped[Decimal] = mapped_column(MONTO, nullable=False)
+    # Cantidad de la lista cuando se escribió MarcaCantidad: si la lista cambia (Recalcular), lo escrito ya no vale.
+    MarcaCantidadLista: Mapped[Decimal] = mapped_column(MONTO, nullable=False)
 
 
 class ListaCompraMovimiento(Base):

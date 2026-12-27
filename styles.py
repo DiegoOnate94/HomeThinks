@@ -1660,6 +1660,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
    rcr_, cred_, prs_, cdt_, hog_, mic_, cal_ y usr_encabezado): título a la izquierda y "Nuevo artículo" /
    "Importar Excel" a la derecha; si no caben, los botones pasan debajo del título. */
 .st-key-art_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
+.st-key-ini_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
 .st-key-rec_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
 .st-key-menu_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
 .st-key-lc_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"],
@@ -1683,6 +1684,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   margin-bottom: 0.75rem;
 }
 .st-key-art_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+.st-key-ini_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
 .st-key-rec_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
 .st-key-menu_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
 .st-key-lc_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
@@ -1704,6 +1706,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   flex: 1 1 18rem !important;
 }
 .st-key-art_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
+.st-key-ini_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
 .st-key-rec_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
 .st-key-menu_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
 .st-key-lc_encabezado > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2),
@@ -1723,6 +1726,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   flex: 0 1 auto !important;
 }
 .st-key-art_encabezado .ht-page-header,
+.st-key-ini_encabezado .ht-page-header,
 .st-key-rec_encabezado .ht-page-header,
 .st-key-menu_encabezado .ht-page-header,
 .st-key-lc_encabezado .ht-page-header,
@@ -2669,7 +2673,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
 }
 /* ---------- Transacciones: "Registro rápido" y "Transferencia" en el teléfono ----------
-   Tipo, las cuentas y Descripción ocupan toda la línea; Categoría | Subcategoría y Monto | Fecha van de a dos. */
+   Tipo, las cuentas y Descripción ocupan toda la línea; Monto | Fecha y Categoría | Subcategoría van de a dos. */
 @media (max-width: 640px) {
   /* (ya no están en una tarjeta sino en su ventana corrediza: solo el espacio entre campos) */
   [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is(.st-key-fin_mov_fila_1, .st-key-fin_tra_fila_1)) {
@@ -4710,7 +4714,7 @@ def _render_html(html: str, sidebar: bool = False) -> None:
     target.markdown(_compact(html), unsafe_allow_html=True)
 
 
-def render_sidebar_brand(title: str = "HOMETHINKS", subtitle: str = "Control Panel", sidebar: bool = True) -> None:
+def render_sidebar_brand(title: str = "HOMETHINKS", subtitle: str = "Panel del hogar", sidebar: bool = True) -> None:
     """Marca de la aplicación en la parte superior del sidebar. Con `sidebar=False` se dibuja en el contenedor
     actual (app.py la pone dentro de `sb_marca`, con el botón que lleva al Dashboard)."""
     _render_html(
@@ -4723,7 +4727,7 @@ def render_sidebar_brand(title: str = "HOMETHINKS", subtitle: str = "Control Pan
     )
 
 
-def render_login_brand(titulo: str = "", detalle: str = "", sub: str = "Control Panel") -> None:
+def render_login_brand(titulo: str = "", detalle: str = "", sub: str = "Panel del hogar") -> None:
     """Logo y marca en la tarjeta de inicio de sesión. El nombre de la pantalla va en `sub`, o debajo en `titulo`."""
     pantalla = (f"<div class='ht-login-heading' role='heading' aria-level='2'>{escape(titulo)}</div>"
                 f"<div class='ht-login-detail'>{escape(detalle)}</div>") if titulo else ""

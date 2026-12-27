@@ -4,6 +4,7 @@ from decimal import Decimal
 from html import escape
 
 import streamlit as st
+from sqlalchemy.exc import SQLAlchemyError
 
 import reloj
 import services as svc
@@ -12,7 +13,7 @@ from database import SessionLocal
 from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, moneda_unitaria,
                           mostrar_flash, nombre_frecuencia, num, pedir_recarga, porcentaje, recargar_si_pedido, seccion_segura,
                           selector_id, solo_lectura, usuario_id, firma_filas)
-from views.finanzas import editor_reparto, input_sale_de_cuenta, input_tasa, monto_cuenta
+from views.finanzas import avisar_saldo, editor_reparto, input_sale_de_cuenta, input_tasa, monto_cuenta, texto_disponible
 from views.sesion import sesion_ventana
 
 SIN_PASILLO = "Sin pasillo"
@@ -307,21 +308,80 @@ CABECERA_TABLA = ("<span class='ht-lc-cab'><span></span><span></span><span>Canti
 
 def descartar_marcas(listas: list) -> None:
     """Olvida lo marcado de las listas que ya no están pendientes (compradas o eliminadas)."""
-    vigentes = {f"lc_marcas_{l.ListaCompraId}" for l in listas if l.ListaEstado == "P"}
-    for clave in [c for c in st.session_state if str(c).startswith("lc_marcas_") and c not in vigentes]:
+    prefijos = ("lc_marcas_", "lc_guardadas_")
+    vigentes = {f"{p}{l.ListaCompraId}" for l in listas if l.ListaEstado == "P" for p in prefijos}
+    for clave in [c for c in st.session_state if str(c).startswith(prefijos) and c not in vigentes]:
         del st.session_state[clave]
+
+
+def cantidad_lista(det) -> float:
+    """Cantidad que propone la lista para el artículo."""
+    return num(det.ListaCompraDetalleCantidadComprada or det.ListaCompraDetalleCantidad)
+
+
+def cargar_marcas(lista) -> None:
+    """Trae a la sesión del navegador las marcas guardadas en la base que esta sesión no conocía: tras recargar la
+    página, o si otra persona de la familia marcó desde su equipo. `lc_guardadas_<lista>` es lo último que se leyó o
+    guardó de cada artículo; lo marcado aquí que aún no se guardó no se toca. Llamarla solo al dibujar la página
+    completa: en el fragmento, `lista` es la de la última carga y no lo que hay en la base."""
+    lid, estado = lista.ListaCompraId, st.session_state
+    marcas = estado.setdefault(f"lc_marcas_{lid}", {})
+    guardadas = estado.setdefault(f"lc_guardadas_{lid}", {})
+    for det in lista.detalles:
+        k, marca = det.ListaCompraDetalleId, svc.marca_de_detalle(det)
+        if marca == guardadas.get(k):
+            continue
+        guardadas[k] = marca
+        base = cantidad_lista(det)
+        cant_key = f"lc_cant_{k}_{base:g}"
+        if marca is None:
+            marcas.pop(k, None)
+            valores = {f"lc_chk_{k}": False, f"lc_total_{k}": 0.0, cant_key: base}
+        else:
+            cantidad = marca.cantidad if marca.cantidad_lista == base else base
+            marcas[k] = {"comprado": marca.comprado, "total": marca.total, "cant_key": cant_key, "cantidad": cantidad}
+            valores = {f"lc_chk_{k}": marca.comprado, f"lc_total_{k}": marca.total or 0.0, cant_key: cantidad}
+        # Solo los campos que ya están en pantalla; los demás toman su valor de `marcas` al dibujarse.
+        for clave, valor in valores.items():
+            if clave in estado:
+                estado[clave] = valor
+
+
+def guardar_marcas(lista, leidas: dict) -> None:
+    """Guarda en la base lo que cambió desde la última vez. Va al final del fragmento, con la lista ya dibujada, para
+    que la marca se vea sin esperar a la base. Si falla o se interrumpe, se reintenta con la siguiente acción."""
+    guardadas = st.session_state.setdefault(f"lc_guardadas_{lista.ListaCompraId}", {})
+    cambios = {}
+    for det in lista.detalles:
+        k = det.ListaCompraDetalleId
+        m = leidas[k]
+        marca = (svc.MarcaCompra(bool(m["comprado"]), round(m["total"], 4) if m["total"] else None,
+                                 round(m["cantidad"], 4), cantidad_lista(det))
+                 if m["comprado"] or m["total"] else None)
+        if marca != guardadas.get(k):
+            cambios[k] = marca
+    if not cambios:
+        return
+    try:
+        with SessionLocal() as db:
+            svc.guardar_marcas_lista(db, familia_id(), lista.ListaCompraId, cambios)
+    except (svc.ServiceError, SQLAlchemyError) as e:
+        motivo = str(e) if isinstance(e, svc.ServiceError) else "No hay conexión con la base de datos."
+        st.warning(f"Lo último que marcaste aún no se guardó y se perdería al recargar la página. {motivo}")
+        return
+    guardadas.update(cambios)
 
 
 def leer_marca(marcas: dict, det) -> dict:
     """Lo marcado y escrito de un artículo de la lista pendiente. Streamlit olvida los campos que no se dibujan (pasillo
     plegado, otra pantalla), así que se guarda aparte, en `marcas` ({ListaCompraDetalleId: ...}); si el campo está a la
-    vista vale lo suyo. `total` en None = nunca se marcó."""
+    vista vale lo suyo. `total` en None = nunca se marcó. En la base lo guarda `guardar_marcas()`."""
     k, estado = det.ListaCompraDetalleId, st.session_state
     antes = marcas.get(k, {})
     # La cantidad guardada va en la clave: si cambia (Recalcular, Agregar marcados o el mismo artículo agregado otra
     # vez), el campo se recrea con ella. Borrar la clave no basta: el navegador seguiría mostrando y enviando la
     # cantidad anterior.
-    cant_bd = num(det.ListaCompraDetalleCantidadComprada or det.ListaCompraDetalleCantidad)
+    cant_bd = cantidad_lista(det)
     cant_key = f"lc_cant_{k}_{cant_bd:g}"
     m = {"comprado": estado.get(f"lc_chk_{k}", antes.get("comprado", det.ListaCompraDetalleComprado)),
          "total": estado.get(f"lc_total_{k}", antes.get("total")), "cant_key": cant_key,
@@ -364,7 +424,7 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
             queda = (f"cupo disponible {monto_cuenta(cuenta.CuentaCupoDisponible, cuenta)}" if cuenta.CuentaTipo == "TCR"
                      else f"saldo {monto_cuenta(cuenta.CuentaSaldoActual, cuenta)}")
             queda = f" → {queda}" if svc.saldo_visible(cuenta) else ""
-            asiento = (f"\n\n:material/payments: **Gasto asentado en Finanzas** en **{cuenta.CuentaNombre}**{queda}:\n\n"
+            asiento = (f"\n\n:material/payments: **Gasto registrado en Finanzas** en **{cuenta.CuentaNombre}**{queda}:\n\n"
                        + texto_gastos(movs))
     lineas = []
     for a in abastecidos:
@@ -388,7 +448,7 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
                   f"{'Queda' if res.pendientes == 1 else 'Quedan'} {plural(res.pendientes, 'artículo')} por comprar en esta lista.")
     else:
         titulo = f"Compra cerrada por {moneda(costo_real)}."
-    flash(f"{titulo}{asiento}\n\nInventario abastecido:\n\n" + "\n".join(lineas))
+    flash(f"{titulo}{asiento}\n\nArtículos comprados:\n\n" + "\n".join(lineas))
     st.rerun()
 
 
@@ -489,12 +549,16 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
     por_sub = {s.SubCategoriaId: s for s in subcategorias}
     op_cta = [None, *por_cta] if cierre else list(por_cta)
     op_sub = [None, *por_sub]
-    cuenta_id = selector_id(  # el texto lleva el saldo de la cuenta
-        "Cuenta de pago", op_cta, lambda i: "No registrar en Finanzas" if i is None else svc.etiqueta_cuenta(por_cta[i]),
+    cuenta_id = selector_id(
+        "Cuenta de pago", op_cta, lambda i: "No registrar en Finanzas" if i is None else svc.etiqueta_cuenta_corta(por_cta[i]),
         f"lc_cuenta_{lid}", index=op_cta.index(principal_id) if principal_id in por_cta else 0,
         placeholder="No registrar en Finanzas")
+    if cuenta_id is not None:
+        texto_disponible(st, por_cta[cuenta_id])
     sale = (input_sale_de_cuenta(por_cta[cuenta_id], float(valor or 0), f"lc_sale_{lid}_{version}_{cuenta_id}")
             if cuenta_id is not None else None)
+    if cuenta_id is not None:
+        avisar_saldo(por_cta[cuenta_id], float(valor or 0) if sale is None else sale)
     # Debajo de la cuenta: la subcategoría y, si hace falta, la de lo que no tiene pasillo (su rótulo puede ocupar
     # dos líneas: los campos se alinean por abajo).
     c = st.columns(2, vertical_alignment="bottom")
@@ -526,7 +590,7 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
         st.caption(":material/signpost: Para cargar cada pasillo a su categoría del presupuesto en vez de toda la compra "
                    "a una sola, asígnalas en Artículos y Despensa › Pasillos.")
     if cierre and cuenta_id is None:
-        st.caption("La compra no se asentará como gasto en Finanzas.")
+        st.caption("La compra no se registrará como gasto en Finanzas.")
     elif cierre and not repartir:
         st.caption("Al cerrar, el costo real se registra como **Gasto** en esta cuenta y queda enlazado a la lista.")
     tarjeta, valido = opciones_tarjeta(lid, por_cta.get(cuenta_id), etiquetas, valor if sale is None else sale)
@@ -567,14 +631,16 @@ def datos_pago(db) -> dict:
 
 @st.fragment
 def detalle_lista_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: list,
-                            precios_sup: dict) -> None:
+                            precios_sup: dict, lectura: bool) -> None:
     """Es un fragmento: marcar un artículo o escribir su precio recalcula solo la lista y su cierre, sin recargar
-    la página ni consultar la BD (usa los datos ya cargados). Todo lo que guarda recarga la página completa."""
+    la página ni consultar la BD (usa los datos ya cargados); al final guarda lo marcado (`guardar_marcas`), salvo
+    con rol de solo lectura. Lo demás que guarda recarga la página completa."""
     with seccion_segura("la lista de compras"):
-        _detalle_pendiente(lista, ultimos, pago, recetas, supers, precios_sup)
+        _detalle_pendiente(lista, ultimos, pago, recetas, supers, precios_sup, lectura)
 
 
-def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: list, precios_sup: dict) -> None:
+def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: list, precios_sup: dict,
+                       lectura: bool) -> None:
     """Los objetos vienen de una sesión que ya se cerró al volver a ejecutar el fragmento: no usar aquí relaciones
     que no se hayan cargado antes."""
     lid = lista.ListaCompraId
@@ -691,7 +757,7 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     if st.session_state.get(costo_key) in (None, st.session_state.get(auto_key)):
         st.session_state[costo_key] = automatico
     st.session_state[auto_key] = automatico
-    costo = c[3].number_input(":material/payments: Costo real de la compra (ListaCostoReal)", min_value=0.0, step=1000.0,
+    costo = c[3].number_input(":material/payments: Costo real de la compra", min_value=0.0, step=1000.0,
                               key=costo_key,
                               help="Lo que pagaste en esta compra. Toma la suma de lo pagado por ítem; si pagaste otro "
                                    "valor (un descuento, un domicilio), escríbelo aquí.")
@@ -718,6 +784,9 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
         articulos=[d.articulo for d in lista.detalles if d.ListaCompraDetalleId in marcados])
     if repartir and items:
         vista_reparto(lista, costo, pago, subcategoria_id, items)
+    if items and not costo and cuenta_id is not None:
+        st.warning("El costo real está en $ 0: la compra se guardará sin registrar ningún gasto. Escribe cuánto pagaste "
+                   "en **Costo real de la compra**.")
     faltan = len(lista.detalles) - len(items)
     datos = (lid, costo, items, actualizar_ref, cuenta_id, subcategoria_id, repartir, tarjeta, sale)
     with st.container(key=f"lc_cierre_{lid}"):
@@ -738,7 +807,7 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
                 cerrar_compra(*datos)
         borrar = b3
     else:
-        if b1.button(":material/check_circle: Cerrar compra y abastecer inventario", type="primary", width="stretch",
+        if b1.button(":material/check_circle: Terminar compra", type="primary", width="stretch",
                      disabled=not items or not valido, key=f"lc_cerrar_{lid}"):
             cerrar_compra(*datos)
         borrar = b2
@@ -746,6 +815,8 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
         st.write("¿Eliminar esta lista pendiente?")
         if st.button(":material/delete: Eliminar", type="primary", key=f"lc_del_{lid}"):
             ejecutar(svc.eliminar_lista_compra, familia_id(), lid, ok="Lista eliminada.")
+    if not lectura:
+        guardar_marcas(lista, leidas)
     if ver_recetas:
         ventana_recetas(*ver_recetas, con_rango)
 
@@ -754,9 +825,9 @@ def asentar_gasto(lista, pago: dict) -> None:
     """Para una lista comprada sin gasto en Finanzas (nunca se asentó o se anuló): permite registrarlo."""
     lid = lista.ListaCompraId
     if not pago["cuentas"]:
-        st.caption("Crea una cuenta en Finanzas para poder asentar este gasto.")
+        st.caption("Crea una cuenta en Finanzas para poder registrar este gasto.")
         return
-    with st.expander(":material/payments: Asentar este gasto en Finanzas"):
+    with st.expander(":material/payments: Registrar este gasto en Finanzas"):
         st.caption(f"Registra el costo real ({moneda(lista.ListaCompraCostoReal)}) como **Gasto** con la fecha "
                    "de la compra y lo enlaza a esta lista.")
         cuenta_id, subcategoria_id, repartir, tarjeta, sale, valido = selector_pago(
@@ -764,7 +835,7 @@ def asentar_gasto(lista, pago: dict) -> None:
             articulos=[d.articulo for d in lista.detalles if d.ListaCompraDetalleComprado])
         if repartir:
             vista_reparto(lista, lista.ListaCompraCostoReal, pago, subcategoria_id)
-        if st.button("Asentar gasto", type="primary", key=f"lc_asentar_{lid}", disabled=not valido):
+        if st.button("Registrar gasto", type="primary", key=f"lc_asentar_{lid}", disabled=not valido):
             with SessionLocal() as db:
                 try:
                     svc.asentar_gasto_lista(db, familia_id(), lid, cuenta_id, subcategoria_id,
@@ -775,7 +846,7 @@ def asentar_gasto(lista, pago: dict) -> None:
                 except svc.ServiceError as e:
                     st.error(str(e))
                     return
-            flash(f":material/payments: Gasto asentado en Finanzas en **{cuenta.CuentaNombre}**:\n\n" + resumen)
+            flash(f":material/payments: Gasto registrado en Finanzas en **{cuenta.CuentaNombre}**:\n\n" + resumen)
             st.rerun()
 
 
@@ -817,10 +888,10 @@ def detalle_lista_comprada(lista, anteriores: dict, pago: dict, recetas: dict, s
     fecha = lista.ListaCompraFechaCompra
     c[2].metric("Fecha de compra", fecha.strftime("%d/%m/%Y %H:%M") if fecha else "—")
     if gastos:
-        st.caption(f":material/payments: Gasto asentado en Finanzas en {gastos[0].cuenta.CuentaNombre}:")
+        st.caption(f":material/payments: Gasto registrado en Finanzas en {gastos[0].cuenta.CuentaNombre}:")
         st.markdown(texto_gastos(gastos))
     else:
-        st.caption("Esta compra no tiene gasto asentado en Finanzas.")
+        st.caption("Esta compra no tiene un gasto registrado en Finanzas.")
         if num(lista.ListaCompraCostoReal) > 0:
             asentar_gasto(lista, pago)
     anular_compra(lista, origen)
@@ -1141,10 +1212,11 @@ def render(db) -> None:
         # Con las listas (todas, con sus detalles) y los supermercados ya cargados, los precios no consultan la base.
         precios_sup = svc.precios_por_supermercado(listas, art_ids)
         if lista.ListaEstado == "P":
+            cargar_marcas(lista)
             acciones_lista_pendiente(lista, marcados)
             ultimos, pago = svc.ultimos_precios_pagados(listas, art_ids), datos_pago(db)
             with st.container(key="lc_pendiente"):  # styles.py: sin tarjeta propia dentro de esta
-                detalle_lista_pendiente(lista, ultimos, pago, recetas, supers, precios_sup)
+                detalle_lista_pendiente(lista, ultimos, pago, recetas, supers, precios_sup, solo_lectura(db))
         else:
             detalle_lista_comprada(lista, svc.ultimos_precios_pagados(listas, art_ids, antes_de=lista),
                                    datos_pago(db), recetas, supers, svc.movimientos_lista(db, lista.ListaCompraId),

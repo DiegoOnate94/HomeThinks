@@ -124,7 +124,7 @@ def render(db, invitacion: svc.InvitacionVista | None = None) -> None:
 
 
 @contextmanager
-def _tarjeta(titulo: str = "", detalle: str = "", pie: str = "", sub: str = "Control Panel"):
+def _tarjeta(titulo: str = "", detalle: str = "", pie: str = "", sub: str = "Panel del hogar"):
     """Tarjeta con el diseño del inicio de sesión para las demás pantallas de acceso. Entrega el lugar de los avisos.
 
     En pantallas cortas (dos campos) usar `sub` en vez de `titulo`: así miden lo mismo que el inicio de sesión."""

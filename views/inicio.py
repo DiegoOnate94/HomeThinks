@@ -11,8 +11,9 @@ import reloj
 import services as svc
 import styles
 from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga, fila_nota_html
-from views.common import (MESES, ajuste_inicio_mes, color_ui, familia_id, icono_html, moneda, mostrar_flash, navegar, num, plural,
+from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, familia_id, icono_html, moneda, mostrar_flash, navegar, num, plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
+from views.finanzas import ventana_movimiento
 from views.menu import CLAVE_RANGO, MOMENTOS_GRILLA, desmarcar_comida, preparar_comida
 from views.sesion import sesion_ventana
 
@@ -111,12 +112,20 @@ def _config_grafico(chart: alt.Chart) -> alt.Chart:
 # ---------------------------------------------------------------------------
 # Bloques del dashboard
 # ---------------------------------------------------------------------------
-def _encabezado(db) -> None:
+def _encabezado(db, lectura: bool) -> None:
+    """Saludo y, a la derecha, «Registrar gasto», que abre la misma ventana de Transacciones."""
     perfil = svc.obtener_perfil_sesion(db, usuario_id(), familia_id())
     nombre = perfil.usuario_nombre.split()[0] if perfil.usuario_nombre else ""
     hoy = reloj.hoy()
-    styles.render_page_header(f"{_saludo(reloj.ahora())}, {nombre}".rstrip(", "),
-                              f"{_fecha_larga(hoy)} · {perfil.familia_nombre}")
+    with st.container(key="ini_encabezado"):
+        c = st.columns([3, 2], vertical_alignment="center")
+    with c[0]:
+        styles.render_page_header(f"{_saludo(reloj.ahora())}, {nombre}".rstrip(", "),
+                                  f"{_fecha_larga(hoy)} · {perfil.familia_nombre}")
+    if not lectura:
+        with c[1]:
+            boton_ventana(":material/add: Registrar gasto", ventana_movimiento, key="ini_btn_gasto", derecha=True,
+                          type="primary", help="Registra un gasto o un ingreso en una cuenta")
 
 
 def _periodo(db, r: svc.ResumenInicio) -> None:
@@ -514,12 +523,12 @@ def _calendario(db, hoy: date, lectura: bool) -> None:
 # Vista
 # ---------------------------------------------------------------------------
 def render(db) -> None:
-    _encabezado(db)
+    lectura = solo_lectura(db)
+    _encabezado(db, lectura)
     mostrar_flash()
     r = svc.resumen_inicio(db, familia_id())
 
     # Primera fila: menú de varios días y calendario (en el teléfono se apilan).
-    lectura = solo_lectura(db)
     c = st.columns([3, 2])
     with c[0]:
         _menu_dias(r.hoy, lectura)

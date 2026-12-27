@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, selecti
 import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
                       sembrar_familia)
-from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
+from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, ListaCompraMarca, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
                     Movimiento, Notificacion, MovimientoRecurrente, Presupuesto, Receta, RecetaArticulo, SubCategoria, Transferencia,
                     Usuario)
 
@@ -2773,7 +2773,8 @@ def redondear_compra(cantidad, unidad: Optional[str]) -> Decimal:
 def _get_lista(db: Session, lista_id: int, familia_id: Optional[int] = None) -> ListaCompra:
     q = (
         select(ListaCompra)
-        .options(selectinload(ListaCompra.detalles).selectinload(ListaCompraDetalle.articulo))
+        .options(selectinload(ListaCompra.detalles).options(selectinload(ListaCompraDetalle.articulo),
+                                                            joinedload(ListaCompraDetalle.marca)))
         .where(ListaCompra.ListaCompraId == lista_id)
         .execution_options(populate_existing=True)
     )
@@ -2798,7 +2799,8 @@ def listar_listas_compra(db: Session, familia_id: int, estado: Optional[str] = N
     q = (
         select(ListaCompra)
         .options(joinedload(ListaCompra.detalles) if resumen
-                 else joinedload(ListaCompra.detalles).joinedload(ListaCompraDetalle.articulo))
+                 else joinedload(ListaCompra.detalles).options(joinedload(ListaCompraDetalle.articulo),
+                                                               joinedload(ListaCompraDetalle.marca)))
         .where(ListaCompra.FamiliaId == familia_id)
         .order_by(orden_estado, ListaCompra.ListaCompraFechaCrea.desc(), ListaCompra.ListaCompraId.desc())
         .execution_options(populate_existing=True)
@@ -3356,6 +3358,50 @@ def quitar_item_lista(db: Session, familia_id: int, detalle_id: int) -> None:
         _recalcular_total_lista(lista)
 
 
+@dataclass(frozen=True)
+class MarcaCompra:
+    """Lo marcado y escrito en un artículo de una lista pendiente (ver `ListaCompraMarca`)."""
+    comprado: bool
+    total: Optional[float]
+    cantidad: float
+    cantidad_lista: float
+
+
+def marca_de_detalle(det: ListaCompraDetalle) -> Optional[MarcaCompra]:
+    """La marca guardada del artículo (None = sin marcar)."""
+    m = det.marca
+    if m is None:
+        return None
+    return MarcaCompra(m.MarcaComprado, None if m.MarcaTotal is None else float(m.MarcaTotal),
+                       float(m.MarcaCantidad), float(m.MarcaCantidadLista))
+
+
+def guardar_marcas_lista(db: Session, familia_id: int, lista_id: int,
+                         marcas: dict[int, Optional[MarcaCompra]]) -> None:
+    """Guarda lo marcado en una lista pendiente ({ListaCompraDetalleId: marca, o None para borrarla}). Solo toca esos
+    artículos, así dos personas pueden marcar a la vez; se omiten los que ya no están en la lista."""
+    if not marcas:
+        return
+    with _transaccion(db):
+        detalles = db.scalars(
+            select(ListaCompraDetalle)
+            .join(ListaCompra, ListaCompra.ListaCompraId == ListaCompraDetalle.ListaCompraId)
+            .options(joinedload(ListaCompraDetalle.marca))
+            .where(ListaCompra.ListaCompraId == lista_id, ListaCompra.FamiliaId == familia_id,
+                   ListaCompra.ListaEstado == "P", ListaCompraDetalle.ListaCompraDetalleId.in_(list(marcas))))
+        for det in detalles:
+            marca = marcas[det.ListaCompraDetalleId]
+            if marca is None:
+                det.marca = None  # delete-orphan
+                continue
+            if det.marca is None:
+                det.marca = ListaCompraMarca()
+            det.marca.MarcaComprado = bool(marca.comprado)
+            det.marca.MarcaTotal = _dec(marca.total, "Total pagado", permitir_none=True)
+            det.marca.MarcaCantidad = _dec(marca.cantidad, "Cantidad comprada")
+            det.marca.MarcaCantidadLista = _dec(marca.cantidad_lista, "Cantidad de la lista")
+
+
 @dataclass
 class Abastecimiento:
     articulo_id: int
@@ -3869,6 +3915,7 @@ def finalizar_lista_compra(
             lista = _separar_compra_parcial(db, lista, [por_id[i] for i in comprados], usuario_id)
             por_id = {i: por_id[i] for i in comprados}
         for det_id, det in por_id.items():
+            det.marca = None  # delete-orphan: lo marcado solo vale mientras la lista está pendiente
             det.ListaCompraDetalleComprado = det_id in comprados
             if not det.ListaCompraDetalleComprado:
                 continue
@@ -4573,6 +4620,13 @@ def _dia_mes(valor, campo: str) -> int:
     if not 1 <= dia <= 31:
         raise ServiceError(f"{campo}: debe estar entre 1 y 31.")
     return dia
+
+
+def etiqueta_cuenta_corta(cuenta: Cuenta) -> str:
+    """Texto para selectores angostos: nombre y, si no es en pesos, la moneda. El saldo va debajo del campo."""
+    mon = cuenta.moneda
+    cod = f" ({mon.MonedaCodigo})" if mon is not None and mon.MonedaId != DEFAULT_MONEDA_ID else ""
+    return f"{'★ ' if cuenta.CuentaEsPrincipal else ''}{nombre_cuenta(cuenta)}{cod}"
 
 
 def etiqueta_cuenta(cuenta: Cuenta) -> str:
@@ -5931,9 +5985,9 @@ def asentar_gasto_lista(db: Session, familia_id: int, lista_id: int, cuenta_id: 
     Devuelve los movimientos creados (el mayor primero)."""
     lista = _get_lista(db, lista_id, familia_id)
     if lista.ListaEstado != "C":
-        raise ServiceError("Solo se puede asentar el gasto de una lista ya comprada.")
+        raise ServiceError("Solo se puede registrar el gasto de una lista ya comprada.")
     if lista.MovimientoId is not None or movimientos_lista(db, lista_id):
-        raise ServiceError("Esta compra ya tiene su gasto asentado en Finanzas.")
+        raise ServiceError("Esta compra ya tiene su gasto registrado en Finanzas.")
     costo = Decimal(lista.ListaCompraCostoReal or 0)
     if costo <= 0:
         raise ServiceError("La compra no tiene costo real registrado.")

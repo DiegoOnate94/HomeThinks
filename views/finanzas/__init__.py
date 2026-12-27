@@ -74,6 +74,27 @@ def input_sale_de_cuenta(cuenta, importe: float, key: str) -> float | None:
     return monto
 
 
+def texto_disponible(contenedor, cuenta) -> None:
+    """Debajo de un selector con `etiqueta_cuenta_corta`: el saldo o el cupo (no el de una cuenta privada ajena)."""
+    if not svc.saldo_visible(cuenta):
+        contenedor.caption(":material/lock: Cuenta privada")
+        return
+    tarjeta = cuenta.CuentaTipo == "TCR"
+    valor = cuenta.CuentaCupoDisponible if tarjeta else cuenta.CuentaSaldoActual
+    contenedor.caption(f"{'Cupo disponible' if tarjeta else 'Disponible'}: {monto_cuenta(valor, cuenta)}")
+
+
+def avisar_saldo(cuenta, importe: float) -> None:
+    """Aviso (no impide guardar) si un gasto deja en negativo una cuenta de ahorros. El cupo de una tarjeta lo valida
+    el servicio."""
+    if cuenta.CuentaTipo == "TCR" or not svc.saldo_visible(cuenta):
+        return
+    saldo = num(cuenta.CuentaSaldoActual)
+    if importe > 0 and importe > saldo:
+        st.warning(f"'{svc.nombre_cuenta(cuenta)}' tiene {monto_cuenta(saldo, cuenta)} y este gasto es de "
+                   f"{monto_cuenta(importe, cuenta)}: la cuenta quedará en negativo. Revisa la cuenta o el monto.")
+
+
 def indice_principal(cuentas: list) -> int:
     """Posición de la cuenta principal en la lista (0 si no está): preselección de los selectores de cuenta."""
     return next((i for i, c in enumerate(cuentas) if c.CuentaEsPrincipal), 0)
@@ -765,7 +786,7 @@ def panel_eliminacion(mov) -> None:
                 " cupo disponible" if cuenta.CuentaTipo == "TCR" else " saldo")
             st.caption(f"El monto {efecto} de '{cuenta.CuentaNombre}' y el movimiento se borra del histórico "
                        "(no se puede deshacer). Si era el gasto de una lista de compras, la lista queda sin gasto "
-                       "asentado.")
+                       "registrado.")
         else:
             st.caption("El movimiento ya está anulado (su efecto en la cuenta ya se revirtió): solo se borra del "
                        "histórico. No se puede deshacer.")
@@ -776,7 +797,7 @@ def panel_eliminacion(mov) -> None:
                 except svc.ServiceError as e:
                     st.error(str(e))
                     return
-            extra = f" La lista de compras #{lista_id} quedó sin gasto asentado." if lista_id else ""
+            extra = f" La lista de compras #{lista_id} quedó sin gasto registrado." if lista_id else ""
             flash(f"Movimiento #{mov.MovimientoId} eliminado.{extra}")
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
             st.rerun()
@@ -862,7 +883,7 @@ def panel_anulacion(mov) -> None:
                     f"{escape(cuenta.CuentaNombre)}  \n<small>{escape(mov.MovimientoDescripcion or '')}</small>",
                     unsafe_allow_html=True)
         st.caption(f"La anulación {efecto} de '{cuenta.CuentaNombre}'. El movimiento queda en el histórico como "
-                   "anulado. Si era el gasto de una lista de compras, podrás volver a asentarlo desde esa lista.")
+                   "anulado. Si era el gasto de una lista de compras, podrás volver a registrarlo desde esa lista.")
         if st.button(":material/block: Confirmar anulación", type="primary", key=f"fin_anular_{mov.MovimientoId}"):
             with SessionLocal() as db:
                 try:
@@ -870,7 +891,7 @@ def panel_anulacion(mov) -> None:
                 except svc.ServiceError as e:
                     st.error(str(e))
                     return
-            extra = (f" La lista de compras #{res.lista_compra_id} quedó sin gasto asentado."
+            extra = (f" La lista de compras #{res.lista_compra_id} quedó sin gasto registrado."
                      if res.lista_compra_id else "")
             flash(f"Movimiento #{mov.MovimientoId} anulado; '{cuenta.CuentaNombre}' quedó ajustada.{extra}")
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1  # limpia la selección
@@ -886,10 +907,13 @@ def form_movimiento(db) -> None:
         st.info("Primero crea una cuenta en 'Mis Cuentas'.")
     else:
         # Sin st.form: la categoría filtra las subcategorías en vivo.
-        # Filas con key: en el teléfono, Categoría | Subcategoría y Monto | Fecha van de a dos (styles.py).
+        # Primero el monto, que es lo que la persona ya sabe. Filas con key: en el teléfono, Monto | Fecha y
+        # Categoría | Subcategoría van de a dos (styles.py).
         with st.container(key="fin_mov_fila_1"):
-            c = st.columns([2, 3, 3])
-        tipo = c[0].radio("Tipo", TIPOS_MOV, index=1, horizontal=True, key="fin_mov_tipo")
+            arriba = st.columns([2, 3, 3])
+        with st.container(key="fin_mov_fila_2"):
+            c = st.columns([3, 3, 3])
+        tipo = arriba[0].radio("Tipo", TIPOS_MOV, index=1, horizontal=True, key="fin_mov_tipo")
         categorias = svc.listar_categorias(db, familia_id(), tipo)
         por_cat = {cat.CategoriaId: cat for cat in categorias}
         cat_id = c[1].selectbox("Categoría", [None, *por_cat], key=f"fin_mov_cat_{tipo}",
@@ -902,15 +926,14 @@ def form_movimiento(db) -> None:
                                 format_func=lambda i: "Ninguna" if i is None
                                 else por_sub[i].SubCategoriaNombre, disabled=not subs)
         por_cta = {cta.CuentaId: cta for cta in cuentas}
-        with st.container(key="fin_mov_fila_2"):
-            c = st.columns([3, 2, 2])
-        cuenta_id = c[0].selectbox("Cuenta", list(por_cta), format_func=lambda i: etiqueta_cuenta(por_cta[i]),
+        cuenta_id = c[0].selectbox("Cuenta", list(por_cta), format_func=lambda i: svc.etiqueta_cuenta_corta(por_cta[i]),
                                    index=indice_principal(cuentas), key="fin_mov_cuenta")
         # La clave incluye la moneda: al cambiar a una cuenta en otra moneda el campo se recrea con su formato.
         cuenta_sel = por_cta[cuenta_id]
-        monto = input_monto(c[1], "Monto", cuenta_sel, f"fin_mov_monto_{n}_{cuenta_sel.MonedaId}",
+        texto_disponible(c[0], cuenta_sel)
+        monto = input_monto(arriba[1], "Monto", cuenta_sel, f"fin_mov_monto_{n}_{cuenta_sel.MonedaId}",
                             help="El movimiento se registra en la moneda de la cuenta elegida.")
-        fecha = c[2].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_mov_fecha_{n}")
+        fecha = arriba[2].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_mov_fecha_{n}")
         descripcion = st.text_input("Descripción (opcional)", key=f"fin_mov_desc_{n}", max_chars=250)
         extra = {}
         es_tarjeta = cuenta_sel.CuentaTipo == "TCR"
@@ -939,10 +962,17 @@ def form_movimiento(db) -> None:
         subs_etq = compra.get("subcategorias_etiquetas") or {}
         repartido = monto > 0 and sum(m for e, m in compra.get("etiquetas", []) if subs_etq.get(e)) >= monto
         falta_sub = con_gasto and not repartido and bool(categorias) and (cat_id is None or (bool(subs) and sub_id is None))
-        if falta_sub:
-            st.caption("Elige la categoría y la subcategoría del gasto"
-                       + (" para que cuente en el presupuesto." if es_moneda_base(cuenta_sel) else "."))
-        if st.button("Registrar movimiento", type="primary", disabled=monto <= 0 or falta_sub or not valido,
+        if tipo == "Gasto":
+            avisar_saldo(cuenta_sel, monto)
+        # Por qué el botón está deshabilitado.
+        falta = [texto for texto, si in (("escribir el monto", monto <= 0),
+                                         ("elegir la categoría", falta_sub and cat_id is None),
+                                         ("elegir la subcategoría", falta_sub and cat_id is not None),
+                                         ("corregir el reparto entre etiquetas", not valido)) if si]
+        if falta:
+            lista = " y ".join([", ".join(falta[:-1]), falta[-1]] if len(falta) > 1 else falta)
+            st.caption(f":material/info: Para registrar falta {lista}.")
+        if st.button(f"Registrar {tipo.lower()}", type="primary", disabled=monto <= 0 or falta_sub or not valido,
                      key="fin_mov_guardar"):
             if es_compra:
                 # La compra exige descripción: si falta, el nombre de su clasificación.
@@ -971,13 +1001,15 @@ def form_transferencia(db) -> None:
         # Filas con key: en el teléfono las cuentas van a todo el ancho y Monto | Fecha juntos (styles.py).
         with st.container(key="fin_tra_fila_1"):
             c = st.columns(2)
-        origen_id = c[0].selectbox("Cuenta origen", ids, format_func=lambda i: etiqueta_cuenta(por_cta[i]),
+        origen_id = c[0].selectbox("Cuenta origen", ids, format_func=lambda i: svc.etiqueta_cuenta_corta(por_cta[i]),
                                    index=indice_principal(cuentas), key="fin_tra_origen")
         destinos = [i for i in ids if i != origen_id]
         destino_id = c[1].selectbox("Cuenta destino", destinos,
-                                    format_func=lambda i: etiqueta_cuenta(por_cta[i]),
+                                    format_func=lambda i: svc.etiqueta_cuenta_corta(por_cta[i]),
                                     key=f"fin_tra_destino_{origen_id}")
         origen, destino = por_cta[origen_id], por_cta[destino_id]
+        texto_disponible(c[0], origen)
+        texto_disponible(c[1], destino)
         cambio = origen.MonedaId != destino.MonedaId
         par = f"{origen_id}_{destino_id}"  # el formato del monto depende de las monedas elegidas
         with st.container(key="fin_tra_fila_2"):
@@ -1773,9 +1805,10 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
     modo = st.radio("Modalidad", list(svc.MODOS_PAGO_TARJETA), format_func=svc.MODOS_PAGO_TARJETA.get,
                     horizontal=True, key=f"{k}_modo")
     por_id = {c.CuentaId: c for c in origenes}
-    origen_id = st.selectbox("Pagar desde", list(por_id), format_func=lambda i: etiqueta_cuenta(por_id[i]),
+    origen_id = st.selectbox("Pagar desde", list(por_id), format_func=lambda i: svc.etiqueta_cuenta_corta(por_id[i]),
                              index=indice_origen_pago(origenes, tarjeta, num(estado.minimo)), key=f"{k}_origen")
     origen = por_id[origen_id]
+    texto_disponible(st, origen)
     cambio = origen.MonedaId != tarjeta.MonedaId
     with st.container(key="tcr_pago_par2_monto"):
         c = st.columns(2)
