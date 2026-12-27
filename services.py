@@ -3721,9 +3721,11 @@ def _asentar_reparto(db: Session, lista: ListaCompra, cuenta_id: int, reparto: l
     return movs
 
 
-def _compra_de_gasto(db: Session, mov: Movimiento, descripcion: str, cuotas: int, tasa: Decimal, reparto: list):
+def _compra_de_gasto(db: Session, mov: Movimiento, descripcion: str, cuotas: int, tasa: Decimal, reparto: list,
+                     guardar: bool = True):
     """Crea la compra con tarjeta (`CompraTarjeta`) de un Gasto ya registrado en una tarjeta de crédito, para que
-    salga en Tarjetas. `reparto`: [(Etiqueta, monto)]. No confirma: va dentro de la transacción del Gasto."""
+    salga en Tarjetas. `reparto`: [(Etiqueta, monto)]. No confirma: va dentro de la transacción del Gasto. Con
+    `guardar=False` tampoco la envía a la base: lo hace quien llama, con varias a la vez."""
     from models import CompraTarjeta
 
     compra = CompraTarjeta(
@@ -3734,7 +3736,8 @@ def _compra_de_gasto(db: Session, mov: Movimiento, descripcion: str, cuotas: int
     )
     _asignar_distribucion(db, compra, reparto)
     db.add(compra)
-    db.flush()
+    if guardar:
+        db.flush()
     return compra
 
 
@@ -4090,7 +4093,12 @@ def _get_cuenta(db: Session, familia_id: int, cuenta_id: int, *, solo_activa: bo
     cuenta = db.scalars(
         select(Cuenta).where(Cuenta.CuentaId == cuenta_id, Cuenta.FamiliaId == familia_id)
     ).first()
-    if cuenta is None:
+    return _exigir_cuenta(cuenta, familia_id, solo_activa=solo_activa)
+
+
+def _exigir_cuenta(cuenta: Optional[Cuenta], familia_id: int, *, solo_activa: bool = False) -> Cuenta:
+    """Comprueba una cuenta ya cargada (sin consultar)."""
+    if cuenta is None or cuenta.FamiliaId != familia_id:
         raise ServiceError("La cuenta no existe en esta familia.")
     if solo_activa and cuenta.CuentaEstado != "A":
         raise ServiceError(f"La cuenta '{cuenta.CuentaNombre}' está inactiva.")
@@ -5594,21 +5602,27 @@ def _validar_clasificacion(db: Session, familia_id: int, tipo_id: int, categoria
     indicó la subcategoría, la toma de ella). Ambas deben estar activas y ser del mismo tipo."""
     if subcategoria_id is not None:
         sub = _get_subcategoria(db, familia_id, subcategoria_id)
-        if sub.SubCategoriaEstado != "A":
-            raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' está inactiva.")
-        if categoria_id is None:
-            categoria_id = sub.CategoriaId
-        elif int(categoria_id) != sub.CategoriaId:
-            raise ServiceError("La subcategoría no pertenece a la categoría seleccionada.")
+        _exigir_subcategoria_de(sub, categoria_id)
+        categoria_id = sub.CategoriaId
     if categoria_id is not None:
-        cat = _get_categoria(db, familia_id, categoria_id)
-        if cat.CategoriaEstado != "A":
-            raise ServiceError(f"La categoría '{cat.CategoriaNombre}' está inactiva.")
-        if cat.TipoMovimientoId != tipo_id:
-            raise ServiceError(f"La categoría '{cat.CategoriaNombre}' es de "
-                               f"{NOMBRE_TIPO_MOVIMIENTO.get(cat.TipoMovimientoId, '?').lower()}, "
-                               f"no de {NOMBRE_TIPO_MOVIMIENTO[tipo_id].lower()}.")
+        _exigir_categoria_de(_get_categoria(db, familia_id, categoria_id), tipo_id)
     return categoria_id
+
+
+def _exigir_subcategoria_de(sub: SubCategoria, categoria_id: Optional[int]) -> None:
+    if sub.SubCategoriaEstado != "A":
+        raise ServiceError(f"La subcategoría '{sub.SubCategoriaNombre}' está inactiva.")
+    if categoria_id is not None and int(categoria_id) != sub.CategoriaId:
+        raise ServiceError("La subcategoría no pertenece a la categoría seleccionada.")
+
+
+def _exigir_categoria_de(cat: Categoria, tipo_id: int) -> None:
+    if cat.CategoriaEstado != "A":
+        raise ServiceError(f"La categoría '{cat.CategoriaNombre}' está inactiva.")
+    if cat.TipoMovimientoId != tipo_id:
+        raise ServiceError(f"La categoría '{cat.CategoriaNombre}' es de "
+                           f"{NOMBRE_TIPO_MOVIMIENTO.get(cat.TipoMovimientoId, '?').lower()}, "
+                           f"no de {NOMBRE_TIPO_MOVIMIENTO[tipo_id].lower()}.")
 
 
 def registrar_movimiento(
@@ -5643,39 +5657,59 @@ def registrar_movimiento(
     importe = _dec(monto, "Monto", estricto=True).quantize(_Q4)
     cuenta = _get_cuenta(db, familia_id, cuenta_id, solo_activa=True)
     categoria_id = _validar_clasificacion(db, familia_id, tipo_id, categoria_id, subcategoria_id)
-    signo = 1 if tipo_id == TIPO_MOVIMIENTO_INGRESO_ID else -1
-    if cuenta.CuentaTipo == "TCR":
-        nuevo_cupo = Decimal(cuenta.CuentaCupoDisponible or 0) + signo * importe
-        if nuevo_cupo < 0:
-            raise ServiceError(f"Cupo insuficiente en '{cuenta.CuentaNombre}': disponible "
-                               f"{_fmt_saldo(cuenta, cuenta.CuentaCupoDisponible)}.")
-        if cuenta.CuentaCupoTotal is not None and nuevo_cupo > Decimal(cuenta.CuentaCupoTotal):
-            raise ServiceError(f"El pago supera la deuda de '{cuenta.CuentaNombre}' "
-                               f"({_fmt_saldo(cuenta, Decimal(cuenta.CuentaCupoTotal) - Decimal(cuenta.CuentaCupoDisponible or 0))}).")
-    mov = Movimiento(
-        FamiliaId=familia_id,
-        CuentaId=cuenta.CuentaId,
-        TipoMovimientoId=tipo_id,
-        CategoriaId=categoria_id,
-        SubCategoriaId=subcategoria_id,
-        MovimientoFecha=_fecha(fecha) if fecha else reloj.hoy(),
-        MovimientoMonto=importe,
-        MovimientoDescripcion=_texto(descripcion, "Descripción", 250),
-        MovimientoEstado="A",
-        MovimientoUsuCrea=usuario_id,
-    )
+    nuevo_cupo = _cupo_tras_movimiento(cuenta, tipo_id, importe)
+    mov = _nuevo_movimiento(cuenta, tipo_id, importe, _fecha(fecha) if fecha else reloj.hoy(), categoria_id,
+                            subcategoria_id, descripcion, usuario_id)
     with (_transaccion(db) if confirmar else nullcontext()):
         db.add(mov)
-        if cuenta.CuentaTipo == "TCR":
-            cuenta.CuentaCupoDisponible = nuevo_cupo
-        else:
-            cuenta.CuentaSaldoActual = Decimal(cuenta.CuentaSaldoActual or 0) + signo * importe
+        _mover_saldo(cuenta, tipo_id, importe, nuevo_cupo)
         db.flush()
         if cuenta.CuentaTipo == "TCR" and tipo_id == TIPO_MOVIMIENTO_INGRESO_ID and aplicar_a_compras:
             _aplicar_pago_a_compras(db, cuenta, importe, compra_id=compra_tarjeta_id,
                                     movimiento_id=mov.MovimientoId)
             db.flush()
     return mov
+
+
+def _cupo_tras_movimiento(cuenta: Cuenta, tipo_id: int, importe: Decimal) -> Optional[Decimal]:
+    """Cupo disponible de la tarjeta después del movimiento (None si la cuenta no es tarjeta). Falla si no alcanza."""
+    if cuenta.CuentaTipo != "TCR":
+        return None
+    nuevo_cupo = Decimal(cuenta.CuentaCupoDisponible or 0) + _signo(tipo_id) * importe
+    if nuevo_cupo < 0:
+        raise ServiceError(f"Cupo insuficiente en '{cuenta.CuentaNombre}': disponible "
+                           f"{_fmt_saldo(cuenta, cuenta.CuentaCupoDisponible)}.")
+    if cuenta.CuentaCupoTotal is not None and nuevo_cupo > Decimal(cuenta.CuentaCupoTotal):
+        raise ServiceError(f"El pago supera la deuda de '{cuenta.CuentaNombre}' "
+                           f"({_fmt_saldo(cuenta, Decimal(cuenta.CuentaCupoTotal) - Decimal(cuenta.CuentaCupoDisponible or 0))}).")
+    return nuevo_cupo
+
+
+def _signo(tipo_id: int) -> int:
+    return 1 if tipo_id == TIPO_MOVIMIENTO_INGRESO_ID else -1
+
+
+def _mover_saldo(cuenta: Cuenta, tipo_id: int, importe: Decimal, nuevo_cupo: Optional[Decimal]) -> None:
+    if cuenta.CuentaTipo == "TCR":
+        cuenta.CuentaCupoDisponible = nuevo_cupo
+    else:
+        cuenta.CuentaSaldoActual = Decimal(cuenta.CuentaSaldoActual or 0) + _signo(tipo_id) * importe
+
+
+def _nuevo_movimiento(cuenta: Cuenta, tipo_id: int, importe: Decimal, fecha: date, categoria_id: Optional[int],
+                      subcategoria_id: Optional[int], descripcion: Optional[str], usuario_id: Optional[int]) -> Movimiento:
+    return Movimiento(
+        FamiliaId=cuenta.FamiliaId,
+        CuentaId=cuenta.CuentaId,
+        TipoMovimientoId=tipo_id,
+        CategoriaId=categoria_id,
+        SubCategoriaId=subcategoria_id,
+        MovimientoFecha=fecha,
+        MovimientoMonto=importe,
+        MovimientoDescripcion=_texto(descripcion, "Descripción", 250),
+        MovimientoEstado="A",
+        MovimientoUsuCrea=usuario_id,
+    )
 
 
 def listar_movimientos(db: Session, familia_id: int, limite: Optional[int] = 20,
@@ -9275,6 +9309,11 @@ def _validar_proxima(rec: MovimientoRecurrente, fecha) -> date:
     return proxima
 
 
+def _descripcion_gasto_tarjeta(descripcion: str, cuotas: int) -> str:
+    # Recortada: con el ícono y las cuotas no debe pasar de los 250 caracteres del movimiento.
+    return f"💳 {descripcion[:225]} ({cuotas} cuota(s))"
+
+
 def registrar_ocurrencia_recurrente(db: Session, familia_id: int, recurrente_id: int, fecha_ocurrencia=None, *,
                                     monto=None, fecha_registro=None, cuenta_id: Optional[int] = None,
                                     usuario_id: Optional[int] = None, confirmar: bool = True,
@@ -9299,8 +9338,7 @@ def registrar_ocurrencia_recurrente(db: Session, familia_id: int, recurrente_id:
         cuotas, tasa = _cuotas(opciones.get("cuotas") or 1), _tasa(opciones.get("tasa") or 0)
         if fecha_registro:
             _fecha_compra(fecha_registro)
-        # Recortada: con el ícono y las cuotas no debe pasar de los 250 caracteres del movimiento.
-        descripcion = f"💳 {descripcion[:225]} ({cuotas} cuota(s))"
+        descripcion = _descripcion_gasto_tarjeta(descripcion, cuotas)
     with (_transaccion(db) if confirmar else nullcontext()):
         mov = registrar_movimiento(
             db, familia_id, cuenta.CuentaId, rec.TipoMovimientoId, importe,
@@ -9320,17 +9358,65 @@ def registrar_ocurrencia_recurrente(db: Session, familia_id: int, recurrente_id:
 def registrar_pendientes_recurrentes(db: Session, familia_id: int, recurrente_ids: Optional[Iterable[int]] = None,
                                      hasta: Optional[date] = None, usuario_id: Optional[int] = None) -> int:
     """Registra en una sola transacción todas las ocurrencias vencidas (de los `recurrente_ids` indicados o de
-    todos) con su monto fijo. Si alguna falla (p. ej. cupo insuficiente) no se registra ninguna. Devuelve cuántas."""
+    todos) con su monto fijo. Si alguna falla (p. ej. cupo insuficiente) no se registra ninguna. Devuelve cuántas.
+
+    Hace lo mismo que `registrar_ocurrencia_recurrente` una por una, pero con la cuenta y la clasificación que trae la
+    lista, y envía juntos los movimientos y luego las compras con tarjeta: las consultas no crecen con las
+    ocurrencias. Solo el abono a una tarjeta (Ingreso) se registra aparte, porque se aplica a sus compras."""
     recs = recurrentes_visibles(db, familia_id)
     if recurrente_ids is not None:
         ids = {int(i) for i in recurrente_ids}
         recs = [r for r in recs if r.MovimientoRecurrenteId in ids]
     pendientes = pendientes_recurrentes(recs, hasta)
     with _transaccion(db):
+        compras: list[tuple[Movimiento, str]] = []  # gastos con tarjeta que aún no tienen su compra
+        validados: dict[int, Optional[int]] = {}  # recurrente -> categoría
+
+        def guardar() -> None:
+            db.flush()  # da su id a los movimientos (y crea sus copias en cuentas compartidas)
+            for mov, nombre in compras:
+                _compra_de_gasto(db, mov, nombre, 1, _tasa(0), [], guardar=False)
+            if compras:
+                db.flush()
+                compras.clear()
+
         for o in pendientes:
-            registrar_ocurrencia_recurrente(db, familia_id, o.recurrente.MovimientoRecurrenteId, o.fecha,
-                                            usuario_id=usuario_id, confirmar=False)
+            rec = o.recurrente
+            tipo_id, descripcion = rec.TipoMovimientoId, rec.MovimientoRecurrenteDescripcion
+            proxima = _validar_proxima(rec, o.fecha)
+            cuenta = _exigir_cuenta(rec.cuenta, familia_id, solo_activa=True)
+            es_tarjeta = cuenta.CuentaTipo == "TCR"
+            if es_tarjeta and tipo_id == TIPO_MOVIMIENTO_INGRESO_ID:
+                guardar()
+                registrar_ocurrencia_recurrente(db, familia_id, rec.MovimientoRecurrenteId, o.fecha,
+                                                usuario_id=usuario_id, confirmar=False)
+                continue
+            importe = _dec(rec.MovimientoRecurrenteMonto, "Monto", estricto=True).quantize(_Q4)
+            if rec.MovimientoRecurrenteId not in validados:
+                validados[rec.MovimientoRecurrenteId] = _clasificacion_cargada(db, familia_id, rec)
+            nuevo_cupo = _cupo_tras_movimiento(cuenta, tipo_id, importe)
+            mov = _nuevo_movimiento(cuenta, tipo_id, importe, proxima, validados[rec.MovimientoRecurrenteId],
+                                    rec.SubCategoriaId,
+                                    _descripcion_gasto_tarjeta(descripcion, 1) if es_tarjeta else descripcion, usuario_id)
+            mov.MovimientoRecurrenteId = rec.MovimientoRecurrenteId
+            db.add(mov)
+            _mover_saldo(cuenta, tipo_id, importe, nuevo_cupo)
+            if es_tarjeta:
+                compras.append((mov, descripcion))
+            rec.MovimientoRecurrenteProximaFecha = _siguiente_fecha_recurrente(rec, proxima + timedelta(days=1))
+        guardar()
     return len(pendientes)
+
+
+def _clasificacion_cargada(db: Session, familia_id: int, rec: MovimientoRecurrente) -> Optional[int]:
+    """`_validar_clasificacion()` con la categoría y la subcategoría que el recurrente ya trae cargadas."""
+    cat, sub = rec.categoria, rec.subcategoria
+    if cat is None or cat.FamiliaId != familia_id:
+        return _validar_clasificacion(db, familia_id, rec.TipoMovimientoId, rec.CategoriaId, rec.SubCategoriaId)
+    if sub is not None:
+        _exigir_subcategoria_de(sub, cat.CategoriaId)
+    _exigir_categoria_de(cat, rec.TipoMovimientoId)
+    return cat.CategoriaId
 
 
 @dataclass
