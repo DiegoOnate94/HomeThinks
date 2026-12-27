@@ -10,6 +10,7 @@ import styles
 from database import SessionLocal
 from views.common import (boton_ventana, ejecutar, familia_id, firma_filas, flash, moneda, mostrar_flash, num, plural, porcentaje,
                           selector_id, usuario_id)
+from views.finanzas import input_sale_de_cuenta, monto_cuenta
 from views.sesion import sesion_ventana
 
 NONCE = "cre_form_nonce"
@@ -299,12 +300,15 @@ def form_pagar(credito, cuentas: list, subcategorias: list) -> None:
     st.caption(f"Capital {moneda(cuota.CreditoCuotaCapital)} · Interés {moneda(cuota.CreditoCuotaInteres)} · "
                f"Seguro {moneda(cuota.CreditoCuotaSeguro)}. Solo el capital reduce el saldo del crédito.")
     cuenta_id = _selector_cuenta(cuentas, f"{k}_cta", credito.CuentaId)
+    cuenta = next((c for c in cuentas if c.CuentaId == cuenta_id), None)
+    sale = input_sale_de_cuenta(cuenta, num(total), f"{k}_sale_{cuenta_id}") if cuenta else None
     sub_id = _selector_subcategoria(subcategorias, f"{k}_sub")
     fecha = st.date_input("Fecha de pago", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
-    if st.button("Confirmar pago", type="primary", key=f"{k}_ok"):
+    if st.button("Confirmar pago", type="primary", key=f"{k}_ok", disabled=cuenta is None or sale == 0):
         ejecutar(svc.pagar_cuota_credito, familia_id(), credito.CreditoId, cuota.CreditoCuotaNumero, cuenta_id,
-                 sub_id, fecha, usuario_id(),
-                 ok=f"Cuota #{cuota.CreditoCuotaNumero} de '{credito.CreditoNombre}' pagada ({moneda(total)}).")
+                 sub_id, fecha, usuario_id(), monto_cuenta=sale,
+                 ok=f"Cuota #{cuota.CreditoCuotaNumero} de '{credito.CreditoNombre}' pagada ({moneda(total)})"
+                    + (f": salieron {monto_cuenta(sale, cuenta)} de '{cuenta.CuentaNombre}'." if sale else "."))
 
 
 ORIGENES_ABONO = {"cuenta": "Desde una de mis cuentas", "tercero": "Subsidio o tercero (no sale de mis cuentas)"}
@@ -322,17 +326,21 @@ def form_abono(credito, cuentas: list, subcategorias: list) -> None:
                       help="Ej.: 'Pago Subsidio Regional' del extracto es un abono de un tercero.")
     modo = st.radio("Al abonar", list(svc.MODOS_ABONO_CREDITO), format_func=svc.MODOS_ABONO_CREDITO.get,
                     key=f"{k}_modo", index=1 if origen == "tercero" else 0)
-    cuenta_id = sub_id = None
+    cuenta_id = sub_id = cuenta = sale = None
     if origen == "cuenta":
         cuenta_id = _selector_cuenta(cuentas, f"{k}_cta", credito.CuentaId)
+        cuenta = next((c for c in cuentas if c.CuentaId == cuenta_id), None)
+        sale = input_sale_de_cuenta(cuenta, monto, f"{k}_sale_{cuenta_id}") if cuenta else None
         sub_id = _selector_subcategoria(subcategorias, f"{k}_sub")
     else:
         st.caption("No se registra gasto ni se descuenta de tus cuentas.")
     st.caption("Las cuotas pendientes se recalculan con el nuevo saldo.")
-    if st.button("Registrar abono", type="primary", disabled=monto <= 0, key=f"{k}_ok"):
+    if st.button("Registrar abono", type="primary", key=f"{k}_ok",
+                 disabled=monto <= 0 or sale == 0 or (origen == "cuenta" and cuenta is None)):
         ejecutar(svc.registrar_abono_capital_credito, familia_id(), credito.CreditoId, monto, cuenta_id, modo,
-                 sub_id, fecha, usuario_id(),
-                 ok=f"Abono de {moneda(monto)} aplicado a '{credito.CreditoNombre}'.")
+                 sub_id, fecha, usuario_id(), monto_cuenta=sale,
+                 ok=f"Abono de {moneda(monto)} aplicado a '{credito.CreditoNombre}'"
+                    + (f": salieron {monto_cuenta(sale, cuenta)} de '{cuenta.CuentaNombre}'." if sale else "."))
 
 
 def form_extracto(credito) -> None:

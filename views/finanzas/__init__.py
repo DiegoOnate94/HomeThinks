@@ -56,6 +56,24 @@ def input_monto(contenedor, etiqueta: str, cuenta, key: str, **kwargs) -> float:
                                    **formato_campo(es_moneda_base(cuenta)), key=key, **kwargs)
 
 
+def input_sale_de_cuenta(cuenta, importe: float, key: str) -> float | None:
+    """Al pagar algo que está en pesos (`importe`: la cuota de un crédito, una lista de compras) con una cuenta en
+    otra moneda, pide cuánto salió de ella y muestra la tasa. None si la cuenta es en pesos."""
+    if es_moneda_base(cuenta):
+        return None
+    codigo = svc.codigo_moneda(cuenta)
+    monto = input_monto(st, "Sale de la cuenta", cuenta, key,
+                        help="Lo que te descontaron, en la moneda de la cuenta, según el cambio que te aplicaron.")
+    pesos = svc.fmt_monto(importe, None)
+    if monto > 0 and importe > 0:
+        st.caption(f":material/currency_exchange: {monto_cuenta(monto, cuenta)} por {pesos}. Tasa aplicada: 1 {codigo} = "
+                   f"{tasa_cambio(importe / monto)} COP. Este gasto no suma en los totales del mes ni en el presupuesto.")
+    else:
+        st.caption(f":material/currency_exchange: La cuenta es en {codigo}: indica cuánto salió de ella para pagar "
+                   f"{pesos}.")
+    return monto
+
+
 def indice_principal(cuentas: list) -> int:
     """Posición de la cuenta principal en la lista (0 si no está): preselección de los selectores de cuenta."""
     return next((i for i, c in enumerate(cuentas) if c.CuentaEsPrincipal), 0)

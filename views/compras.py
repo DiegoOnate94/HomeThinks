@@ -12,7 +12,7 @@ from database import SessionLocal
 from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, moneda_unitaria,
                           mostrar_flash, nombre_frecuencia, num, pedir_recarga, porcentaje, recargar_si_pedido, seccion_segura,
                           selector_id, solo_lectura, usuario_id, firma_filas)
-from views.finanzas import editor_reparto, input_tasa
+from views.finanzas import editor_reparto, input_sale_de_cuenta, input_tasa, monto_cuenta
 from views.sesion import sesion_ventana
 
 SIN_PASILLO = "Sin pasillo"
@@ -337,14 +337,14 @@ def texto_gastos(movs) -> str:
         f"- #{m.MovimientoId} · "
         + (f"{m.subcategoria.categoria.CategoriaNombre} › {m.subcategoria.SubCategoriaNombre}" if m.subcategoria
            else "Sin subcategoría")
-        + f": {moneda(m.MovimientoMonto)}" for m in movs)
+        + f": {monto_cuenta(m.MovimientoMonto, m.cuenta)}" for m in movs)
 
 
 def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualizar_ref: bool = False,
                   cuenta_id: int | None = None, subcategoria_id: int | None = None, repartir: bool = False,
-                  tarjeta: dict | None = None, parcial: bool = False) -> None:
+                  tarjeta: dict | None = None, sale: float | None = None, parcial: bool = False) -> None:
     """Llama a finalizar_lista_compra y deja un resumen del abastecimiento (y del gasto asentado) como flash.
-    Con `parcial` solo se compra lo marcado y la lista sigue pendiente con lo demás."""
+    `sale`: lo que salió de la cuenta si es en otra moneda. Con `parcial` solo se compra lo marcado y la lista sigue pendiente con lo demás."""
     with SessionLocal() as db:
         try:
             res = svc.finalizar_lista_compra(db, lista_id, Decimal(str(costo_real)), items,
@@ -352,7 +352,7 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
                                                      actualizar_precio_referencia=actualizar_ref,
                                                      cuenta_id=cuenta_id, subcategoria_id=subcategoria_id,
                                                      usuario_id=usuario_id(), repartir_por_pasillo=repartir,
-                                                     tarjeta=tarjeta, parcial=parcial)
+                                                     tarjeta=tarjeta, parcial=parcial, monto_cuenta=sale)
         except svc.ServiceError as e:
             st.error(str(e))
             return
@@ -361,8 +361,8 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
         asiento = ""
         if movs:
             cuenta = movs[0].cuenta
-            queda = (f"cupo disponible {moneda(cuenta.CuentaCupoDisponible)}" if cuenta.CuentaTipo == "TCR"
-                     else f"saldo {moneda(cuenta.CuentaSaldoActual)}")
+            queda = (f"cupo disponible {monto_cuenta(cuenta.CuentaCupoDisponible, cuenta)}" if cuenta.CuentaTipo == "TCR"
+                     else f"saldo {monto_cuenta(cuenta.CuentaSaldoActual, cuenta)}")
             queda = f" → {queda}" if svc.saldo_visible(cuenta) else ""
             asiento = (f"\n\n:material/payments: **Gasto asentado en Finanzas** en **{cuenta.CuentaNombre}**{queda}:\n\n"
                        + texto_gastos(movs))
@@ -385,7 +385,7 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
         for k in [k for k in st.session_state if str(k).startswith(f"lc_costo_{lista_id}_")]:
             del st.session_state[k]
         titulo = (f"Compra parcial registrada por {moneda(costo_real)} (lista #{res.lista_id}). "
-                  f"Quedan {plural(res.pendientes, 'artículo')} por comprar en esta lista.")
+                  f"{'Queda' if res.pendientes == 1 else 'Quedan'} {plural(res.pendientes, 'artículo')} por comprar en esta lista.")
     else:
         titulo = f"Compra cerrada por {moneda(costo_real)}."
     flash(f"{titulo}{asiento}\n\nInventario abastecido:\n\n" + "\n".join(lineas))
@@ -469,7 +469,7 @@ POR_PASILLO = -1  # opción «Según el pasillo de cada artículo» del selector
 
 def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, despensa_id, mapa: dict,
                   etiquetas: list[str], cierre: bool = True, valor: float = 0.0,
-                  articulos: list | None = None) -> tuple:
+                  articulos: list | None = None, version: str = "") -> tuple:
     """Cuenta de pago (preselecciona la principal), subcategoría del gasto (preselecciona despensa) y si se
     reparte el gasto por pasillo (solo si hay pasillos asociados a una subcategoría del presupuesto).
 
@@ -479,7 +479,9 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
     Si hay pasillos con categoría, la subcategoría ofrece primero (y por defecto) «Según el pasillo de cada
     artículo», que reparte el gasto. `articulos` son los que se van a asentar: si alguno no tiene pasillo con
     categoría, se pide aparte la subcategoría para ellos.
-    Devuelve (cuenta_id, subcategoria_id, repartir, tarjeta, valido); `tarjeta` es None si no es tarjeta.
+    `valor` es en pesos: si la cuenta es en otra moneda se pide además lo que salió de ella (`sale`), con `version`
+    en la clave del campo para que quede vacío tras una compra parcial.
+    Devuelve (cuenta_id, subcategoria_id, repartir, tarjeta, sale, valido); `tarjeta` es None si no es tarjeta.
     """
     if cierre:
         st.markdown("##### :material/payments: Registro en Finanzas")
@@ -491,6 +493,8 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
         "Cuenta de pago", op_cta, lambda i: "No registrar en Finanzas" if i is None else svc.etiqueta_cuenta(por_cta[i]),
         f"lc_cuenta_{lid}", index=op_cta.index(principal_id) if principal_id in por_cta else 0,
         placeholder="No registrar en Finanzas")
+    sale = (input_sale_de_cuenta(por_cta[cuenta_id], float(valor or 0), f"lc_sale_{lid}_{version}_{cuenta_id}")
+            if cuenta_id is not None else None)
     # Debajo de la cuenta: la subcategoría y, si hace falta, la de lo que no tiene pasillo (su rótulo puede ocupar
     # dos líneas: los campos se alinean por abajo).
     c = st.columns(2, vertical_alignment="bottom")
@@ -525,8 +529,9 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
         st.caption("La compra no se asentará como gasto en Finanzas.")
     elif cierre and not repartir:
         st.caption("Al cerrar, el costo real se registra como **Gasto** en esta cuenta y queda enlazado a la lista.")
-    tarjeta, valido = opciones_tarjeta(lid, por_cta.get(cuenta_id), etiquetas, valor)
-    return cuenta_id, (subcategoria_id if cuenta_id is not None else None), repartir, tarjeta, valido
+    tarjeta, valido = opciones_tarjeta(lid, por_cta.get(cuenta_id), etiquetas, valor if sale is None else sale)
+    valido = valido and (sale != 0 or not valor)  # sin costo no se registra gasto
+    return cuenta_id, (subcategoria_id if cuenta_id is not None else None), repartir, tarjeta, sale, valido
 
 
 def opciones_tarjeta(lid: int, cuenta, etiquetas: list[str], valor: float) -> tuple[dict | None, bool]:
@@ -708,13 +713,13 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     for it in items:
         it["supermercado_id"] = sup_id
     marcados = {it["detalle_id"] for it in items}
-    cuenta_id, subcategoria_id, repartir, tarjeta, valido = selector_pago(
-        lid, **pago, valor=costo,
+    cuenta_id, subcategoria_id, repartir, tarjeta, sale, valido = selector_pago(
+        lid, **pago, valor=costo, version=f"{num(lista.ListaCompraTotal):.0f}_{len(lista.detalles)}",
         articulos=[d.articulo for d in lista.detalles if d.ListaCompraDetalleId in marcados])
     if repartir and items:
         vista_reparto(lista, costo, pago, subcategoria_id, items)
     faltan = len(lista.detalles) - len(items)
-    datos = (lid, costo, items, actualizar_ref, cuenta_id, subcategoria_id, repartir, tarjeta)
+    datos = (lid, costo, items, actualizar_ref, cuenta_id, subcategoria_id, repartir, tarjeta, sale)
     with st.container(key=f"lc_cierre_{lid}"):
         b1, b2, b3 = st.columns([3, 2, 1]) if items and faltan else (*st.columns([3, 1]), None)
     if items and faltan:
@@ -754,7 +759,7 @@ def asentar_gasto(lista, pago: dict) -> None:
     with st.expander(":material/payments: Asentar este gasto en Finanzas"):
         st.caption(f"Registra el costo real ({moneda(lista.ListaCompraCostoReal)}) como **Gasto** con la fecha "
                    "de la compra y lo enlaza a esta lista.")
-        cuenta_id, subcategoria_id, repartir, tarjeta, valido = selector_pago(
+        cuenta_id, subcategoria_id, repartir, tarjeta, sale, valido = selector_pago(
             lid, **pago, cierre=False, valor=num(lista.ListaCompraCostoReal),
             articulos=[d.articulo for d in lista.detalles if d.ListaCompraDetalleComprado])
         if repartir:
@@ -764,7 +769,7 @@ def asentar_gasto(lista, pago: dict) -> None:
                 try:
                     svc.asentar_gasto_lista(db, familia_id(), lid, cuenta_id, subcategoria_id,
                                             usuario_id=usuario_id(), repartir_por_pasillo=repartir,
-                                            tarjeta=tarjeta)
+                                            tarjeta=tarjeta, monto_cuenta=sale)
                     cuenta = svc.obtener_cuenta(db, familia_id(), cuenta_id)
                     resumen = texto_gastos(svc.movimientos_lista(db, lid))
                 except svc.ServiceError as e:

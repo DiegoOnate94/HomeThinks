@@ -156,6 +156,7 @@
 - Las cuotas, los intereses y el reparto entre etiquetas de una tarjeta se redondean con `svc.unidad_moneda(cuenta)`: al peso en COP y al centavo en otras monedas.
 - El pago de un préstamo propone la cuenta principal si es de su moneda; si no, la cuenta del préstamo (`_selector_cuenta(preferida=)`).
 
+- **Pagar algo en pesos con otra moneda:** los créditos y el costo de las listas de compras son siempre en pesos. Si se pagan con una cuenta o tarjeta en otra moneda, `input_sale_de_cuenta()` (`views/finanzas`) pide cuánto salió de ella y va como `monto_cuenta=` a `pagar_cuota_credito()`, `registrar_abono_capital_credito()`, `finalizar_lista_compra()` y `asentar_gasto_lista()`: el Gasto (y su reparto por pasillo y etiquetas) queda por ese monto y `_importe_en_cuenta()` rechaza el pago si falta. Nunca descontar un importe en pesos de una cuenta sin pasar por ahí.
 - **Totales en pesos:** los movimientos de cuentas en otra moneda no suman en los ingresos y gastos del mes, la tendencia, los gastos por categoría ni el presupuesto (`_en_moneda_base()`, ya incluida en `_partes_movimientos()`); siguen en Transacciones con «Otra moneda» en la columna «Presupuesto». Por eso, de una cuenta privada en otra moneda los demás no ven ningún gasto (`_filtro_movimientos()`, `recurrentes_visibles()`). El Dashboard avisa si hay cuentas en otra moneda (`ResumenInicio.cuentas_otra_moneda`).
 
 ## Cargos del corte de la tarjeta

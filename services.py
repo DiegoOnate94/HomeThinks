@@ -18,7 +18,7 @@ import threading
 import time
 import unicodedata
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time as hora_dia, timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
@@ -3685,14 +3685,18 @@ def repartir_gasto_lista(detalles: Iterable[ListaCompraDetalle], costo, mapa: di
 
 
 def _asentar_reparto(db: Session, lista: ListaCompra, cuenta_id: int, reparto: list[RepartoGasto],
-                     fecha: date, usuario_id: Optional[int], tarjeta: Optional[dict] = None) -> list[Movimiento]:
+                     fecha: date, usuario_id: Optional[int], tarjeta: Optional[dict] = None,
+                     monto_cuenta=None) -> list[Movimiento]:
     """Registra un Gasto por porción del reparto, los enlaza a la lista y deja el mayor en `MovimientoId`.
     Debe llamarse dentro de una transacción (si alguno falla, p. ej. por cupo, no se registra ninguno).
 
     Si la cuenta es una tarjeta de crédito, cada Gasto queda además como compra con tarjeta
     (`CompraTarjeta`, como en Tarjetas › Nueva compra) con las opciones de `tarjeta`:
     `{"cuotas": int, "tasa": % M.V., "etiquetas": [(nombre, monto)]}` (todo opcional; por defecto 1 cuota
-    sin interés). El reparto entre etiquetas es sobre el costo total y se prorratea entre los gastos."""
+    sin interés). El reparto entre etiquetas es sobre el costo total y se prorratea entre los gastos.
+
+    El costo de la lista es en pesos. Si la cuenta es en otra moneda, `monto_cuenta` es lo que salió de ella: se
+    reparte en la misma proporción, y las etiquetas van en esa moneda."""
     from models import ListaCompraMovimiento
 
     cuenta = _get_cuenta(db, lista.FamiliaId, cuenta_id, solo_activa=True)
@@ -3700,10 +3704,17 @@ def _asentar_reparto(db: Session, lista: ListaCompra, cuenta_id: int, reparto: l
     opciones = tarjeta or {}
     cuotas = _cuotas(opciones.get("cuotas") or 1) if es_tarjeta else None
     tasa = _tasa(opciones.get("tasa") or 0) if es_tarjeta else None
+    unidad = unidad_moneda(cuenta)
     total = sum((Decimal(r.monto) for r in reparto), _CERO)
+    sale = _importe_en_cuenta(cuenta, total, monto_cuenta)
+    if sale != total:
+        partes_cuenta = [(sale * Decimal(r.monto) / total).quantize(unidad) for r in reparto]
+        partes_cuenta[0] += sale - sum(partes_cuenta, _CERO)  # el primero es el mayor: recibe el redondeo
+        reparto = [replace(r, monto=p) for r, p in zip(reparto, partes_cuenta) if p > 0]
+        total = sale
     etiquetas = (_distribucion_etiquetas(db, lista.FamiliaId, opciones.get("etiquetas"), total)
                  if es_tarjeta else [])
-    partes = _prorratear_etiquetas(etiquetas, [Decimal(r.monto) for r in reparto], total)
+    partes = _prorratear_etiquetas(etiquetas, [Decimal(r.monto) for r in reparto], total, unidad)
     movs = []
     for r, parte in zip(reparto, partes):
         sufijo = f" · {r.subcategoria.SubCategoriaNombre}" if len(reparto) > 1 and r.subcategoria else ""
@@ -3741,7 +3752,8 @@ def _compra_de_gasto(db: Session, mov: Movimiento, descripcion: str, cuotas: int
     return compra
 
 
-def _prorratear_etiquetas(etiquetas: list, montos: list[Decimal], total: Decimal) -> list[list]:
+def _prorratear_etiquetas(etiquetas: list, montos: list[Decimal], total: Decimal,
+                          unidad: Decimal = Decimal(1)) -> list[list]:
     """Reparte [(Etiqueta, monto)] del total entre varias porciones en proporción a `montos`:
     una lista [(Etiqueta, parte)] por porción. La última porción recibe el redondeo y ninguna supera su monto."""
     if not etiquetas or total <= 0:
@@ -3754,7 +3766,7 @@ def _prorratear_etiquetas(etiquetas: list, montos: list[Decimal], total: Decimal
             if i == len(montos) - 1:
                 parte = Decimal(importe) - asignado[etiqueta.EtiquetaId]
             else:
-                parte = (Decimal(importe) * monto / total).quantize(_PESO)
+                parte = (Decimal(importe) * monto / total).quantize(unidad)
             asignado[etiqueta.EtiquetaId] += parte
             fila.append([etiqueta, parte])
         exceso = sum((p for _, p in fila), _CERO) - monto
@@ -3784,7 +3796,7 @@ def movimientos_lista(db: Session, lista_id: int, solo_activos: bool = True) -> 
     q = (
         select(Movimiento)
         .join(ListaCompraMovimiento, ListaCompraMovimiento.MovimientoId == Movimiento.MovimientoId)
-        .options(joinedload(Movimiento.cuenta),
+        .options(joinedload(Movimiento.cuenta).joinedload(Cuenta.moneda),
                  joinedload(Movimiento.subcategoria).joinedload(SubCategoria.categoria))
         .where(ListaCompraMovimiento.ListaCompraId == lista_id)
         .order_by(Movimiento.MovimientoMonto.desc(), Movimiento.MovimientoId)
@@ -3807,6 +3819,7 @@ def finalizar_lista_compra(
     repartir_por_pasillo: bool = True,
     tarjeta: Optional[dict] = None,
     parcial: bool = False,
+    monto_cuenta=None,
 ) -> "ResultadoCompra":
     """Cierra la compra en una única transacción atómica.
 
@@ -3821,7 +3834,8 @@ def finalizar_lista_compra(
       `repartir_gasto_lista`); lo que no tenga pasillo asociado va a `subcategoria_id`. Cada gasto queda
       enlazado en `ListaCompraMovimiento` y el mayor en `ListaCompra.MovimientoId`. Si alguno falla
       (p. ej. cupo insuficiente) no se cierra nada. Si la cuenta es una tarjeta de crédito, cada Gasto queda
-      también como compra con tarjeta con las cuotas, tasa y etiquetas de `tarjeta` (ver `_asentar_reparto`).
+      también como compra con tarjeta con las cuotas, tasa y etiquetas de `tarjeta` (ver `_asentar_reparto`). El costo real
+      es en pesos: si la cuenta es en otra moneda, `monto_cuenta` es lo que salió de ella.
 
     - `items_comprados`: IDs de `ListaCompraDetalle` comprados, o dicts
       `{"detalle_id": int, "cantidad": Decimal, "total": Decimal}` con la cantidad real comprada y,
@@ -3889,7 +3903,7 @@ def finalizar_lista_compra(
         if cuenta_id is not None and costo > 0:
             reparto = _reparto_para(db, lista, costo, subcategoria_id, repartir_por_pasillo)
             _asentar_reparto(db, lista, cuenta_id, reparto, lista.ListaCompraFechaCompra.date(), usuario_id,
-                             tarjeta)
+                             tarjeta, monto_cuenta)
     return ResultadoCompra(resultado, lista.ListaCompraId, pendientes)
 
 
@@ -5910,7 +5924,8 @@ def _anular_movimiento(db: Session, mov: Movimiento) -> Optional[int]:
 
 def asentar_gasto_lista(db: Session, familia_id: int, lista_id: int, cuenta_id: int,
                         subcategoria_id: Optional[int] = None, usuario_id: Optional[int] = None,
-                        repartir_por_pasillo: bool = True, tarjeta: Optional[dict] = None) -> list[Movimiento]:
+                        repartir_por_pasillo: bool = True, tarjeta: Optional[dict] = None,
+                        monto_cuenta=None) -> list[Movimiento]:
     """Registra en Finanzas el gasto de una lista ya comprada que no lo tiene (p. ej. tras anularlo por
     haber elegido la cuenta equivocada), repartido por pasillo igual que al cerrar, en una transacción.
     Devuelve los movimientos creados (el mayor primero)."""
@@ -5925,7 +5940,7 @@ def asentar_gasto_lista(db: Session, familia_id: int, lista_id: int, cuenta_id: 
     fecha = lista.ListaCompraFechaCompra.date() if lista.ListaCompraFechaCompra else reloj.hoy()
     reparto = _reparto_para(db, lista, costo, subcategoria_id, repartir_por_pasillo)
     with _transaccion(db):
-        movs = _asentar_reparto(db, lista, cuenta_id, reparto, fecha, usuario_id, tarjeta)
+        movs = _asentar_reparto(db, lista, cuenta_id, reparto, fecha, usuario_id, tarjeta, monto_cuenta)
     return movs
 
 
@@ -8519,15 +8534,29 @@ def _pasar_capital_a_interes(pagadas: list, faltante: Decimal) -> Decimal:
     return faltante
 
 
+def _importe_en_cuenta(cuenta: Cuenta, importe: Decimal, monto_cuenta) -> Decimal:
+    """Cuánto se descuenta de `cuenta` al pagar algo que está en pesos (cuota de un crédito, lista de compras): el
+    mismo importe si la cuenta es en pesos; si no, `monto_cuenta`, lo que salió de ella en su moneda (obligatorio)."""
+    if cuenta.MonedaId == DEFAULT_MONEDA_ID:
+        return importe
+    valor = _dec(monto_cuenta, "Monto que sale de la cuenta", permitir_none=True)
+    valor = valor.quantize(_Q2) if valor else None
+    if not valor or valor <= 0:
+        raise ServiceError(f"'{cuenta.CuentaNombre}' es en {codigo_moneda(cuenta)}: indica cuánto salió de la cuenta "
+                           "en esa moneda.")
+    return valor
+
+
 def pagar_cuota_credito(db: Session, familia_id: int, credito_id: int, cuota_numero: int, cuenta_id: int,
                         subcategoria_id: Optional[int] = None, fecha_pago=None,
-                        usuario_id: Optional[int] = None):
+                        usuario_id: Optional[int] = None, monto_cuenta=None):
     """Paga una cuota pendiente en una transacción atómica.
 
     Registra el gasto (capital + interés + seguro) en `Movimiento` descontándolo de la cuenta, enlaza
     `CreditoCuota.MovimientoId`, marca la cuota como pagada, resta solo el capital de `CreditoSaldo` y el total de
     `CreditoMontoPendiente`. Si no quedan cuotas pendientes, el crédito pasa a `PAG`.
     Las cuotas se pagan en orden: solo se admite la próxima pendiente.
+    El crédito es en pesos: si la cuenta es en otra moneda, `monto_cuenta` es lo que salió de ella.
     """
     credito = _get_credito(db, familia_id, credito_id)
     if credito.CreditoEstado != "ACT":
@@ -8542,9 +8571,10 @@ def pagar_cuota_credito(db: Session, familia_id: int, credito_id: int, cuota_num
         raise ServiceError(f"Primero paga la cuota #{proxima.CreditoCuotaNumero}: las cuotas se pagan en orden.")
     total = total_cuota_credito(cuota)
     fecha = _fecha(fecha_pago) if fecha_pago else reloj.hoy()
+    sale = _importe_en_cuenta(_get_cuenta(db, familia_id, cuenta_id, solo_activa=True), total, monto_cuenta)
     with _transaccion(db):
         mov = registrar_movimiento(
-            db, familia_id, cuenta_id, "Gasto", total, fecha, subcategoria_id=subcategoria_id,
+            db, familia_id, cuenta_id, "Gasto", sale, fecha, subcategoria_id=subcategoria_id,
             descripcion=f"Cuota {cuota.CreditoCuotaNumero}/{credito.CreditoPlazoMeses} · {credito.CreditoNombre}",
             usuario_id=usuario_id, confirmar=False)
         cuota.MovimientoId = mov.MovimientoId
@@ -8564,10 +8594,11 @@ def pagar_cuota_credito(db: Session, familia_id: int, credito_id: int, cuota_num
 def registrar_abono_capital_credito(db: Session, familia_id: int, credito_id: int, monto,
                                     cuenta_id: Optional[int], modo: str = "cuota",
                                     subcategoria_id: Optional[int] = None, fecha=None,
-                                    usuario_id: Optional[int] = None):
+                                    usuario_id: Optional[int] = None, monto_cuenta=None):
     """Abono extraordinario a capital.
 
     - Con `cuenta_id`: sale de esa cuenta y se registra el gasto en `Movimiento` (devuelve el movimiento).
+      `monto` es en pesos; si la cuenta es en otra moneda, `monto_cuenta` es lo que salió de ella.
     - Con `cuenta_id=None`: abono de un tercero o subsidio (p. ej. "Pago Subsidio Regional"); no toca tus
       cuentas ni registra gasto (devuelve None).
     Reduce `CreditoSaldo` y regenera las cuotas pendientes:
@@ -8591,11 +8622,13 @@ def registrar_abono_capital_credito(db: Session, familia_id: int, credito_id: in
     numero_ini, fecha_ini, n_rest = primera.CreditoCuotaNumero, primera.CreditoCuotaFechaVence, len(pendientes)
     nuevo_saldo = saldo - importe
     tasa_mv = _tasa_mv_guardada(credito)
+    sale = (_importe_en_cuenta(_get_cuenta(db, familia_id, cuenta_id, solo_activa=True), importe, monto_cuenta)
+            if cuenta_id is not None else None)
     with _transaccion(db):
         mov = None
         if cuenta_id is not None:
             mov = registrar_movimiento(
-                db, familia_id, cuenta_id, "Gasto", importe, fecha, subcategoria_id=subcategoria_id,
+                db, familia_id, cuenta_id, "Gasto", sale, fecha, subcategoria_id=subcategoria_id,
                 descripcion=f"Abono a capital · {credito.CreditoNombre}", usuario_id=usuario_id, confirmar=False)
         if modo == "cuota":
             _reprogramar_cuotas(db, credito, nuevo_saldo, numero_ini, fecha_ini, n_cuotas=n_rest,
