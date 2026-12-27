@@ -1574,9 +1574,11 @@ def panel_etiquetas(db, rubros: set[str] = frozenset(), subcategorias: list = ()
         for e, n, sub_id in etiquetas:
             with st.container(key=f"etq_row_{e.EtiquetaId}"):
                 c = st.columns([4, 1], vertical_alignment="center")
+                fila_sub = st.container()  # en su propia línea: junto a "Eliminar" el texto salía cortado
             c[0].markdown(f"**{escape(e.EtiquetaNombre)}** <small>· {plural(n, 'compra')}</small>", unsafe_allow_html=True)
-            texto = escape(etiqueta_subcategoria(por_sub[sub_id])) if sub_id in por_sub else "Elegir subcategoría"
-            with c[0].popover(f":material/edit: {texto}", help="Subcategoría del presupuesto en la que cuenta su parte"):
+            texto = por_sub[sub_id].SubCategoriaNombre if sub_id in por_sub else "Elegir subcategoría"
+            with fila_sub.popover(f":material/edit: {texto}", width="stretch",
+                                  help="Subcategoría del presupuesto en la que cuenta su parte"):
                 with st.form(f"form_etq_sub_{e.EtiquetaId}", border=False):
                     elegida = st.selectbox(
                         f"Subcategoría de {e.EtiquetaNombre}", opciones, key=f"fin_etq_sub_{e.EtiquetaId}_{sub_id}",

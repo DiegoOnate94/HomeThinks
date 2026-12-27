@@ -27,6 +27,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base
 
+# Al publicar, Streamlit vuelve a importar los módulos sin reiniciar el proceso, y a veces este se importa otra vez
+# mientras `database` (con Base) sigue en memoria. Sin quitar las definiciones anteriores fallaría con «Table … is
+# already defined» en cada recarga, hasta reiniciar la app.
+if Base.metadata.tables:
+    Base.registry.dispose()
+    Base.metadata.clear()
+
 MONTO = Numeric(19, 4)
 TASA = Numeric(9, 4)
 
