@@ -6,7 +6,7 @@ import streamlit as st
 import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
-from views.common import (MESES, ajuste_inicio_mes, boton_ventana, ejecutar, familia_id, icono_html, mostrar_flash,
+from views.common import (MESES, ajuste_inicio_mes, boton_ventana, ejecutar, familia_id, icono_html, mes_corrido, mostrar_flash,
                           moneda, num, porcentaje, rango_periodo)
 from views.sesion import sesion_ventana
 
@@ -73,7 +73,9 @@ def selector_periodo(db) -> tuple[int, int]:
         mes = c[1].selectbox("Mes", range(1, 13), format_func=lambda m: MESES[m - 1], key="pre_mes")
         with st.container(key="pre_periodo", horizontal=True, vertical_alignment="center",
                           horizontal_alignment="distribute"):
-            st.markdown(f"Gastos del **{rango_periodo(svc.periodo_mes(anio, mes, dia))}**", width="content")
+            p = svc.periodo_mes(anio, mes, dia)
+            st.markdown(f"{MESES[mes - 1]} cuenta los gastos del **{rango_periodo(p)}**" if mes_corrido(p)
+                        else f"Gastos del **{rango_periodo(p)}**", width="content")
             ajuste_inicio_mes(db, "pre_inicio")
     return anio, mes
 

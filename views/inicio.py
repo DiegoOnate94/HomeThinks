@@ -11,7 +11,8 @@ import reloj
 import services as svc
 import styles
 from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga, fila_nota_html
-from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, familia_id, icono_html, moneda, mostrar_flash, navegar, num, plural,
+from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, familia_id, icono_html, mes_corrido, moneda, mostrar_flash, navegar, num,
+                          plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
 from views.finanzas import ventana_movimiento
 from views.menu import CLAVE_RANGO, MOMENTOS_GRILLA, desmarcar_comida, preparar_comida
@@ -92,12 +93,12 @@ def _moneda_signo(valor) -> str:
     return moneda(valor) if num(valor) >= 0 else f"-{moneda(abs(num(valor)))}"
 
 
-def _delta(actual, anterior, mes_anterior: int) -> str | None:
+def _delta(actual, anterior, mes_anterior: str) -> str | None:
     diferencia = num(actual) - num(anterior)
     if not num(actual) and not num(anterior):
         return None
     signo = "+" if diferencia >= 0 else "-"
-    return f"{signo}{moneda(abs(diferencia))} vs. {_mes_corto(mes_anterior).lower()}"
+    return f"{signo}{moneda(abs(diferencia))} vs. {mes_anterior}"
 
 
 def _config_grafico(chart: alt.Chart) -> alt.Chart:
@@ -132,12 +133,16 @@ def _periodo(db, r: svc.ResumenInicio) -> None:
     """Fechas del mes en curso y el ajuste de su día de inicio."""
     with st.container(key="ini_periodo", horizontal=True, vertical_alignment="center",
                       horizontal_alignment="distribute"):
-        st.markdown(f"**{MESES[r.periodo.mes - 1]}** · {rango_periodo(r.periodo)}", width="content")
+        nombre, fechas = MESES[r.periodo.mes - 1], rango_periodo(r.periodo)
+        st.markdown(f"Mes en curso: **{fechas}** (presupuesto de {nombre.lower()})" if mes_corrido(r.periodo)
+                    else f"**{nombre}** · {fechas}", width="content")
         ajuste_inicio_mes(db, "ini_mes")
 
 
 def _kpis(r: svc.ResumenInicio) -> None:
     mes_ant = r.tendencia[-2].mes if len(r.tendencia) > 1 else (r.periodo.mes - 2) % 12 + 1
+    # Si el mes no empieza el día 1, «vs. dic» el 27 de diciembre confundiría.
+    mes_ant = "mes anterior" if mes_corrido(r.periodo) else _mes_corto(mes_ant).lower()
     fila = st.columns(4)
     with fila[0].container(border=True):
         st.metric(":material/account_balance_wallet: Saldo disponible", moneda(r.saldo_disponible),
@@ -204,11 +209,14 @@ def _grafico_tendencia(r: svc.ResumenInicio) -> None:
         ).properties(height=220)
         st.altair_chart(_config_grafico(chart), width="stretch")
         _leyenda([(COLOR_INGRESO, "Ingresos"), (COLOR_GASTO, "Gastos")])
+        if mes_corrido(r.periodo):
+            st.caption(f"{_mes_corto(r.periodo.mes)} {str(r.periodo.anio)[2:]} es el mes en curso: {rango_periodo(r.periodo)}.")
 
 
 def _grafico_categorias(r: svc.ResumenInicio) -> None:
     with st.container(border=True):
-        _titulo(f"Gastos de {MESES[r.periodo.mes - 1].lower()} por categoría")
+        _titulo("Gastos del mes por categoría" if mes_corrido(r.periodo)
+                else f"Gastos de {MESES[r.periodo.mes - 1].lower()} por categoría")
         if not r.gastos_categoria:
             st.markdown("<div class='ht-empty'>Sin gastos registrados este mes.</div>", unsafe_allow_html=True)
             return
@@ -272,7 +280,8 @@ def _vencimientos(r: svc.ResumenInicio) -> None:
 
 def _presupuesto(r: svc.ResumenInicio) -> None:
     with st.container(border=True):
-        _titulo(f"Presupuesto de {MESES[r.periodo.mes - 1].lower()}")
+        _titulo("Presupuesto del mes" if mes_corrido(r.periodo)
+                else f"Presupuesto de {MESES[r.periodo.mes - 1].lower()}")
         if not r.presupuestos:
             st.markdown("<div class='ht-empty'>No hay presupuesto definido para este mes.</div>",
                         unsafe_allow_html=True)

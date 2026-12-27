@@ -10,7 +10,7 @@ import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (MESES, boton_ventana, ejecutar, familia_id, flash, moneda, mostrar_flash, navegar, num, pedir_recarga, plural, porcentaje,
+from views.common import (MESES, boton_ventana, ejecutar, familia_id, flash, mes_corrido, moneda, mostrar_flash, navegar, num, pedir_recarga, plural, porcentaje,
                           firma_filas, rango_periodo, recargar_si_pedido, restaurar_seleccion, selector_id, usuario_id)
 from views.sesion import sesion_ventana
 
@@ -2257,10 +2257,21 @@ def historial_transacciones(db) -> None:
         n_mes = en_curso.anio * 12 + en_curso.mes - 1
         meses = [((n_mes - i) // 12, (n_mes - i) % 12 + 1)
                  for i in range(24)]
+
+        def nombre_periodo(p) -> str:
+            if p is None:
+                return f"Últimas {MOV_RECIENTES}"
+            fechas = svc.periodo_mes(*p, dia_inicio)
+            if not mes_corrido(fechas):
+                return f"{MESES[p[1] - 1]} {p[0]}"
+            # Solo las fechas, con el año corto: el campo es angosto y el nombre del mes sale debajo al elegirlo.
+            ini, fin = fechas.inicio, fechas.fin
+            return (f"{ini.day} {MESES[ini.month - 1][:3].lower()} – {fin.day} {MESES[fin.month - 1][:3].lower()} "
+                    f"{fin.year % 100:02d}")
+
         periodo = c[1].selectbox("Periodo", [None, *meses], key="fin_trx_periodo",
                                  placeholder=f"Últimas {MOV_RECIENTES}",
-                                 format_func=lambda p: f"Últimas {MOV_RECIENTES}" if p is None
-                                 else f"{MESES[p[1] - 1]} {p[0]}")
+                                 format_func=nombre_periodo)
         # También las inactivas: así ya se sabe qué cuentas están ocultas y listar_transacciones() no lo consulta.
         cuentas = [x for x in svc.listar_cuentas(db, familia_id(), incluir_inactivas=True, con_bolsillos=False)
                    if x.CuentaEstado == "A"]

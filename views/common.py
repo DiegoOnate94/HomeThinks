@@ -268,6 +268,12 @@ def rango_periodo(p: svc.PeriodoMes) -> str:
     return f"{corta(p.inicio)}{anio_ini} – {corta(p.fin)} {p.fin.year}"
 
 
+def mes_corrido(p: svc.PeriodoMes) -> bool:
+    """El mes de las finanzas no empieza el día 1: su nombre solo («Enero» el 27 de diciembre) confunde, así que
+    se muestran primero las fechas."""
+    return p.inicio.day != 1
+
+
 def ajuste_inicio_mes(db, key: str) -> None:
     """Botón para elegir el día en que empieza el mes (Dashboard y Presupuestos), con vista previa de las fechas."""
     actual = svc.dia_inicio_mes(db, familia_id())
@@ -276,6 +282,8 @@ def ajuste_inicio_mes(db, key: str) -> None:
                            format_func=lambda d: "1 (mes calendario)" if d == 1 else str(d))
         p = svc.periodo_de_fecha(reloj.hoy(), dia)
         st.markdown(f"Mes en curso: **{MESES[p.mes - 1]} {p.anio}** · {rango_periodo(p)}")
+        if mes_corrido(p):
+            st.caption("Lleva el nombre del mes en el que cae la mayor parte de sus días.")
         if dia > 28:
             st.caption("En los meses que no tienen ese día, empieza el último día del mes.")
         st.caption("Aplica a los totales del Dashboard, los presupuestos y el filtro por mes de Transacciones, "

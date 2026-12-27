@@ -2665,6 +2665,9 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) {
   flex: 3 1 16rem !important;
 }
+.st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {  /* Periodo: "20 nov – 19 dic 26" completo */
+  flex: 2.5 1 9rem !important;
+}
 .st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(4) {
   flex: 0 0 auto !important;
 }
@@ -2680,6 +2683,10 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
   .st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
     column-gap: 0.6rem !important;
+  }
+  /* Periodo en su línea; debajo, Cuenta y "Ver anuladas" */
+  .st-key-trx_filtros > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+    flex-basis: 100% !important;
   }
 }
 /* ---------- Transacciones: "Registro rápido" y "Transferencia" en el teléfono ----------
