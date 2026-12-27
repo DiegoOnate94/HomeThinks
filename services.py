@@ -2976,8 +2976,10 @@ class VistaPreviaLista:
 def previsualizar_lista_compra(db: Session, familia_id: int, fecha_inicio, fecha_fin,
                                frecuencia: Optional[str] = None, momento_desde: Optional[str] = None,
                                momento_hasta: Optional[str] = None,
-                               incluir_marcados: bool = True) -> VistaPreviaLista:
-    """Cuenta qué artículos entrarían en la lista (para mostrarlo antes de generarla)."""
+                               incluir_marcados: bool = True,
+                               activos: Optional[list[Articulo]] = None) -> VistaPreviaLista:
+    """Cuenta qué artículos entrarían en la lista (para mostrarlo antes de generarla). Con `activos` (todos los
+    artículos activos de la familia, ya cargados) solo consulta el menú."""
     d, h = _fecha(fecha_inicio), _fecha(fecha_fin)
     if d > h:
         raise ServiceError("La fecha inicial no puede ser posterior a la final.")
@@ -2986,8 +2988,9 @@ def previsualizar_lista_compra(db: Session, familia_id: int, fecha_inicio, fecha
     m_hasta = _momento(momento_hasta) if momento_hasta else None
     manuales: dict[int, Articulo] = {}
     necesidades, hay_menus = _necesidades_compra(db, familia_id, d, h, frecuencia, m_desde, m_hasta,
-                                                 manuales=manuales)
-    marcados = {a.ArticuloId for a in listar_por_comprar(db, familia_id)} if incluir_marcados else set()
+                                                 manuales=manuales, activos=activos)
+    marcados = ({a.ArticuloId for a in listar_por_comprar(db, familia_id, activos=activos)}
+                if incluir_marcados else set())
     fuera = sorted((a.ArticuloNombre for i, a in manuales.items() if i not in marcados), key=str.casefold)
     return VistaPreviaLista(incluidos=len(set(necesidades) | marcados), por_menu=len(necesidades),
                             marcados=len(marcados), manuales=fuera, hay_menus=hay_menus)
@@ -2997,17 +3000,18 @@ def _necesidades_compra(db: Session, familia_id: int, d: Optional[date], h: Opti
                         frecuencia: Optional[str], m_desde: Optional[str], m_hasta: Optional[str],
                         incluir_minimo: bool = True,
                         manuales: Optional[dict[int, Articulo]] = None,
-                        ) -> tuple[dict[int, tuple[Articulo, Decimal]], bool]:
+                        activos: Optional[list[Articulo]] = None) -> tuple[dict[int, tuple[Articulo, Decimal]], bool]:
     """Cantidad calculada por artículo con inventario: max(0, requerida_menu + mínimo − stock), redondeada.
 
     Devuelve ({ArticuloId: (artículo, cantidad > 0)}, hubo_comidas_en_el_rango). Sin rango (d/h None)
     solo considera la reposición del stock mínimo (si `incluir_minimo`). Si se pasa `manuales`, lo llena con
     los artículos de compra manual (sin inventario) que usa el menú del rango y que por eso no se incluyen.
+    `activos`: todos los artículos activos, si ya se cargaron, para no consultar los que están bajo el mínimo.
     """
     menus = [] if d is None or h is None else db.scalars(
         select(MenuDia)
         .options(
-            selectinload(MenuDia.receta).selectinload(Receta.ingredientes).selectinload(RecetaArticulo.articulo)
+            joinedload(MenuDia.receta).joinedload(Receta.ingredientes).joinedload(RecetaArticulo.articulo)
         )
         .where(
             MenuDia.FamiliaId == familia_id,
@@ -3015,7 +3019,7 @@ def _necesidades_compra(db: Session, familia_id: int, d: Optional[date], h: Opti
             MenuDia.MenuDiaPreparado.is_(False),
         )
         .execution_options(populate_existing=True)
-    ).all()
+    ).unique().all()
     menus = [m for m in menus if dentro_de_momentos(m, d, h, m_desde, m_hasta)]
 
     def aplica(art: Articulo) -> bool:
@@ -3045,7 +3049,11 @@ def _necesidades_compra(db: Session, familia_id: int, d: Optional[date], h: Opti
     if frecuencia is not None:
         q_min = q_min.where(Articulo.ArticuloFrecuenciaCompra == frecuencia)
     if incluir_minimo:
-        for art in db.scalars(q_min):
+        bajo_minimo = db.scalars(q_min) if activos is None else [
+            a for a in activos if a.ArticuloManejaInventario and (a.ArticuloStockMinimo or 0) > 0
+            and a.ArticuloStock is not None and a.ArticuloStock < a.ArticuloStockMinimo
+            and (frecuencia is None or a.ArticuloFrecuenciaCompra == frecuencia)]
+        for art in bajo_minimo:
             requerido.setdefault(art.ArticuloId, _CERO)
             articulos[art.ArticuloId] = art
 
@@ -6325,19 +6333,6 @@ def _asignar_distribucion(db: Session, compra, reparto: list) -> None:
                                                          CompraTarjetaEtiquetaMonto=monto))
 
 
-def texto_distribucion(compra) -> str:
-    """'Diego $ 50.000 · Alex $ 50.000 · sin etiqueta $ 100.000' (vacío si no tiene reparto)."""
-    if not compra.distribucion:
-        return ""
-    partes = [f"{d.etiqueta.EtiquetaNombre} {_fmt_moneda(d.CompraTarjetaEtiquetaMonto)}"
-              for d in sorted(compra.distribucion, key=lambda d: -Decimal(d.CompraTarjetaEtiquetaMonto))]
-    resto = Decimal(compra.CompraTarjetaValorTotal) - sum(
-        (Decimal(d.CompraTarjetaEtiquetaMonto) for d in compra.distribucion), _CERO)
-    if resto > 0:
-        partes.append(f"sin etiqueta {_fmt_moneda(resto)}")
-    return " · ".join(partes)
-
-
 def etiquetas_con_uso(db: Session, familia_id: int) -> list[tuple[Etiqueta, int]]:
     """`listar_etiquetas` con el número de compras con tarjeta activas que usan cada una en su reparto."""
     from models import CompraTarjeta
@@ -7232,15 +7227,23 @@ def _ordenar_etiquetas(repartos: Iterable[dict]) -> list[str]:
     return [n for n in nombres if n != SIN_ETIQUETA] + ([SIN_ETIQUETA] if SIN_ETIQUETA in nombres else [])
 
 
-def reparto_cuotas_tarjeta(estado: EstadoTarjeta) -> tuple[dict[int, dict[str, Decimal]], dict[str, Decimal]]:
-    """Cuota del corte (capital + intereses) de cada compra repartida entre sus etiquetas:
-    ({CompraTarjetaId: {etiqueta: monto}}, {etiqueta: total}). Los totales suman el pago mínimo del corte: la cuota
+def etiquetas_de_compras(compras: Iterable) -> list[str]:
+    """Etiquetas del reparto de esas compras, por nombre, con 'Sin etiqueta' al final si a alguna le queda valor sin
+    asignar. Vacío si ninguna tiene etiquetas."""
+    repartos = [repartir_por_etiqueta(c, c.CompraTarjetaValorTotal) for c in compras]
+    nombres = _ordenar_etiquetas(repartos)
+    if all(n == SIN_ETIQUETA for n in nombres):
+        return []
+    return sorted(nombres, key=lambda n: (n == SIN_ETIQUETA, clave_alfabetica(n)))
+
+
+def cuotas_por_etiqueta(estado: EstadoTarjeta) -> dict[str, Decimal]:
+    """Lo que le toca a cada etiqueta en el corte (capital + intereses de las cuotas). Suma el pago mínimo: la cuota
     de manejo va a 'Sin etiqueta'. No descuenta lo ya pagado y no consulta la BD."""
-    por_compra = {l.compra.CompraTarjetaId: repartir_por_etiqueta(l.compra, l.total) for l in estado.lineas}
-    repartos = list(por_compra.values())
+    repartos = [repartir_por_etiqueta(l.compra, l.total) for l in estado.lineas]
     if estado.cuota_manejo > 0:
         repartos.append({SIN_ETIQUETA: estado.cuota_manejo})
-    return por_compra, {e: sum((r.get(e, _CERO) for r in repartos), _CERO) for e in _ordenar_etiquetas(repartos)}
+    return {e: sum((r.get(e, _CERO) for r in repartos), _CERO) for e in _ordenar_etiquetas(repartos)}
 
 
 def reparto_pago_tarjeta(db: Session, estado: EstadoTarjeta, modo: str, monto=None, *,
