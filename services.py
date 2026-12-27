@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, selecti
 import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
                       sembrar_familia)
-from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, ListaCompraMarca, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
+from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaAplazada, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, ListaCompraMarca, MenuDia, MenuDiaDescuento, Moneda, PasilloSubCategoria, Supermercado,
                     Movimiento, Notificacion, MovimientoRecurrente, Presupuesto, Receta, RecetaArticulo, SubCategoria, Transferencia,
                     Usuario)
 
@@ -5107,6 +5107,8 @@ def _copia_compra(db: Session, compra: CompraTarjeta, cuenta: Cuenta, origen: Co
         CompraTarjetaUsuCrea=compra.CompraTarjetaUsuCrea,
         origen=origen,
     )
+    if compra.aplazada is not None:
+        copia.aplazada = CompraTarjetaAplazada(AplazadaCorte=compra.aplazada.AplazadaCorte)
     existentes = {e.EtiquetaNombre.casefold(): e for e in db.scalars(
         select(Etiqueta).where(Etiqueta.FamiliaId == cuenta.FamiliaId))}
     for d in compra.distribucion:
@@ -7163,6 +7165,13 @@ def cuota_en_corte(fecha_compra: date, corte: date, dia_corte: int) -> int:
     return (corte.year - primero.year) * 12 + corte.month - primero.month + 1
 
 
+def _fecha_para_corte(compra) -> date:
+    """Fecha que decide en qué corte entra la compra: la suya o, si se pasó al siguiente, la del corte del que salió."""
+    if compra.aplazada is None:
+        return compra.CompraTarjetaFecha
+    return max(compra.CompraTarjetaFecha, compra.aplazada.AplazadaCorte)
+
+
 def interes_periodo(saldo, tasa_mv, dias: int = 30, unidad: Decimal = _PESO) -> Decimal:
     """Interés de un periodo: saldo × tasa % M.V. si es un mes completo (30 días); para el primer corte,
     proporcional a los días desde la compra con la tasa equivalente: saldo × ((1 + i)^(días/30) − 1)."""
@@ -7211,7 +7220,15 @@ class LineaEstadoTarjeta:
         return max(self.capital - self.abonado, _CERO)
 
     @property
+    def pasada(self) -> bool:
+        """No se factura en este corte porque se pasó a mano al siguiente (`mover_compras_de_corte`)."""
+        return (self.cuota == 0 and self.compra.aplazada is not None
+                and self.compra.CompraTarjetaFecha < self.compra.aplazada.AplazadaCorte)
+
+    @property
     def texto_cuota(self) -> str:
+        if self.pasada:
+            return "Pasada al próximo corte"
         return "Próximo corte" if self.cuota == 0 else f"{self.cuota}/{self.cuotas}"
 
 
@@ -7409,7 +7426,8 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
             continue
         n, valor = int(c.CompraTarjetaCuotas), Decimal(c.CompraTarjetaValorTotal)
         cuota = capital = interes = _CERO
-        cortes = cuota_en_corte(c.CompraTarjetaFecha, corte, int(cuenta.CuentaDiaCorte))
+        fecha = _fecha_para_corte(c)
+        cortes = cuota_en_corte(fecha, corte, int(cuenta.CuentaDiaCorte))
         if cortes > 0:
             # La cuota en curso sale del capital ya pagado (valor − saldo al corte) / valor de cada cuota.
             valor_cuota = valor / n
@@ -7420,7 +7438,7 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
             capital = saldo_corte if cuota >= n or saldo_corte <= valor_cuota else valor_cuota.quantize(unidad)
             if n > 1:
                 interes = interes_periodo(saldo_corte, c.CompraTarjetaTasa,
-                                          (corte - c.CompraTarjetaFecha).days if cortes == 1 else 30, unidad)
+                                          (corte - fecha).days if cortes == 1 else 30, unidad)
         lineas.append(LineaEstadoTarjeta(compra=c, cuota=int(cuota), cuotas=n, saldo_corte=saldo_corte,
                                          capital=capital, interes=interes, abonado=abonado))
     return EstadoTarjeta(
@@ -7430,6 +7448,38 @@ def _estado_tarjeta(cuenta: Cuenta, periodo: tuple[date, date, date], compras: l
         intereses_cargados=CARGO_INTERESES in cargados, manejo_cargado=CARGO_MANEJO in cargados,
         n_compras=len(compras), saldo_compras=sum((Decimal(c.CompraTarjetaSaldo or 0) for c in compras), _CERO),
     )
+
+
+def mover_compras_de_corte(db: Session, familia_id: int, cuenta_id: int, *, pasar: Iterable[int] = (),
+                           devolver: Iterable[int] = (), hoy: Optional[date] = None) -> int:
+    """Pasa compras del corte vigente al siguiente (`pasar`) o devuelve a él las que se habían pasado (`devolver`), en
+    una transacción. No cambia la fecha de la compra ni su gasto. Devuelve cuántas cambió."""
+    cuenta = _get_cuenta(db, familia_id, cuenta_id, solo_activa=True)
+    _exigir_gestion_cuenta(cuenta)
+    pasar, devolver = set(pasar), set(devolver)
+    estado = estado_cuenta_tarjeta(db, familia_id, cuenta_id, hoy)
+    lineas = [l for l in estado.lineas if (l.compra.CompraTarjetaId in pasar and l.cuota > 0)
+              or (l.compra.CompraTarjetaId in devolver and l.pasada)]
+    for l in lineas:
+        nombre = l.compra.CompraTarjetaDescripcion
+        if l.cuota > 0 and l.abonado > 0:
+            raise ServiceError(f"'{nombre}' ya tiene pagos en este corte: no se puede pasar al próximo.")
+        con_interes = l.interes > 0 or (l.pasada and l.cuotas > 1 and Decimal(l.compra.CompraTarjetaTasa) > 0)
+        if estado.intereses_cargados and con_interes:
+            raise ServiceError(f"Los intereses de este corte ya se cargaron e incluyen lo de '{nombre}' o cambiarían "
+                               "con ella. Anula ese gasto en Transacciones, cambia la compra de corte y vuelve a "
+                               "cargarlos.")
+    with _transaccion(db):
+        for l in lineas:
+            grupo = _grupo_compra(db, l.compra) if cuenta.CuentaGrupoId is not None else [l.compra]
+            for compra in grupo:  # también sus copias en la tarjeta compartida
+                if l.cuota == 0:
+                    compra.aplazada = None
+                elif compra.aplazada is not None:
+                    compra.aplazada.AplazadaCorte = estado.corte
+                else:
+                    compra.aplazada = CompraTarjetaAplazada(AplazadaCorte=estado.corte)
+    return len(lineas)
 
 
 def registrar_cargos_tarjeta(db: Session, familia_id: int, cuenta_id: int, *, usuario_id: Optional[int] = None,

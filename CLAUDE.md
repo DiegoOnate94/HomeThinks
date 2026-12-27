@@ -175,6 +175,11 @@
 
 - Los intereses y la cuota de manejo de cada corte se cargan como dos Gastos (`registrar_cargos_tarjeta()`). `CuentaUltimoCargoCorte` anota el corte, pero no basta: un cargo cuenta como cargado solo si su Gasto sigue activo (`EstadoTarjeta.intereses_cargados`, `manejo_cargado`), porque pudo anularse o eliminarse. `estados_cuenta_tarjetas()` lo reconoce por la descripción (`_texto_cargo()`), en la misma consulta de los pagos: no cambiar ese texto ni permitir editarlo. Volver a cargar registra solo el que falta. Lo ya cargado y sin pagar es `cargados_por_pagar`.
 
+## Pasar compras al próximo corte
+
+- El corte de una compra sale de su fecha (el mismo día de corte ya es del siguiente). «Pasar compras al próximo corte» (`ventana_mover_corte()`, bajo «Compras registradas») la mueve sin cambiar su fecha ni su gasto: `svc.mover_compras_de_corte()` guarda en `CompraTarjetaAplazada` (tabla aparte; `compra.aplazada`, siempre en la misma consulta) el corte del que salió, y desmarcarla borra la fila. Todo cálculo de cortes debe usar `_fecha_para_corte(compra)`, nunca `CompraTarjetaFecha`. Su primera cuota tras pasarla cobra interés desde ese corte.
+- No se pasa una compra con pagos en este corte, ni una con interés si los intereses del corte ya se cargaron. En una tarjeta compartida cambia también en las otras familias.
+
 ## Gastos con tarjeta desde Transacciones
 
 - En «Ingreso / gasto» (`form_movimiento()`), un Gasto en una tarjeta de crédito se guarda con `svc.registrar_compra_tarjeta()` (nunca solo con `registrar_movimiento`, que no crea la `CompraTarjeta` y no saldría en Tarjetas). Muestra las mismas opciones que «Nueva compra»: `opciones_compra()` (cuotas, saldo pendiente, tasa, etiquetas, afecta el cupo, registrar como gasto) y `guardar_compra()` son comunes a los dos formularios; una opción nueva va ahí. Sin descripción se usa el nombre de la subcategoría.

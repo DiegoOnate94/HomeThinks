@@ -332,6 +332,19 @@ class CompraTarjeta(Base):
     distribucion: Mapped[List["CompraTarjetaEtiqueta"]] = relationship(
         back_populates="compra", cascade="all, delete-orphan"
     )
+    # joined: viene siempre en la misma consulta de la compra.
+    aplazada: Mapped[Optional["CompraTarjetaAplazada"]] = relationship(cascade="all, delete-orphan", lazy="joined")
+
+
+class CompraTarjetaAplazada(Base):
+    """Compra pasada a mano al corte siguiente: para los cortes cuenta como hecha en `AplazadaCorte` (el corte del que
+    salió), sin cambiar su fecha. Sin fila = vale su fecha. Va aparte de `CompraTarjeta` porque PostgreSQL no deja
+    recrear una tabla referenciada."""
+    __tablename__ = "CompraTarjetaAplazada"
+
+    CompraTarjetaId: Mapped[int] = mapped_column(
+        ForeignKey("CompraTarjeta.CompraTarjetaId"), primary_key=True, autoincrement=False)
+    AplazadaCorte: Mapped[date] = mapped_column(Date, nullable=False)
 
 
 class CompraTarjetaEtiqueta(Base):

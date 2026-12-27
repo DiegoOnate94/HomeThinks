@@ -963,6 +963,9 @@ def form_movimiento(db) -> None:
                        "reduce el saldo de las compras).")
             compra_id, aplicar = selector_compra_pago(db, cuenta_sel, monto, key=f"fin_mov_compra_{cuenta_id}")
             extra = {"compra_tarjeta_id": compra_id, "aplicar_a_compras": aplicar}
+        elif not es_moneda_base(cuenta_sel):
+            st.caption(f":material/currency_exchange: Este {tipo.lower()} es en otra moneda: no suma en los totales del mes"
+                       f"{' ni en el presupuesto' if tipo == 'Gasto' else ''}.")
         # Un gasto sin subcategoría no suma a ningún presupuesto: se exige (la elección se conserva al
         # registrar, porque las claves de categoría y subcategoría no dependen del nonce).
         con_gasto = tipo == "Gasto" and compra.get("registrar_gasto", True)
@@ -1373,6 +1376,49 @@ def ventana_editar_compra(tarjeta_id: int, compra_id: int) -> None:
                            svc.listar_subcategorias(db, familia_id(), "Gasto"))
 
 
+@st.dialog("Pasar compras al próximo corte", width="medium", position="right", icon=":material/event_upcoming:")
+def ventana_mover_corte(tarjeta_id: int) -> None:
+    """Las compras del corte vigente, con una casilla: marcada = se paga en el próximo. Desmarcarla la devuelve."""
+    with st.container(key="tcr_drawer_corte"), sesion_ventana() as db:
+        estado = svc.estado_cuenta_tarjeta(db, familia_id(), tarjeta_id)
+        lineas = [l for l in estado.lineas if l.cuota > 0 or l.pasada]
+        if not lineas:
+            st.info("No hay compras en este corte.")
+            return
+        moneda = moneda_de(estado.cuenta)
+        st.caption(f"Marca las compras que no se pagan en el corte del {estado.corte.strftime('%d/%m/%Y')} sino en el "
+                   "siguiente. Conservan su fecha y siguen contando en el presupuesto del mismo mes.")
+        # Con el corte en la clave: al cambiar de corte, las casillas empiezan de nuevo.
+        claves = {l.compra.CompraTarjetaId: f"fin_corte_{l.compra.CompraTarjetaId}_{estado.corte:%Y%m%d}_{int(l.pasada)}"
+                  for l in lineas}
+        libres = [claves[l.compra.CompraTarjetaId] for l in lineas if l.pasada or l.abonado <= 0]
+        if len(libres) > 1:
+            todas = all(st.session_state.get(claves[l.compra.CompraTarjetaId], l.pasada) for l in lineas
+                        if claves[l.compra.CompraTarjetaId] in libres)
+            st.button("Desmarcar todas" if todas else "Marcar todas", key="fin_corte_todas", on_click=_marcar_claves,
+                      args=(libres, not todas))
+        pasar, devolver = [], []
+        for l in lineas:
+            x, pagada = l.compra, not l.pasada and l.abonado > 0
+            clave = claves[x.CompraTarjetaId]
+            st.session_state.setdefault(clave, l.pasada)
+            detalle = "pasada al próximo corte" if l.pasada else f"cuota {l.texto_cuota} · {moneda(l.total)}"
+            texto = f"**{x.CompraTarjetaDescripcion}** · {x.CompraTarjetaFecha.strftime('%d/%m/%Y')} · {detalle}"
+            marcada = st.checkbox(texto.replace("$", "\\$"), key=clave, disabled=pagada,
+                                  help="Ya tiene pagos en este corte." if pagada else None)
+            if marcada != l.pasada:
+                (pasar if marcada else devolver).append(x.CompraTarjetaId)
+        n = len(pasar) + len(devolver)
+        if st.button("Guardar", type="primary", disabled=not n, key="fin_corte_guardar"):
+            ejecutar(svc.mover_compras_de_corte, familia_id(), tarjeta_id, pasar=pasar, devolver=devolver,
+                     ok=f"{plural(n, 'compra cambió', 'compras cambiaron')} de corte.")
+
+
+def _marcar_claves(claves: list[str], valor: bool) -> None:
+    for clave in claves:
+        st.session_state[clave] = valor
+
+
 def form_editar_compra(compra, etiquetas: dict, subcategorias: list) -> None:
     k = compra.CompraTarjetaId
     moneda = moneda_de(compra.cuenta)
@@ -1510,6 +1556,9 @@ def compras_registradas(db, tarjeta, compras: list, estado) -> None:
                                   for e in etiquetas})
         filas = evento.selection.rows if evento else []
         panel_compra(compras[filas[0]] if filas and filas[0] < len(compras) else None)
+        if estado and any(l.cuota > 0 or l.pasada for l in estado.lineas):
+            boton_ventana(":material/event_upcoming: Pasar compras al próximo corte", ventana_mover_corte,
+                          tarjeta.CuentaId, key=f"fin_ctc_corte_{tarjeta.CuentaId}")
         if etiquetas and estado:
             cuotas = svc.cuotas_por_etiqueta(estado)
             activas = [svc.repartir_por_etiqueta(x, x.CompraTarjetaSaldo, unidad) for x in todas
