@@ -5310,6 +5310,8 @@ def _sincronizar_movimientos(session: Session) -> None:
     for mov in list(session.new):  # nuevos: una copia por cada otra cuenta del grupo
         if not isinstance(mov, Movimiento) or mov.MovimientoOrigenId is not None or mov.origen is not None:
             continue
+        if mov.transferencia is not None or mov.TransferenciaId is not None:
+            continue  # espejo de una transferencia (al compartir una cuenta que ya las tenía): cada copia lleva el suyo
         cuenta = mov.cuenta if mov.cuenta is not None else session.get(Cuenta, mov.CuentaId)
         if cuenta is None or cuenta.CuentaGrupoId is None:
             continue
