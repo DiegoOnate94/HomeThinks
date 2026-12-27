@@ -9,8 +9,8 @@ import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (MESES, ejecutar, familia_id, flash, moneda, mostrar_flash, navegar, num, plural, porcentaje,
-                          firma_filas, rango_periodo, restaurar_seleccion, selector_id, usuario_id)
+from views.common import (MESES, ejecutar, familia_id, flash, moneda, mostrar_flash, navegar, num, pedir_recarga, plural, porcentaje,
+                          firma_filas, rango_periodo, recargar_si_pedido, restaurar_seleccion, selector_id, usuario_id)
 from views.sesion import sesion_ventana
 
 # Texto exacto de la opción del menú lateral (app.py) para los botones que llevan a Tarjetas.
@@ -271,22 +271,27 @@ def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict
             if num(c.CuentaSaldoActual) < 0:
                 st.caption(":material/warning: Saldo negativo: registra un ingreso o ajusta el saldo inicial.")
             resumen_cdts_cuenta(c, list(cdts))
-        if es_tcr:
-            if st.button(":material/tune: Opciones", key=f"fin_opc_{c.CuentaId}", width="stretch",
-                         help=f"Datos, titular, compartir, moneda o eliminar '{c.CuentaNombre}'"):
-                ventana_opciones_cuenta(c.CuentaId, c.CuentaNombre)
-        else:
-            # Con key: si la tarjeta es angosta, los dos botones se apilan en vez de cortarse (ver styles.py).
-            with st.container(key=f"cta_acc_{c.CuentaId}"):
-                acciones = st.columns(2)
-            if acciones[0].button(":material/savings: Abrir CDT", key=f"fin_cdt_{c.CuentaId}", width="stretch",
+        # Con key: si la tarjeta es angosta, los dos botones se apilan en vez de cortarse (ver styles.py).
+        with st.container(key=f"{'ht_frag_opc' if es_tcr else 'cta_acc'}_{c.CuentaId}"):
+            acciones_cuenta(c.CuentaId, c.CuentaNombre, es_tcr)
+
+
+# Los botones que abren una ventana van en un st.fragment: al pulsarlos solo se ejecutan ellos y la ventana, sin volver
+# a cargar la página de detrás. Reciben valores simples; el contenedor donde se llaman lleva una key que styles.py
+# conoce (ht_frag_*, cta_acc_*, bol_row_*), porque el del fragmento se vería como otra tarjeta.
+
+@st.fragment
+def acciones_cuenta(cuenta_id: int, nombre: str, es_tcr: bool) -> None:
+    """"Abrir CDT" (solo débito / ahorros) y "Opciones" de una cuenta."""
+    c = [st] if es_tcr else st.columns(2)
+    if not es_tcr and c[0].button(":material/savings: Abrir CDT", key=f"fin_cdt_{cuenta_id}", width="stretch",
                                   help="Abre un CDT asociado a esta cuenta: el capital sale de aquí y aquí "
                                        "llegan los intereses."):
-                from views.finanzas import cdt  # import diferido: cdt.py importa de este módulo
-                cdt.dialogo_nuevo_cdt(c.CuentaId)
-            if acciones[1].button(":material/tune: Opciones", key=f"fin_opc_{c.CuentaId}", width="stretch",
-                                  help=f"Bolsillos, titular, compartir, moneda o eliminar '{c.CuentaNombre}'"):
-                ventana_opciones_cuenta(c.CuentaId, c.CuentaNombre)
+        from views.finanzas import cdt  # import diferido: cdt.py importa de este módulo
+        cdt.dialogo_nuevo_cdt(cuenta_id)
+    if c[-1].button(":material/tune: Opciones", key=f"fin_opc_{cuenta_id}", width="stretch",
+                    help=f"{'Datos' if es_tcr else 'Bolsillos'}, titular, compartir, moneda o eliminar '{nombre}'"):
+        ventana_opciones_cuenta(cuenta_id, nombre)
 
 
 # Ventanas corredizas (como en Cocina): st.dialog con position="right", panel a todo el alto que entra desde la
@@ -352,18 +357,19 @@ def lista_bolsillos(padre, bolsillos) -> None:
         # El contenedor con key mantiene barra y botón en una fila en móvil (ver styles.py), para que el
         # "Opciones" del bolsillo no se confunda con el de la cuenta.
         with st.container(key=f"bol_row_{b.CuentaId}"):
-            fila_bolsillo(padre, b, total, moneda)
+            saldo = num(b.CuentaSaldoActual)
+            fila_bolsillo(b.CuentaId, b.CuentaNombre, min(max(saldo / total, 0.0), 1.0) if total > 0 else 0.0,
+                          f"{':material/star: ' if b.CuentaEsPrincipal else ''}{b.CuentaNombre} · {moneda(saldo)}")
 
 
-def fila_bolsillo(padre, b, total: float, moneda) -> None:
-    """Un bolsillo: barra con su saldo y el popover de opciones (mover dinero, renombrar, eliminar)."""
+@st.fragment
+def fila_bolsillo(bolsillo_id: int, nombre: str, parte: float, texto: str) -> None:
+    """Un bolsillo: barra con su saldo (`parte` del total de la cuenta) y "Opciones", que abre su ventana."""
     c = st.columns([3.4, 1.6], vertical_alignment="center")
-    saldo = num(b.CuentaSaldoActual)
-    c[0].progress(min(max(saldo / total, 0.0), 1.0) if total > 0 else 0.0,
-                  text=f"{':material/star: ' if b.CuentaEsPrincipal else ''}{b.CuentaNombre} · {moneda(saldo)}")
-    if c[1].button(":material/tune: Opciones", key=f"fin_opc_bol_{b.CuentaId}", width="stretch",
-                   help=f"Mover dinero, renombrar o eliminar '{b.CuentaNombre}'"):
-        ventana_opciones_bolsillo(b.CuentaId, b.CuentaNombre)
+    c[0].progress(parte, text=texto)
+    if c[1].button(":material/tune: Opciones", key=f"fin_opc_bol_{bolsillo_id}", width="stretch",
+                   help=f"Mover dinero, renombrar o eliminar '{nombre}'"):
+        ventana_opciones_bolsillo(bolsillo_id, nombre)
 
 
 def ventana_opciones_bolsillo(bolsillo_id: int, nombre: str) -> None:
@@ -549,7 +555,8 @@ def _ordenar_en_ventana(fn, *args, ok: str | None = None) -> None:
     st.rerun(scope="fragment")
 
 
-@st.dialog("Ordenar cuentas", width="medium", position="right", icon=":material/swap_vert:", on_dismiss="rerun")
+@st.dialog("Ordenar cuentas", width="medium", position="right", icon=":material/swap_vert:",
+           on_dismiss=pedir_recarga)
 def ventana_orden_cuentas() -> None:
     with st.container(key="cta_drawer_orden"):
         with sesion_ventana() as db:
@@ -1204,18 +1211,23 @@ def panel_compra(compra) -> None:
     if compra.CompraTarjetaEstado != "A":
         st.caption(f"La compra '{compra.CompraTarjetaDescripcion}' está anulada.")
         return
-    k = compra.CompraTarjetaId
+    with st.container(key="ht_frag_compra"):
+        acciones_compra(compra.CuentaId, compra.CompraTarjetaId, compra.CompraTarjetaDescripcion)
+
+
+@st.fragment
+def acciones_compra(tarjeta_id: int, compra_id: int, descripcion: str) -> None:
+    k = compra_id
     c = st.columns(2)
-    if c[0].button(f":material/edit: Editar '{compra.CompraTarjetaDescripcion}'", width="stretch",
-                   key=f"fin_ctc_editar_{k}"):
-        ventana_editar_compra(compra.CuentaId, k)
+    if c[0].button(f":material/edit: Editar '{descripcion}'", width="stretch", key=f"fin_ctc_editar_{k}"):
+        ventana_editar_compra(tarjeta_id, k)
     with c[1].popover(":material/block: Anular compra", width="stretch"):
         st.caption("La compra queda anulada en el historial. Si descontó cupo con gasto, el gasto se anula y "
                    "el valor vuelve al cupo disponible; si lo descontó sin gasto, vuelve al cupo su saldo pendiente.")
         if st.button(":material/block: Confirmar anulación", type="primary", key=f"fin_ctc_anular_{k}"):
             st.session_state[COMPRAS_NONCE] = st.session_state.get(COMPRAS_NONCE, 0) + 1
             ejecutar(svc.anular_compra_tarjeta, familia_id(), k,
-                     ok=f"Compra '{compra.CompraTarjetaDescripcion}' anulada.")
+                     ok=f"Compra '{descripcion}' anulada.")
 
 
 @st.dialog("Editar compra", width="medium", position="right", icon=":material/edit:")
@@ -1454,13 +1466,21 @@ def _contenido_pagar_tarjeta(tarjeta_id: int) -> None:
 
 
 def encabezado_tarjetas(todas: list) -> None:
-    """Título a la izquierda y, a la derecha, "Nueva compra" y "Pagar tarjeta" para la tarjeta elegida."""
+    """Encabezado con las acciones de la tarjeta elegida."""
     restaurar_seleccion(TARJETA_ELEGIDA, [t.CuentaId for t in todas])
     tarjetas = [t for t in todas if svc.saldo_visible(t)]
     por_id = {t.CuentaId: t for t in tarjetas}
     # La tarjeta elegida en el selector de la página (se dibuja después); por defecto, la primera.
     sel = st.session_state.get(TARJETA_ELEGIDA)
     elegida = por_id.get(sel) if sel is not None else (todas[0] if todas and todas[0] in tarjetas else None)
+    with st.container(key="ht_frag_encabezado_tcr"):
+        _encabezado_tarjetas(*((elegida.CuentaId, elegida.CuentaNombre) if elegida else (None, "")))
+
+
+@st.fragment
+def _encabezado_tarjetas(tarjeta_id: int | None, nombre: str) -> None:
+    """Título a la izquierda y, a la derecha, "Nueva compra" y "Pagar tarjeta" para esa tarjeta."""
+    elegida = tarjeta_id is not None
     with st.container(key="tcr_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
@@ -1468,13 +1488,13 @@ def encabezado_tarjetas(todas: list) -> None:
     sin = None if elegida else "No hay una tarjeta de crédito que puedas gestionar."
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nueva = st.button(":material/add: Nueva compra", type="primary", key="tcr_btn_compra", disabled=not elegida,
-                          help=sin or f"Registra una compra (a una o varias cuotas) en '{elegida.CuentaNombre}'")
+                          help=sin or f"Registra una compra (a una o varias cuotas) en '{nombre}'")
         pagar = st.button(":material/payments: Pagar tarjeta", key="tcr_btn_pagar", disabled=not elegida,
-                          help=sin or f"Paga '{elegida.CuentaNombre}' desde una cuenta de ahorro")
+                          help=sin or f"Paga '{nombre}' desde una cuenta de ahorro")
     if nueva and elegida:
-        ventana_nueva_compra(elegida.CuentaId, elegida.CuentaNombre)
+        ventana_nueva_compra(tarjeta_id, nombre)
     elif pagar and elegida:
-        ventana_pagar_tarjeta(elegida.CuentaId, elegida.CuentaNombre)
+        ventana_pagar_tarjeta(tarjeta_id, nombre)
 
 
 def render_tarjetas(db) -> None:
@@ -2078,6 +2098,7 @@ def ventana_transferencia() -> None:
         form_transferencia(db)
 
 
+@st.fragment
 def encabezado_transacciones() -> None:
     """Título a la izquierda y, a la derecha, "Ingreso / gasto" y "Transferir", que abren su ventana corrediza."""
     with st.container(key="trx_encabezado"):
@@ -2096,7 +2117,8 @@ def encabezado_transacciones() -> None:
 
 
 def render_transacciones(db) -> None:
-    encabezado_transacciones()
+    with st.container(key="ht_frag_encabezado_trx"):
+        encabezado_transacciones()
     mostrar_flash()
     seccion_transacciones(db)
 
@@ -2117,9 +2139,10 @@ def seccion_transacciones(db) -> None:
 # ---------------------------------------------------------------------------
 # Páginas del módulo Finanzas (cada una es una opción del menú lateral)
 # ---------------------------------------------------------------------------
-def encabezado_cuentas(cuentas: list) -> None:
+@st.fragment
+def encabezado_cuentas(n_cuentas: int) -> None:
     """Título a la izquierda y, a la derecha, "Nueva cuenta" y "Ordenar cuentas", que abren su ventana corrediza."""
-    raiz = [x for x in cuentas if x.CuentaPadreId is None]
+    recargar_si_pedido()
     with st.container(key="cta_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
@@ -2127,8 +2150,8 @@ def encabezado_cuentas(cuentas: list) -> None:
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nueva = st.button(":material/add: Nueva cuenta", type="primary", key="cta_btn_nueva",
                           help="Cuenta de ahorro, efectivo o tarjeta de crédito")
-        ordenar = st.button(":material/swap_vert: Ordenar cuentas", key="cta_btn_ordenar", disabled=len(raiz) < 2,
-                            help="Cambia el orden de las cuentas (también en los selectores)" if len(raiz) > 1
+        ordenar = st.button(":material/swap_vert: Ordenar cuentas", key="cta_btn_ordenar", disabled=n_cuentas < 2,
+                            help="Cambia el orden de las cuentas (también en los selectores)" if n_cuentas > 1
                             else "Hace falta más de una cuenta")
     if nueva:
         ventana_nueva_cuenta()
@@ -2139,7 +2162,9 @@ def encabezado_cuentas(cuentas: list) -> None:
 def render_cuentas(db) -> None:
     cdts = svc.listar_cdts(db, familia_id(), con_pagos=False)
     todas = svc.listar_cuentas(db, familia_id(), incluir_tarjetas_ocultas=True, con_bolsillos=False)
-    encabezado_cuentas(svc.sin_tarjetas_ocultas(db, familia_id(), todas))
+    visibles = svc.sin_tarjetas_ocultas(db, familia_id(), todas)
+    with st.container(key="ht_frag_encabezado_cta"):
+        encabezado_cuentas(sum(1 for x in visibles if x.CuentaPadreId is None))
     mostrar_flash()
     seccion_cuentas(db, todas, cdts)
 

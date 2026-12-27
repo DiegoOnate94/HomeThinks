@@ -287,6 +287,21 @@ def ajuste_inicio_mes(db, key: str) -> None:
                 st.session_state.pop("_inicio_mes_cambio", None)
 
 
+_RECARGAR = "_recargar_pagina"
+
+
+def pedir_recarga() -> None:
+    """`on_dismiss` de una ventana que se abre desde un fragmento y guarda sin cerrarse: al cerrarla con la X solo se
+    ejecuta ese fragmento, que con `recargar_si_pedido()` recarga la página completa."""
+    st.session_state[_RECARGAR] = True
+
+
+def recargar_si_pedido() -> None:
+    """Al comienzo del fragmento que abre una ventana con `on_dismiss=pedir_recarga`."""
+    if st.session_state.pop(_RECARGAR, False):
+        st.rerun()
+
+
 def ejecutar(fn, *args, ok: str | None = None, **kwargs) -> bool:
     """Ejecuta un servicio en una sesión nueva; muestra errores de negocio y recarga si hubo éxito."""
     with SessionLocal() as db:

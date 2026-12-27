@@ -10,8 +10,8 @@ import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
 from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, moneda_unitaria,
-                          mostrar_flash, nombre_frecuencia, num, porcentaje, seccion_segura, selector_id, solo_lectura,
-                          usuario_id, firma_filas)
+                          mostrar_flash, nombre_frecuencia, num, pedir_recarga, porcentaje, recargar_si_pedido, seccion_segura,
+                          selector_id, solo_lectura, usuario_id, firma_filas)
 from views.finanzas import editor_reparto, input_tasa
 from views.sesion import sesion_ventana
 
@@ -84,7 +84,6 @@ def panel_marcados(marcados: list) -> None:
 
 
 TODAS_FREC = "*"  # opción "(Todas)" del filtro de frecuencia ("" = sin frecuencia)
-RECARGAR = "lc_recargar"  # pide a encabezado_compras() recargar la página
 ORDENES_MARCAR = {"pasillo": "Pasillo", "nombre": "Artículo (A–Z)", "frecuencia": "Frecuencia (semanal primero)"}
 
 
@@ -112,13 +111,8 @@ def cambiar_cantidad_marca(articulo_id: int) -> None:
         st.session_state[f"lc_m_chk_{articulo_id}"] = False
 
 
-def _pedir_recarga() -> None:
-    """Al cerrar «Marcar artículos» con la X: el encabezado, que es un fragmento, recarga la página completa."""
-    st.session_state[RECARGAR] = True
-
-
 @st.dialog("Marcar artículos", width="medium", position="right", icon=":material/checklist:",
-           on_dismiss=_pedir_recarga)
+           on_dismiss=pedir_recarga)
 def dialogo_marcar() -> None:
     """Todos los artículos en filas (por defecto los de compra manual) para recorrerlos y marcarlos de un clic.
 
@@ -1077,8 +1071,7 @@ def encabezado_compras(hay_articulos: bool) -> None:
     """Título a la izquierda y, a la derecha, "Generar lista", "Marcar artículos" y "Agregar artículo", que
     abren su ventana corrediza. Es un fragmento: abrir una ventana no vuelve a cargar la lista de detrás; lo que
     guarda recarga la página completa (`st.rerun()`)."""
-    if st.session_state.pop(RECARGAR, False):
-        st.rerun()
+    recargar_si_pedido()
     with st.container(key="lc_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
