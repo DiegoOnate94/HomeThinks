@@ -3440,6 +3440,21 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .st-key-cal_nav [data-testid="stColumn"]:nth-child(4) {
   flex: 0 0 4rem !important;
 }
+/* Hoja angosta (tableta con el menú abierto): el día elegido pasa debajo del mes */
+.st-key-cal_layout {
+  container-type: inline-size;
+  container-name: cal_layout;
+}
+@container cal_layout (max-width: 620px) {
+  .st-key-cal_layout > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important;
+  }
+  .st-key-cal_layout > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    min-width: 100% !important;
+  }
+}
 .st-key-cal_grid {
   gap: 0.5rem !important;
 }
@@ -3456,6 +3471,10 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .st-key-cal_grid [class*="st-key-cal_b_"] button {
   padding: 0.15rem 0 !important;
   min-height: 2rem;
+}
+/* El día de hoy («27 •») en una sola línea aunque la columna sea angosta */
+.st-key-cal_grid [class*="st-key-cal_b_"] button p {
+  white-space: nowrap;
 }
 .st-key-cal_grid [data-testid="stMarkdownContainer"] {
   margin-bottom: 0 !important;

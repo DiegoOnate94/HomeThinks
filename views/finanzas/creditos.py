@@ -399,7 +399,7 @@ def form_seguros(credito) -> None:
                                  key=f"{k}_inm_{int(endoso_inm)}", disabled=endoso_inm,
                                  help="Seguros de incendio y terremoto.")
     with st.container(key=f"{k}_par2_otros"):
-        c = st.columns(2)
+        c = st.columns(2, vertical_alignment="bottom")
     otros = c[0].number_input("Comisiones / otros", min_value=0.0, value=num(seg.otros), step=1000.0,
                               format="%.2f", key=f"{k}_otros")
     numeros = [q.CreditoCuotaNumero for q in pendientes]
