@@ -1926,9 +1926,10 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
                      + (f". Tasa aplicada: 1 {cod_d} = {tasa_cambio(monto_origen / importe)} {cod_o}"
                         if importe > 0 and monto_origen else ": indica cuánto sale de la cuenta."))
     saldo_origen = num(origen.CuentaSaldoActual) if origen is not None else 0.0
-    if origen is not None and not cambio and importe > saldo_origen and svc.saldo_visible(origen):
-        st.warning(f"'{origen.CuentaNombre}' tiene {moneda(saldo_origen)} disponibles y no alcanza para pagar "
-                   f"{moneda(importe)}. Elige otra cuenta en Pagar desde o cambia el monto.")
+    sale = (monto_origen or 0.0) if cambio else importe  # en la moneda de la cuenta
+    if origen is not None and sale > saldo_origen and svc.saldo_visible(origen):
+        st.warning(f"'{origen.CuentaNombre}' tiene {monto_cuenta(saldo_origen, origen)} disponibles y no alcanza para "
+                   f"pagar {monto_cuenta(sale, origen)}. Elige otra cuenta en Pagar desde o cambia el monto.")
     if modo == "minimo":
         st.caption(f"Pago mínimo pendiente: **{moneda(importe)}**"
                    + (f" (ya pagaste {moneda(estado.pagado)} de {moneda(estado.minimo)})" if estado.pagado else ""))
