@@ -7441,10 +7441,12 @@ def pagar_tarjeta(db: Session, familia_id: int, tarjeta_id: int, origen_id: int,
         raise ServiceError("No hay saldo pendiente por pagar en este estado de cuenta."
                            if modo != "otro" else "El monto debe ser mayor que cero.")
     if importe > estado.pago_total:
-        raise ServiceError(
-            f"El pago ({_fmt_moneda(importe)}) supera la deuda registrada de '{estado.cuenta.CuentaNombre}' "
-            f"({_fmt_moneda(estado.pago_total)}): hay compras cuyo saldo no está descontado del cupo disponible. "
-            "Usa 'Recalcular cupo' en Tarjetas o ajusta el cupo disponible de la tarjeta.")
+        texto = (f"El pago ({_fmt_moneda(importe)}) supera la deuda registrada de '{estado.cuenta.CuentaNombre}' "
+                 f"({_fmt_moneda(estado.pago_total)})")
+        if estado.saldo_compras + estado.cargados_por_pagar > estado.deuda:  # el cupo no refleja las compras
+            raise ServiceError(f"{texto}: hay compras cuyo saldo no está descontado del cupo disponible. "
+                               "Usa 'Recalcular cupo' en Tarjetas o ajusta el cupo disponible de la tarjeta.")
+        raise ServiceError(f"{texto}. Escribe un valor menor o elige 'Pago total'.")
     if modo == "total":
         plan, a_compras = None, None
     else:
