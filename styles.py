@@ -161,6 +161,13 @@ html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
   font-weight: 500 !important;
   color: var(--slate-charcoal) !important;
 }
+/* Casilla u opción sin marcar: el borde del tema (#E2E8F0) casi no se ve sobre fondo blanco. Los
+   interruptores (role="switch") y el menú lateral no llevan ese borde. */
+[data-testid="stCheckbox"] label:not(:has(input:checked)):where(:not(:has(input[role="switch"]))) > span + div,
+[data-testid="stMain"] [data-testid="stRadioOption"]:not(:has(input:checked)) > div > div:not([data-testid]),
+[role="dialog"] [data-testid="stRadioOption"]:not(:has(input:checked)) > div > div:not([data-testid]) {
+  border-color: var(--steel-mist);
+}
 
 /* ---------- Paper Cards: st.container(border=True), formularios y expanders ----------
    Streamlit >= 1.5x: st.container(border=True) es un stVerticalBlock hijo de stLayoutWrapper con
@@ -1356,10 +1363,6 @@ button:disabled {
   white-space: normal !important;
   overflow: visible !important;
   text-overflow: clip !important;
-}
-/* Casilla vacía: el borde de la paleta casi no se ve sobre el fondo del popup */
-[class*="st-key-lc_m_row_"] [data-testid="stCheckbox"] label:not(:has(input:checked)) > span + div {
-  border-color: var(--steel-mist) !important;
 }
 [class*="st-key-lc_m_row_"] [data-testid="stCheckbox"] label {
   min-height: 44px;
