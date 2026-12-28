@@ -4680,7 +4680,7 @@ def etiqueta_cuenta(cuenta: Cuenta) -> str:
     cod = f" {mon.MonedaCodigo}" if mon is not None and mon.MonedaId != DEFAULT_MONEDA_ID else ""
     if not saldo_visible(cuenta):
         tipo = "Crédito" if cuenta.CuentaTipo == "TCR" else "Ahorro" if cuenta.CuentaPadreId is None else "Bolsillo"
-        return f"{principal}{nombre_cuenta(cuenta)} ({tipo} · privada)"
+        return f"{principal}{nombre_cuenta(cuenta)} ({tipo}{' ·' + cod if cod else ''} · privada)"
     if cuenta.CuentaTipo == "TCR":
         return (f"{principal}{cuenta.CuentaNombre} (Crédito · disponible "
                 f"{fmt_monto(cuenta.CuentaCupoDisponible, mon)}{cod})")
