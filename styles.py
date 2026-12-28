@@ -4393,6 +4393,16 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     transform: translateY(-4px);
   }
 }
+/* Errores y advertencias dentro de una ventana: igual. role="alert" deja fuera los st.info, que son textos fijos */
+[data-testid="stDialog"] [data-testid="stAlert"]:has(> [role="alert"]) {
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+@starting-style {
+  [data-testid="stDialog"] [data-testid="stAlert"]:has(> [role="alert"]) {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
 /* Globos de st.popover: bajan 4 px desde su botón. Con translate y no transform, que Streamlit usa para ubicarlos
    (con scale se moverían de su sitio). */
 [data-testid="stPopoverBody"] {
@@ -4546,6 +4556,7 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     transform: none;
   }
   :is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"],
+  [data-testid="stDialog"] [data-testid="stAlert"]:has(> [role="alert"]),
   .st-key-hog_qr {
     transition: opacity 200ms ease;
   }
