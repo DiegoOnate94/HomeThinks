@@ -19,6 +19,7 @@ COLOR_TIPO = {"E": styles.AZUL, "N": styles.MUTED_GOLD}
 MAX_EN_CELDA = 2
 MAX_PUNTOS = 3  # puntos por día en el teléfono
 K_DIA, K_MES = "cal_dia", "cal_mes"
+K_SENTIDO = "cal_sentido"  # (mes, "sig" o "ant"): hacia dónde se fue al llegar a ese mes (animación en styles.py)
 ABRIR_NUEVA = "cal_abrir_nueva"  # el Dashboard lo pone para abrir «Nueva nota o evento» en K_DIA al llegar
 
 
@@ -37,15 +38,23 @@ def _mes_de(d: date) -> date:
     return d.replace(day=1)
 
 
+def _ver_mes(mes: date) -> None:
+    """Pasa a ese mes y anota si es posterior o anterior al que se veía."""
+    actual = st.session_state.get(K_MES)
+    if actual is not None and mes != actual:
+        st.session_state[K_SENTIDO] = (mes, "sig" if mes > actual else "ant")
+    st.session_state[K_MES] = mes
+
+
 def _mover_mes(delta: int) -> None:
     m = st.session_state[K_MES]
     total = m.year * 12 + m.month - 1 + delta
-    st.session_state[K_MES] = date(total // 12, total % 12 + 1, 1)
+    _ver_mes(date(total // 12, total % 12 + 1, 1))
 
 
 def _ir_a(d: date) -> None:
     st.session_state[K_DIA] = d
-    st.session_state[K_MES] = _mes_de(d)
+    _ver_mes(_mes_de(d))
 
 
 def _guardar(fn, *args, ok: str, ir_a: date | None = None, **kwargs) -> None:
@@ -156,8 +165,11 @@ def _calendario_mes(mes: date, seleccionado: date, hoy: date, por_dia: dict) -> 
         cab = st.columns(7)
         for col, nombre in zip(cab, DIAS):
             col.markdown(f"<div class='ht-cal-cab'>{nombre[:3]}</div>", unsafe_allow_html=True)
+        # Mes y sentido en la clave: al cambiar de mes el contenedor es nuevo y entra desde ese lado (styles.py).
+        de_mes, sentido = st.session_state.get(K_SENTIDO, (None, ""))
+        semanas = st.container(key=f"cal_sem_{sentido if de_mes == mes else 'fijo'}_{mes:%Y_%m}")
         for semana in calendar.Calendar(firstweekday=0).monthdatescalendar(mes.year, mes.month):
-            cols = st.columns(7)
+            cols = semanas.columns(7)
             for col, d in zip(cols, semana):
                 if d.month != mes.month:
                     continue

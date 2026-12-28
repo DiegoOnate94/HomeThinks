@@ -3479,7 +3479,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
     min-width: 100% !important;
   }
 }
-.st-key-cal_grid {
+.st-key-cal_grid, [class*="st-key-cal_sem_"] {
   gap: 0.5rem !important;
 }
 .st-key-cal_grid [data-testid="stHorizontalBlock"] {
@@ -3634,7 +3634,7 @@ i.ht-cal-nota {
     flex: 1 1 0 !important;
     width: auto !important;
   }
-  .st-key-cal_grid {
+  .st-key-cal_grid, [class*="st-key-cal_sem_"] {
     gap: 0.3rem !important;
   }
   .st-key-cal_nav [data-testid="stHorizontalBlock"] {
@@ -4446,6 +4446,21 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     transform: scale(0.97);
   }
 }
+/* Calendario: al cambiar de mes las semanas entran desde el lado hacia el que se va (cal_sem_* en
+   views/calendario.py). «fijo» = se abrió en ese mes: sin animación. */
+:is([class*="st-key-cal_sem_sig_"], [class*="st-key-cal_sem_ant_"]) {
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+@starting-style {
+  [class*="st-key-cal_sem_sig_"] {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  [class*="st-key-cal_sem_ant_"] {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
 /* ---------- Insignias de Streamlit Community Cloud ----------
    En la nube, Streamlit pone dos insignias sobre la esquina inferior derecha (46 px de alto, fuera de la app: no se
    pueden quitar desde aquí). En el teléfono tapaban los botones de las barras fijas: ahí las barras suben.
@@ -4557,6 +4572,7 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   }
   :is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"],
   [data-testid="stDialog"] [data-testid="stAlert"]:has(> [role="alert"]),
+  :is([class*="st-key-cal_sem_sig_"], [class*="st-key-cal_sem_ant_"]),
   .st-key-hog_qr {
     transition: opacity 200ms ease;
   }
