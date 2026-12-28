@@ -4279,7 +4279,34 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   white-space: nowrap;
   pointer-events: none;
 }
-.ht-miles[hidden] {
+.ht-miles[hidden], .ht-miles button[hidden] {
+  display: none;
+}
+/* Sumas en el mismo campo: lo acumulado va a la izquierda de lo que se escribe (data-ht-suma, ver _MILES_SCRIPT) */
+[data-testid="stNumberInputContainer"][data-ht-suma] {
+  position: relative;
+}
+[data-testid="stNumberInputContainer"][data-ht-suma]:has(input:focus)::before {
+  content: attr(data-ht-suma);
+  position: absolute;
+  left: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--slate-light);
+  font: 400 0.875rem 'Inter', sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+[data-testid="stNumberInputContainer"][data-ht-suma]:has(input:focus) input {
+  padding-left: var(--ht-suma-ancho) !important;
+}
+/* El aviso de Streamlit («Press Enter to apply») quedaría encima de la suma */
+[data-testid="stNumberInput"]:has([data-ht-suma]) [data-testid="InputInstructions"] {
+  display: none;
+}
+/* Botón «+ Sumar» de la etiqueta: solo en pantallas táctiles, cuyo teclado numérico no suele traer el + */
+.ht-miles button {
   display: none;
 }
 /* Pantallas táctiles: letra de 16 px en los campos (con menos, iOS amplía la página al tocarlos y no
@@ -4288,8 +4315,27 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   .stApp input, .stApp textarea, [role="dialog"] input, [role="dialog"] textarea {
     font-size: 16px !important;
   }
-  [data-testid="stNumberInputContainer"][data-ht-miles]:not(:has(input:focus))::before {
+  [data-testid="stNumberInputContainer"][data-ht-miles]:not(:has(input:focus))::before,
+  [data-testid="stNumberInputContainer"][data-ht-suma]:has(input:focus)::before {
     font-size: 16px;
+  }
+  .ht-miles:has(button:not([hidden])) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 0;
+  }
+  .ht-miles button:not([hidden]) {
+    display: block;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--muted-gold);
+    color: var(--slate-charcoal);
+    font: 600 0.85rem 'Inter', sans-serif;
+    pointer-events: auto;
+    touch-action: manipulation;
   }
   .stApp [data-testid^="stBaseButton-"], [role="dialog"] [data-testid^="stBaseButton-"] {
     min-height: 44px;
@@ -4670,6 +4716,9 @@ _HOJA_SCRIPT = """<script>(() => {
 # encima del campo cuando no se está escribiendo (data-ht-miles) y en una etiqueta sobre él mientras se escribe.
 # No escribir el valor con puntos en el campo: Streamlit leería 1.500.000 como 1,5. React copia el valor al atributo
 # `value` salvo en el campo enfocado: por eso se vigila ese atributo. Se instala una vez por carga (window.__htMiles).
+# Sumas: al escribir + el número pasa a `sumas` y el campo queda vacío para el siguiente, así siempre tiene un número
+# válido; al salir, con Enter o con = se escribe el total, antes de que Streamlit lea el campo (fase de captura).
+# Borrar con el campo vacío recupera el número anterior.
 _MILES_SCRIPT = """<script>(() => {
   if (window.__htMiles) return;
   window.__htMiles = true;
@@ -4685,7 +4734,48 @@ _MILES_SCRIPT = """<script>(() => {
   etiqueta.className = 'ht-miles';
   etiqueta.hidden = true;
   etiqueta.setAttribute('aria-hidden', 'true');
+  // Con esta marca, las ventanas de Streamlit (React Aria) no la dejan inactiva ni toman su clic como uno de afuera.
+  etiqueta.setAttribute('data-react-aria-top-layer', 'true');
+  const cifra = document.createElement('span');
+  const boton = document.createElement('button');
+  boton.type = 'button';
+  boton.tabIndex = -1;
+  boton.textContent = '+ Sumar';
+  etiqueta.append(cifra, boton);
   document.body.appendChild(etiqueta);
+
+  const sumas = new WeakMap();  // campo -> números ya sumados
+  const mostrar = (n) => conMiles(String(n)) || String(n).replace('.', ',');
+  const total = (campo) => Number([...(sumas.get(campo) || []), Number(campo.value) || 0]
+    .reduce((a, b) => a + b, 0).toFixed(6));
+  const escribir = (campo, valor) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(campo, valor);
+    campo.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const dibujarSuma = (campo) => {
+    const caja = campo.closest('[data-testid="stNumberInputContainer"]');
+    const previos = sumas.get(campo);
+    if (!caja) return;
+    if (!previos) { caja.removeAttribute('data-ht-suma'); return; }
+    let texto = mostrar(Number(previos.reduce((a, b) => a + b, 0).toFixed(6))) + ' +';
+    if (campo.offsetWidth < texto.length * 9 + 90) texto = '+';  // campo angosto: el detalle va en la etiqueta
+    caja.style.setProperty('--ht-suma-ancho', 'calc(0.75rem + ' + (texto.length + 0.5) + 'ch)');
+    caja.setAttribute('data-ht-suma', texto);
+  };
+  const sumar = (campo) => {
+    if (campo.value === '' || campo.disabled || campo.readOnly) return;
+    sumas.set(campo, [...(sumas.get(campo) || []), Number(campo.value)]);
+    escribir(campo, '');
+    dibujarSuma(campo);
+    ubicar();
+  };
+  const terminar = (campo) => {
+    if (!sumas.has(campo)) return;
+    const valor = total(campo);
+    sumas.delete(campo);
+    dibujarSuma(campo);
+    escribir(campo, String(valor));
+  };
 
   const marcar = (campo) => {
     const caja = campo.closest('[data-testid="stNumberInputContainer"]');
@@ -4695,11 +4785,19 @@ _MILES_SCRIPT = """<script>(() => {
   };
   const ubicar = () => {
     const campo = document.activeElement;
-    const texto = campo && campo.matches(CAMPO) ? conMiles(campo.value) : '';
-    etiqueta.hidden = !texto;
-    if (!texto) return;
+    const enCampo = campo && campo.matches(CAMPO);
+    const previos = enCampo && sumas.get(campo);
+    let texto = enCampo ? conMiles(campo.value) : '';
+    if (previos) {
+      const partes = [...previos, ...(campo.value === '' ? [] : [Number(campo.value)])].map(mostrar);
+      texto = (partes.length > 3 ? '… + ' : '') + partes.slice(-3).join(' + ') + ' = ' + mostrar(total(campo));
+    }
+    // El botón sale en los campos de dinero (su paso es mayor que 1), no en días, cuotas o cantidades.
+    boton.hidden = !enCampo || !(Number(campo.step) > 1) || !(Number(campo.value) > 0);
+    etiqueta.hidden = !texto && (boton.hidden || !matchMedia('(pointer: coarse)').matches);
+    if (etiqueta.hidden) return;
     const r = campo.closest('[data-testid="stNumberInputContainer"]').getBoundingClientRect();
-    etiqueta.textContent = texto;
+    cifra.textContent = texto;
     etiqueta.style.right = (document.documentElement.clientWidth - r.right) + 'px';
     etiqueta.style.top = (r.top - etiqueta.offsetHeight - 4) + 'px';
   };
@@ -4724,6 +4822,33 @@ _MILES_SCRIPT = """<script>(() => {
   document.addEventListener('input', (e) => {
     if (e.target.matches?.(CAMPO)) { marcar(e.target); ubicar(); }
   }, true);
+  document.addEventListener('beforeinput', (e) => {
+    if (!e.target.matches?.(CAMPO) || (e.data !== '+' && e.data !== '=')) return;
+    e.preventDefault();
+    if (e.data === '+') sumar(e.target); else terminar(e.target);
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    const campo = e.target;
+    if (!campo.matches?.(CAMPO) || !sumas.has(campo)) return;
+    if (e.key === 'Enter') terminar(campo);
+    else if (e.key === 'Backspace' && campo.value === '' && !campo.validity.badInput) {
+      e.preventDefault();
+      const previos = sumas.get(campo);
+      const ultimo = previos.pop();
+      if (!previos.length) sumas.delete(campo);
+      escribir(campo, String(ultimo));
+      dibujarSuma(campo);
+      ubicar();
+    }
+  }, true);
+  document.addEventListener('focusout', (e) => { if (e.target.matches?.(CAMPO)) terminar(e.target); }, true);
+  // Sin soltar el campo: si perdiera el foco, el teclado del teléfono se cerraría.
+  boton.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  boton.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  boton.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (document.activeElement?.matches(CAMPO)) sumar(document.activeElement);
+  });
   for (const tipo of ['focusin', 'focusout', 'keyup', 'click']) document.addEventListener(tipo, revisar, true);
   const mover = () => { if (!etiqueta.hidden) ubicar(); };
   document.addEventListener('scroll', mover, true);

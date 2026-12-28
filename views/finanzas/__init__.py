@@ -45,6 +45,9 @@ def formato_campo(base: bool = True) -> dict:
     return {"step": 10000.0, "format": "%.0f"} if base else {"step": 10.0, "format": "%.2f"}
 
 
+AYUDA_SUMA = "Puedes sumar aquí mismo: escribe 12000+8500 y queda el total."
+
+
 def tasa_cambio(valor: float) -> str:
     """'3.998,00'"""
     return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
@@ -942,7 +945,7 @@ def form_movimiento(db) -> None:
         cuenta_sel = por_cta[cuenta_id]
         texto_disponible(c[0], cuenta_sel)
         monto = input_monto(arriba[1], "Monto", cuenta_sel, f"fin_mov_monto_{n}_{cuenta_sel.MonedaId}",
-                            help="El movimiento se registra en la moneda de la cuenta elegida.")
+                            help=f"{AYUDA_SUMA} El movimiento se registra en la moneda de la cuenta elegida.")
         fecha = arriba[2].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_mov_fecha_{n}")
         descripcion = st.text_input("Descripción (opcional)", key=f"fin_mov_desc_{n}", max_chars=250)
         extra = {}
@@ -1026,7 +1029,8 @@ def form_transferencia(db) -> None:
         par = f"{origen_id}_{destino_id}"  # el formato del monto depende de las monedas elegidas
         with st.container(key="fin_tra_fila_2"):
             c = st.columns([2, 2, 3])
-        monto = input_monto(c[0], "Sale de origen" if cambio else "Monto", origen, f"fin_tra_monto_{n}_{par}")
+        monto = input_monto(c[0], "Sale de origen" if cambio else "Monto", origen, f"fin_tra_monto_{n}_{par}",
+                            help=AYUDA_SUMA)
         fecha = c[1].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_tra_fecha_{n}")
         descripcion = c[2].text_input("Descripción (opcional)", max_chars=250, key=f"fin_tra_desc_{n}")
         monto_destino = None
@@ -1337,7 +1341,7 @@ def form_nueva_compra(tarjeta, etiquetas: dict, subcategorias: list) -> None:
     with st.container(key="tcr_compra_par2_valor"):
         c = st.columns(2)
     valor = c[0].number_input("Valor total", min_value=0.0, **formato_campo(es_moneda_base(tarjeta)),
-                              key=f"{k}_valor")
+                              key=f"{k}_valor", help=AYUDA_SUMA)
     fecha = c[1].date_input("Fecha de compra", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha",
                             min_value=fecha_min_compra(), max_value=reloj.hoy(),
                             help=f"No puede ser futura ni de hace más de {svc.MAX_CUOTAS} meses.")
@@ -1913,7 +1917,7 @@ def form_pagar_tarjeta(db, tarjeta, estado, origenes: list) -> None:
         c = st.columns(2)
     monto = None
     if modo == "otro":
-        monto = input_monto(c[0], "Monto", tarjeta, f"{k}_monto")
+        monto = input_monto(c[0], "Monto", tarjeta, f"{k}_monto", help=AYUDA_SUMA)
     fecha = c[1].date_input("Fecha del pago", value=reloj.hoy(), format="DD/MM/YYYY", key=f"{k}_fecha")
     try:
         importe = num(svc.monto_pago_tarjeta(estado, modo, monto)) if modo != "otro" or monto else 0.0
