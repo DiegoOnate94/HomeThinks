@@ -342,7 +342,9 @@ def quitar_articulo(lista_id: int, detalle_id: int) -> None:
 
 def fila_quitado(zona, quitado) -> None:
     """Fila del último artículo quitado de la lista, donde estaba, con «Deshacer»."""
-    fila = zona.container(key=f"lc_quitado_{quitado.lista_id}", horizontal=True, vertical_alignment="center")
+    # El artículo va en la clave: con la misma, al quitar otro se reutilizaría la fila y no se animaría (styles.py).
+    fila = zona.container(key=f"lc_quitado_{quitado.lista_id}_{quitado.articulo_id}", horizontal=True,
+                          vertical_alignment="center")
     fila.markdown(f"~~{escape(quitado.articulo_nombre)}~~ quitado de la lista")
     if fila.button(":material/undo: Deshacer", key=f"lc_deshacer_{quitado.lista_id}_{quitado.articulo_id}"):
         with SessionLocal() as db:

@@ -4336,15 +4336,58 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     inset: -12px;
   }
 }
-/* Aviso tras guardar (mostrar_flash en views/common.py): entra con un fundido y baja 4 px, para que se
-   note que algo cambió aunque la vista se redibuje igual. */
-.st-key-ht_flash [data-testid="stAlert"] {
+/* Avisos tras guardar (mostrar_flash en views/common.py) y errores de las pantallas de acceso: entran con un
+   fundido y bajan 4 px, para que se note que algo cambió aunque la vista se redibuje igual. */
+:is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"] {
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 @starting-style {
-  .st-key-ht_flash [data-testid="stAlert"] {
+  :is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"] {
     opacity: 0;
     transform: translateY(-4px);
+  }
+}
+/* Globos de st.popover: bajan 4 px desde su botón. Con translate y no transform, que Streamlit usa para ubicarlos
+   (con scale se moverían de su sitio). */
+[data-testid="stPopoverBody"] {
+  transition: opacity 150ms var(--ease-out), translate 150ms var(--ease-out);
+}
+@starting-style {
+  [data-testid="stPopoverBody"] {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+/* Ventanas centradas (st.dialog sin position): Streamlit solo anima el fondo. Las corredizas, que ya entran
+   animadas, se reconocen por stDialogResizeHandle; la clave del contenido puede llegar después de abrirse.
+   Con @keyframes y no @starting-style: al abrirse, Streamlit (React Aria) cancela las transiciones en curso y solo
+   respeta las animaciones, mientras dura data-entering. */
+[data-testid="stDialog"] > div[data-entering]:not(:has(> [data-testid="stDialogResizeHandle"])) {
+  animation: ht-ventana 200ms var(--ease-out);
+}
+@keyframes ht-ventana {
+  from { opacity: 0; transform: scale(0.97); }
+}
+@keyframes ht-fundido {
+  from { opacity: 0; }
+}
+/* Fila «Deshacer» de un artículo quitado (fila_quitado en views/compras.py): solo fundido, en su lugar */
+[class*="st-key-lc_quitado_"] {
+  transition: opacity 200ms var(--ease-out);
+}
+@starting-style {
+  [class*="st-key-lc_quitado_"] {
+    opacity: 0;
+  }
+}
+/* QR de una invitación recién creada, en lugar del formulario */
+.st-key-hog_qr {
+  transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out);
+}
+@starting-style {
+  .st-key-hog_qr {
+    opacity: 0;
+    transform: scale(0.97);
   }
 }
 /* ---------- Insignias de Streamlit Community Cloud ----------
@@ -4456,8 +4499,15 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   [data-testid="stPopover"] > div > button:active {
     transform: none;
   }
-  .st-key-ht_flash [data-testid="stAlert"] {
+  :is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"],
+  .st-key-hog_qr {
     transition: opacity 200ms ease;
+  }
+  [data-testid="stDialog"] > div[data-entering]:not(:has(> [data-testid="stDialogResizeHandle"])) {
+    animation: ht-fundido 200ms ease;
+  }
+  [data-testid="stPopoverBody"] {
+    transition: opacity 150ms ease;
   }
   html {
     scroll-behavior: auto !important;
