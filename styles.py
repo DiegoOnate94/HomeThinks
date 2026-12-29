@@ -4470,6 +4470,16 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
     transform: scale(0.97);
   }
 }
+/* Contraseña temporal recién generada (Usuarios). Sin escala: la tarjeta ocupa todo el ancho */
+[class*="st-key-usr_clave_"] {
+  transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out);
+}
+@starting-style {
+  [class*="st-key-usr_clave_"] {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
 /* Calendario: al cambiar de mes las semanas entran desde el lado hacia el que se va (cal_sem_* en
    views/calendario.py). «fijo» = se abrió en ese mes: sin animación. */
 :is([class*="st-key-cal_sem_sig_"], [class*="st-key-cal_sem_ant_"]) {
@@ -4598,6 +4608,7 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   [data-testid="stDialog"] [data-testid="stAlert"]:has(> [role="alert"]),
   :is([class*="st-key-cal_sem_sig_"], [class*="st-key-cal_sem_ant_"]),
   .st-key-ht_logro [data-testid="stAlertDynamicIcon"],
+  [class*="st-key-usr_clave_"],
   .st-key-hog_qr {
     transition: opacity 200ms ease;
   }

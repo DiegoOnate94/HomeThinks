@@ -65,8 +65,9 @@ def _clave_generada() -> None:
     datos = st.session_state.get(CLAVE_GENERADA)
     if not datos:
         return
-    _, nombre, user, clave = datos
-    with st.container(border=True):
+    uid, nombre, user, clave = datos
+    # Con key: el gancho de su animación de entrada (styles.py). Nunca poner la contraseña en la clave.
+    with st.container(key=f"usr_clave_{uid}"), st.container(border=True):
         st.markdown(f"#### :material/key: Contraseña temporal de {escape(nombre)}")
         st.markdown(f"Usuario: **{escape(user)}**")
         st.code(clave, language=None)
