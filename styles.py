@@ -1761,30 +1761,40 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
     row-gap: 1rem !important;
   }
 }
-/* Planificador, Artículos y Listas de Compras en el teléfono: sus botones no caben en una línea; el principal
-   ocupa la primera y los otros dos se reparten la segunda (sin dejar uno solo colgando). Listas de Compras
-   tiene cuatro: van de a dos por línea, para dejar cerca los artículos de la lista. En Presupuestos
-   los dos tampoco caben juntos: cada uno ocupa su línea a todo el ancho. */
+/* Teléfono: los botones van igual en todas las vistas, en una cuadrícula de dos por línea y del mismo tamaño, con
+   el principal siempre arriba a la izquierda. Uno solo mide al menos lo mismo (más si su texto no cabe). */
 @media (max-width: 640px) {
-  :is(.st-key-menu_encabezado, .st-key-lc_encabezado, .st-key-pre_encabezado, .st-key-hog_encabezado, .st-key-art_encabezado) > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
     flex: 1 1 100% !important;
   }
-  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo)) > [data-testid="stElementContainer"] {
-    flex: 1 1 0 !important;
-    width: auto !important;
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem !important;
+  }
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stHorizontalBlock"] > [data-testid="stElementContainer"] {
+    width: 100% !important;
     min-width: 0 !important;
   }
-  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo)) > :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo) {
-    flex: 1 1 100% !important;
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stHorizontalBlock"] > [data-testid="stElementContainer"]:only-child {
+    grid-column: 1 / -1;
+    width: fit-content !important;
+    min-width: calc(50% - 0.25rem) !important;
   }
-  [data-testid="stHorizontalBlock"]:has(> :is(.st-key-menu_btn_asignar, .st-key-lc_btn_generar, .st-key-pre_btn_definir, .st-key-hog_btn_agregar, .st-key-art_btn_nuevo)) button {
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) button {
     width: 100% !important;
-  }
-  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) > [data-testid="stElementContainer"]:is(.st-key-lc_btn_generar, .st-key-lc_btn_marcar, .st-key-lc_btn_agregar, .st-key-lc_btn_supermercados) {
-    flex: 1 1 calc(50% - 1rem) !important;
-  }
-  [data-testid="stHorizontalBlock"]:has(> .st-key-lc_btn_generar) button {
     padding-inline: 0.5rem !important;
+    white-space: nowrap;
+  }
+}
+/* Teléfonos de menos de 375 px: letra un poco menor para que «Definir presupuesto» quepa en su mitad. */
+@media (max-width: 374px) {
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) button {
+    padding-inline: 0.25rem !important;
+    white-space: normal;
+  }
+  [class*="_encabezado"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) button p {
+    font-size: 0.8125rem !important;
   }
 }
 /* Barra de filtros sobre el fondo (sin tarjeta): campos blancos; los interruptores toman el ancho de su texto
