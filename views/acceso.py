@@ -133,7 +133,8 @@ def _tarjeta(titulo: str = "", detalle: str = "", pie: str = "", sub: str = "Pan
         avisos = st.container(key="acc_avisos")
         with avisos:
             mostrar_flash()
-        with st.container(key="acc_campos"):
+        # Un contenedor por pantalla: al cambiar de paso es otro y sus campos entran con un fundido (styles.py).
+        with st.container(key="acc_campos"), st.container(key=f"acc_paso_{titulo or sub}"):
             yield avisos
         if pie:
             styles.render_login_footer(pie)
@@ -165,7 +166,7 @@ def _inicio_sesion() -> None:
         avisos = st.container(key="acc_avisos")  # fuera del formulario: "¿Olvidaste tu clave?" se ubica desde abajo
         with avisos:
             mostrar_flash()
-        with st.container(key="acc_campos"):
+        with st.container(key="acc_campos"), st.container(key="acc_paso_inicio"):
             with st.form("form_login", border=False):
                 user = st.text_input("Usuario o correo", placeholder="usuario@homethinks.com", autocomplete="username")
                 clave = st.text_input("Contraseña", type="password", placeholder="•" * 12,

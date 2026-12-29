@@ -3984,6 +3984,8 @@ i.ht-cal-nota {
 }
 .st-key-acc_campos {
   position: relative;
+}
+.st-key-acc_campos, [class*="st-key-acc_paso_"] {
   gap: calc(16 * var(--u));
 }
 .st-key-acc_campos [data-testid="stForm"] {
@@ -4433,6 +4435,15 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
 }
 @starting-style {
   [class*="st-key-lc_quitado_"] {
+    opacity: 0;
+  }
+}
+/* Pantallas de acceso: al pasar a otra, sus campos entran con un fundido (acc_paso_* en views/acceso.py) */
+[class*="st-key-acc_paso_"] {
+  transition: opacity 200ms var(--ease-out);
+}
+@starting-style {
+  [class*="st-key-acc_paso_"] {
     opacity: 0;
   }
 }
