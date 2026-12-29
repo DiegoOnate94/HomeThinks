@@ -4689,6 +4689,7 @@ _EXPANDER_SCRIPT = (
 # Se instala una sola vez por carga (window.__htHoja).
 HOJA_PASAR_MS = 1200  # lo que tarda en pasar, ya con la vista nueva lista
 HOJA_ESPERA_MS = 6000  # si la vista nueva no está completa, la hoja pasa de todos modos
+HOJA_CLIC_MS = 500  # máximo que el clic espera a que el navegador fotografíe la vista actual (suele ser un cuadro)
 HOJA_CALMA_MS = 150  # sin cambios durante este tiempo = completa (tablas y gráficos se dibujan justo después)
 _HOJA_SCRIPT = """<script>(() => {
   if (window.__htHoja || !document.startViewTransition) return;
@@ -4697,6 +4698,7 @@ _HOJA_SCRIPT = """<script>(() => {
   const q = (s) => document.querySelector(s);
   let turno = 0;
   let espera = null;  // la hoja levantada que aguarda la vista nueva
+  let retenido = null;  // la opción pulsada, que se abre cuando la vista actual ya está fotografiada
 
   // La vista nueva puede terminar antes de que el navegador acabe de fotografiar la hoja (más lento cuanto más grande
   // la pantalla): sin anotar aquí que ya se ejecutó, revisar() no lo vería y esperaría el máximo.
@@ -4727,19 +4729,33 @@ _HOJA_SCRIPT = """<script>(() => {
     else setTimeout(limpiar, 100, mio);
   };
 
-  const pasar = () => {
+  // Sin retener el clic, una vista que responde rápido llegaría antes que la foto y pasaría la hoja equivocada.
+  const abrir = () => {
+    const el = retenido;
+    if (!el) return;
+    retenido = null;
+    if (espera) Object.assign(espera, { desde: Date.now(), quieta: Date.now(), corrio: false });
+    el.click();
+  };
+
+  // Devuelve si el clic queda retenido
+  const pasar = (el) => {
     const main = q('[data-testid="stMain"]');
-    if (!main) return;
+    if (!main) return false;
     if (espera) {
+      if (retenido) { retenido = el; return true; }
       Object.assign(espera, { desde: Date.now(), quieta: Date.now(), corrio: false });
-      return;
+      return false;
     }
     const mio = ++turno;
     const mia = { turno: mio, desde: Date.now(), quieta: Date.now(), corrio: false };
     const completa = new Promise((r) => { mia.soltar = r; });
     espera = mia;
+    retenido = el;
+    setTimeout(abrir, %CLIC%);
     html.dataset.htPaso = '';
     const t = document.startViewTransition(() => {
+      abrir();
       html.dataset.htHoja = 'cargando';
       main.scrollTop = 0;
       if (window.matchMedia('(max-width: 768px)').matches) {
@@ -4763,6 +4779,7 @@ _HOJA_SCRIPT = """<script>(() => {
       t.skipTransition();
     }).catch(() => {});  // otra hoja la reemplazó
     t.finished.finally(() => { if (mio === turno) delete html.dataset.htPaso; });
+    return true;
   };
 
   // Las opciones del menú no emiten "change" (react-aria) y al llegar el clic ya pueden verse elegidas: al apoyar
@@ -4776,10 +4793,16 @@ _HOJA_SCRIPT = """<script>(() => {
       : el.closest('.st-key-sb_cuenta') ? q('.ht-profile-activo') : el.dataset.selected === 'true') ? el : null;
   }, true);
   document.addEventListener('click', (e) => {
-    if (apoyado && enlace(e) === apoyado) pasar();
+    const el = enlace(e);
+    // react-aria repite el clic a los 80 ms si no lo ve llegar: mientras está retenido también se descarta
+    if (el && (el === retenido || (el === apoyado && pasar(el)))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
     apoyado = null;
   }, true);
-})();</script>""".replace("%ESPERA%", str(HOJA_ESPERA_MS)).replace("%CALMA%", str(HOJA_CALMA_MS)).replace("%PASAR%", str(HOJA_PASAR_MS))
+})();</script>""".replace("%ESPERA%", str(HOJA_ESPERA_MS)).replace(
+    "%CALMA%", str(HOJA_CALMA_MS)).replace("%CLIC%", str(HOJA_CLIC_MS)).replace("%PASAR%", str(HOJA_PASAR_MS))
 
 
 # Miles en los campos numéricos (st.number_input): el campo del navegador (type="number") no admite puntos, así que
