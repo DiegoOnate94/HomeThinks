@@ -83,6 +83,9 @@ _RAW_CSS = """
   --blue: #0369A1;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);  /* respuesta inmediata al presionar */
   --ease-hoja: cubic-bezier(0.645, 0.045, 0.355, 1);  /* recorrido en pantalla: el paso de hoja */
+  /* Paso de hoja: crece con la ventana. Con un valor fijo, en una hoja muy ancha el borde se acerca tanto a la cámara
+     que nunca entra en la pantalla, y se ve un acercamiento en vez de una hoja que pasa. */
+  --ht-perspectiva: max(2400px, 240vw);
 }
 
 /* ---------- Chrome de Streamlit oculto (sin tocar el control del sidebar) ---------- */
@@ -4554,8 +4557,8 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
 /* Se levanta la esquina y ahí se queda: _HOJA_SCRIPT la pasa cuando la vista nueva está completa. La animación en
    pausa de la página de abajo mantiene abierta la transición mientras tanto. */
 @keyframes ht-levantar-hoja {
-  from { transform: perspective(2400px) rotateY(0deg) skewY(0deg); }
-  to { transform: perspective(2400px) rotateY(-12deg) skewY(-0.7deg); }
+  from { transform: perspective(var(--ht-perspectiva)) rotateY(0deg) skewY(0deg); }
+  to { transform: perspective(var(--ht-perspectiva)) rotateY(-12deg) skewY(-0.7deg); }
 }
 @keyframes ht-hoja-debajo {
   from { filter: brightness(0.86); }
@@ -4673,6 +4676,14 @@ _HOJA_SCRIPT = """<script>(() => {
   let turno = 0;
   let espera = null;  // la hoja levantada que aguarda la vista nueva
 
+  // La vista nueva puede terminar antes de que el navegador acabe de fotografiar la hoja (más lento cuanto más grande
+  // la pantalla): sin anotar aquí que ya se ejecutó, revisar() no lo vería y esperaría el máximo.
+  new MutationObserver((cambios) => {
+    if (!espera) return;
+    espera.quieta = Date.now();
+    if (cambios.some((c) => c.target.dataset.testScriptState !== 'notRunning' || c.oldValue !== 'notRunning')) espera.corrio = true;
+  }).observe(document.body, { subtree: true, attributeFilter: ['data-test-script-state'], attributeOldValue: true });
+
   const revisar = (mia) => {
     if (espera !== mia) return;
     const ahora = Date.now();
@@ -4722,7 +4733,7 @@ _HOJA_SCRIPT = """<script>(() => {
         pseudoElement: `::view-transition-${parte}(ht-hoja)`, fill: 'both',
         duration: reducido ? 200 : %PASAR%, easing: reducido ? 'ease' : getComputedStyle(html).getPropertyValue('--ease-hoja'),
       });
-      const giro = (y, x) => `perspective(2400px) rotateY(${y}deg) skewY(${x}deg)`;
+      const giro = (y, x) => `perspective(var(--ht-perspectiva)) rotateY(${y}deg) skewY(${x}deg)`;
       const hoja = reducido ? mover('old', { opacity: 1 }, { opacity: 0 })
         : mover('old', { transform: giro(-12, -0.7), filter: 'brightness(1)' }, { transform: giro(-100, -6), filter: 'brightness(0.8)' });
       mover('new', { filter: reducido ? 'none' : 'brightness(0.86)' }, { filter: reducido ? 'none' : 'brightness(1)' });
