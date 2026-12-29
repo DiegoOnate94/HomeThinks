@@ -307,6 +307,8 @@ def form_pagar(credito, cuentas: list, subcategorias: list) -> None:
     if st.button("Confirmar pago", type="primary", key=f"{k}_ok", disabled=cuenta is None or sale == 0):
         ejecutar(svc.pagar_cuota_credito, familia_id(), credito.CreditoId, cuota.CreditoCuotaNumero, cuenta_id,
                  sub_id, fecha, usuario_id(), monto_cuenta=sale,
+                 logro=(f"Terminaste de pagar '{credito.CreditoNombre}'"
+                        if len(svc.cuotas_pendientes_credito(credito)) == 1 else None),
                  ok=f"Cuota #{cuota.CreditoCuotaNumero} de '{credito.CreditoNombre}' pagada ({moneda(total)})"
                     + (f": salieron {monto_cuenta(sale, cuenta)} de '{cuenta.CuentaNombre}'." if sale else "."))
 
@@ -339,6 +341,7 @@ def form_abono(credito, cuentas: list, subcategorias: list) -> None:
                  disabled=monto <= 0 or sale == 0 or (origen == "cuenta" and cuenta is None)):
         ejecutar(svc.registrar_abono_capital_credito, familia_id(), credito.CreditoId, monto, cuenta_id, modo,
                  sub_id, fecha, usuario_id(), monto_cuenta=sale,
+                 logro=f"Terminaste de pagar '{credito.CreditoNombre}'" if monto == saldo else None,
                  ok=f"Abono de {moneda(monto)} aplicado a '{credito.CreditoNombre}'"
                     + (f": salieron {monto_cuenta(sale, cuenta)} de '{cuenta.CuentaNombre}'." if sale else "."))
 

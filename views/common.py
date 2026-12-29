@@ -234,21 +234,25 @@ def aviso_sin_conexion():
         st.stop()
 
 
-def flash(msg: str, tipo: str = "success", toast: str | None = None) -> None:
+def flash(msg: str, tipo: str = "success", toast: str | None = None, logro: str | None = None) -> None:
     """Deja un aviso para la próxima ejecución. `toast` lo muestra además en una esquina fija: para acciones
     que se lanzan desde abajo de la página (barra fija), donde el aviso de arriba queda fuera de la vista.
-    Con `msg` vacío solo se muestra el toast."""
-    st.session_state["_flash"] = (tipo, msg, toast)
+    Con `msg` vacío solo se muestra el toast. `logro` es el título de un aviso especial, para algo que pasa muy
+    de vez en cuando (terminar de pagar un crédito): no usarlo en acciones comunes."""
+    st.session_state["_flash"] = (tipo, msg, toast, logro)
 
 
 def mostrar_flash() -> None:
     if "_flash" in st.session_state:
-        tipo, msg, toast = (*st.session_state.pop("_flash"), None)[:3]
+        tipo, msg, toast, logro = st.session_state.pop("_flash")
         if toast:
             ok = tipo == "success"
             st.toast(toast, icon=":material/check_circle:" if ok else ":material/error:",
                      duration="short" if ok else "long")
-        if msg:
+        if logro:
+            with st.container(key="ht_logro"):  # su ícono entra después del aviso (styles.py)
+                st.success(msg, title=logro, icon=":material/verified:")
+        elif msg:
             # El key da el gancho de la animación de entrada (.st-key-ht_flash en styles.py): solo estos
             # avisos se animan, no los st.info fijos que se vuelven a dibujar en cada cambio de vista.
             with st.container(key="ht_flash"):
@@ -331,8 +335,9 @@ def _boton_ventana(etiqueta: str, abrir, args: tuple, derecha: bool, opciones: d
         abrir(*args)
 
 
-def ejecutar(fn, *args, ok: str | None = None, **kwargs) -> bool:
-    """Ejecuta un servicio en una sesión nueva; muestra errores de negocio y recarga si hubo éxito."""
+def ejecutar(fn, *args, ok: str | None = None, logro: str | None = None, **kwargs) -> bool:
+    """Ejecuta un servicio en una sesión nueva; muestra errores de negocio y recarga si hubo éxito.
+    `logro`: ver flash()."""
     with SessionLocal() as db:
         try:
             fn(db, *args, **kwargs)
@@ -340,7 +345,7 @@ def ejecutar(fn, *args, ok: str | None = None, **kwargs) -> bool:
             st.error(str(e))
             return False
     if ok:
-        flash(ok)
+        flash(ok, logro=logro)
     st.rerun()
     return True
 

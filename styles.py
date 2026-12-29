@@ -4389,13 +4389,23 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
 }
 /* Avisos tras guardar (mostrar_flash en views/common.py) y errores de las pantallas de acceso: entran con un
    fundido y bajan 4 px, para que se note que algo cambió aunque la vista se redibuje igual. */
-:is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"] {
+:is(.st-key-ht_flash, .st-key-ht_logro, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"] {
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 @starting-style {
-  :is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"] {
+  :is(.st-key-ht_flash, .st-key-ht_logro, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"] {
     opacity: 0;
     transform: translateY(-4px);
+  }
+}
+/* Aviso de un logro (crédito pagado): el sello entra después del aviso. No escalar el aviso: ocupa todo el ancho */
+.st-key-ht_logro [data-testid="stAlertDynamicIcon"] {
+  transition: opacity 400ms var(--ease-out) 150ms, transform 400ms var(--ease-out) 150ms;
+}
+@starting-style {
+  .st-key-ht_logro [data-testid="stAlertDynamicIcon"] {
+    opacity: 0;
+    transform: scale(0.6);
   }
 }
 /* Errores y advertencias dentro de una ventana: igual. role="alert" deja fuera los st.info, que son textos fijos */
@@ -4584,9 +4594,10 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
   [data-testid="stPopover"] > div > button:active {
     transform: none;
   }
-  :is(.st-key-ht_flash, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"],
+  :is(.st-key-ht_flash, .st-key-ht_logro, .st-key-acc_avisos, .st-key-acc_errores) [data-testid="stAlert"],
   [data-testid="stDialog"] [data-testid="stAlert"]:has(> [role="alert"]),
   :is([class*="st-key-cal_sem_sig_"], [class*="st-key-cal_sem_ant_"]),
+  .st-key-ht_logro [data-testid="stAlertDynamicIcon"],
   .st-key-hog_qr {
     transition: opacity 200ms ease;
   }
