@@ -213,7 +213,7 @@ def form_presupuesto(db, anio: int, mes: int, ejecucion) -> None:
     subs = svc.listar_subcategorias(db, familia_id(), "Gasto")
     actuales = {e.subcategoria_id: e.presupuesto for e in ejecucion}
     por_id = {s.SubCategoriaId: s for s in subs}
-    modos = {"E": "Subcategoría existente", "N": "Nueva subcategoría"}
+    modos = {"E": "Existente", "N": "Nueva"}  # cortas: caben en una línea en el teléfono
     modo = st.segmented_control("Subcategoría", list(modos), format_func=modos.get, key="pre_def_modo",
                                 default="E" if subs else "N", disabled=not subs) or "E"
     if not subs:

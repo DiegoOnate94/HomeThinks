@@ -8217,7 +8217,7 @@ def definir_presupuesto(db: Session, familia_id: int, anio: int, mes: int, monto
             nombre = _texto(subcategoria_nueva, "Subcategoría", 100, obligatorio=True)
             if any(s.SubCategoriaNombre.casefold() == nombre.casefold() for s in subcategorias_activas(cat)):
                 raise ServiceError(f"'{cat.CategoriaNombre}' ya tiene la subcategoría '{nombre}'. "
-                                   "Elígela en «Subcategoría existente».")
+                                   "Elígela en «Existente».")
             sub = SubCategoria(CategoriaId=cat.CategoriaId, SubCategoriaNombre=nombre, SubCategoriaEstado="A")
             sub.categoria = cat
             db.add(sub)

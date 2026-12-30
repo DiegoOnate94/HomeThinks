@@ -1619,12 +1619,25 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
     background-color: rgba(191, 161, 129, 0.18) !important;
   }
 }
-/* Cada día conserva un ancho mínimo (como la grilla del Planificador): si la tarjeta es angosta, la grilla se
-   desplaza de lado y el momento queda fijo */
+/* Cada día conserva un ancho mínimo: si la tarjeta es angosta, la grilla se desplaza de lado y el momento queda fijo.
+   Con 37.5rem cabe entera una palabra de unas 11 letras («Trasnochada»); con menos se partían. Más ancho haría
+   desplazar la grilla también en una pantalla de 1366 px. */
 .st-key-ini_semana [data-testid="stHorizontalBlock"] {
-  min-width: 27rem;
+  min-width: 37.5rem;
 }
-/* Ventanas medianas: menos relleno en el menú y el calendario, para que quepan los cinco días */
+/* En el teléfono, el momento sin ícono (como en el Planificador): así se asoma el tercer día */
+@media (max-width: 640px) {
+  .st-key-ini_semana [data-testid="stHorizontalBlock"] {
+    min-width: 36rem;
+  }
+  .st-key-ini_semana [data-testid="stColumn"]:first-child {
+    flex-basis: 4.25rem !important;
+  }
+  .st-key-ini_semana .ht-ini-momento .ht-icon {
+    display: none;
+  }
+}
+/* Ventanas medianas: menos relleno en el menú y el calendario, para que se vea más de la semana */
 @media (min-width: 641px) and (max-width: 1100px) {
   .st-key-ini_dia [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card, > [data-testid="stLayoutWrapper"] > .st-key-ini_menu_cab) {
     padding: 1.1rem 1rem !important;
@@ -3210,7 +3223,13 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
 }
 /* ---------- Planificador: tarjetas de cada día y ventanas corredizas ----------
-   En el teléfono (usa también las filas "_par2_") */
+   Los formularios de las ventanas, sin marco propio (quedaba pegado a los campos) */
+[class*="st-key-menu_drawer_"] [data-testid="stForm"] {
+  border: none !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+/* En el teléfono (usa también las filas "_par2_") */
 @media (max-width: 640px) {
   [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > :is(.st-key-menu_rango, .st-key-menu_semana, .st-key-menu_conf_par2_botones, [class*="st-key-menu_dia_"])) {
     padding: 1rem 0.75rem !important;
