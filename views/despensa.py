@@ -6,7 +6,7 @@ import streamlit as st
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (plural, boton_ventana, ejecutar, familia_id, flash, form_agregar_compra, moneda, mostrar_flash, nombre_frecuencia,
+from views.common import (plural, boton_ventana, ejecutar, en_lectura, familia_id, flash, form_agregar_compra, moneda, mostrar_flash, nombre_frecuencia,
                           num, panel_carga_masiva)
 from views.sesion import sesion_ventana
 
@@ -80,7 +80,7 @@ def form_editar_articulo(a, pasillos: list[str]) -> None:
                                  help="Desmárcalo para artículos que compras por bolsa/paquete y "
                                       "agregas a mano a la lista cuando se acaban (ej. arroz).")
         comestible = c6b.checkbox(":material/restaurant: Comestible", value=bool(a.ArticuloComestible), help=AYUDA_COMESTIBLE)
-        unidad_compra = st.text_input("Unidad de compra (si no maneja inventario)", value=a.ArticuloUnidadCompra or "",
+        unidad_compra = st.text_input("Unidad de compra (si no lleva inventario)", value=a.ArticuloUnidadCompra or "",
                                       placeholder="bolsa, paquete…")
         if st.form_submit_button("Guardar cambios", type="primary"):
             ejecutar(
@@ -127,7 +127,7 @@ def filtros_activos(busqueda: str, pasillo: str, frecuencia: str, solo_bajo: boo
     if solo_bajo:
         activos.append("Solo bajo stock")
     if solo_inventario:
-        activos.append("Solo los que manejan stock")
+        activos.append("Solo con inventario")
     return activos
 
 
@@ -196,12 +196,6 @@ def chips_filtros_movil(pasillo: str, frecuencia: str) -> None:
                  key="art_fm_chips", on_change=elegir_chips_movil, label_visibility="collapsed")
 
 
-def cantidad(valor) -> str:
-    """Cantidad con formato es-CO y sin ceros sobrantes: 3, 1.500, 0,25."""
-    texto = f"{num(valor):,.2f}".rstrip("0").rstrip(".")
-    return texto.replace(",", "X").replace(".", ",").replace("X", ".")
-
-
 @st.fragment
 def encabezado_articulos(pasillos: list[str]) -> None:
     """Título a la izquierda y, a la derecha, "Nuevo artículo" e "Importar Excel", que abren su ventana corrediza."""
@@ -209,6 +203,8 @@ def encabezado_articulos(pasillos: list[str]) -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Artículos y Despensa", "Inventario, stock mínimo y precios de referencia")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nuevo = st.button(":material/add: Nuevo artículo", type="primary", key="art_btn_nuevo",
                           help="Crear un artículo")
@@ -302,7 +298,7 @@ def form_nuevo_articulo(pasillos: list[str]) -> None:
                  "agregas a mano a la lista de compras cuando se acaban (ej. arroz). En las recetas puedes "
                  "seguir indicando la cantidad en gramos.")
         comestible = c9.checkbox(":material/restaurant: Comestible", value=True, help=AYUDA_COMESTIBLE)
-        unidad_compra = st.text_input("Unidad de compra (si no maneja inventario)", placeholder="bolsa, paquete…")
+        unidad_compra = st.text_input("Unidad de compra (si no lleva inventario)", placeholder="bolsa, paquete…")
         st.caption("El nombre se guarda con la primera letra de cada palabra en mayúscula.")
         if st.form_submit_button("Guardar artículo", type="primary"):
             ejecutar(
@@ -338,8 +334,8 @@ def render(db) -> None:
     # Los dos interruptores en la misma celda: siempre juntos, también cuando la barra pasa a otra línea.
     with f[3], st.container(horizontal=True, gap="small", vertical_alignment="center", key="art_filtros_si"):
         solo_bajo = st.toggle("Solo bajo stock", key="art_f_bajo")
-        solo_inv = st.toggle("Solo manejan stock", key="art_f_inv",
-                             help="Oculta los artículos de compra manual (sin inventario).")
+        solo_inv = st.toggle("Solo con inventario", key="art_f_inv",
+                             help="Oculta los artículos sin inventario, que se compran a mano cuando se acaban.")
     with f[4]:
         boton_filtros_movil(pasillos)
     chips_filtros_movil(sel, sel_frec)
@@ -364,7 +360,7 @@ def render(db) -> None:
                             f"<small>{escape(' · '.join(activos))}</small>", unsafe_allow_html=True)
                 st.button("Limpiar filtros", key="art_limpiar", on_click=limpiar_filtros_articulos)
             else:
-                st.markdown("**Aún no tienes artículos**  \n"
+                st.markdown("**Aún no hay artículos**" if en_lectura() else "**Aún no tienes artículos**  \n"
                             "<small>Crea el primero con «Nuevo artículo» o súbelos todos de una vez con "
                             "«Importar Excel», arriba.</small>", unsafe_allow_html=True)
         return
@@ -438,7 +434,7 @@ def panel_acciones_articulo(v, pendientes: list, pasillos: list[str]) -> None:
         if a.ArticuloPorComprar:
             c = st.columns([4, 2], vertical_alignment="center")
             c[0].info(f":material/shopping_cart: Marcado para la próxima lista "
-                      f"({num(a.ArticuloCantidadPorComprar or 1):g} {svc.unidad_compra_articulo(a)}).")
+                      f"({svc.fmt_cantidad(a.ArticuloCantidadPorComprar or 1)} {svc.unidad_compra_articulo(a)}).")
             if c[1].button(":material/close: Quitar marca", key=f"art_desmarcar_{k}", width="stretch"):
                 ejecutar(svc.desmarcar_para_comprar, familia_id(), k, ok=f"'{a.ArticuloNombre}' ya no está marcado.")
         else:
@@ -490,7 +486,8 @@ def tabla_articulos(articulos: list, orden: str, desc: bool, firma: tuple = ()) 
             icono = ("arrow_downward" if desc else "arrow_upward") if clave == orden else "unfold_more"
             col.button(f"{titulo} :material/{icono}:", key=f"art_ord_{clave}", type="tertiary",
                        on_click=cambiar_orden_articulos, args=(clave,), help=f"Ordenar por {titulo.lower()}")
-        cab[6].markdown("Acciones")
+        if not en_lectura():
+            cab[6].markdown("Acciones")
 
         for v in articulos[inicio:fin]:
             a = v.articulo
@@ -504,7 +501,10 @@ def tabla_articulos(articulos: list, orden: str, desc: bool, firma: tuple = ()) 
             c[2].markdown(nombre_frecuencia(a.ArticuloFrecuenciaCompra)
                           if a.ArticuloFrecuenciaCompra in svc.FRECUENCIAS else "—")
             editado = False
-            if inv:
+            if inv and en_lectura():
+                c[3].markdown(svc.fmt_cantidad(a.ArticuloStock))
+                c[5].markdown(svc.fmt_cantidad(a.ArticuloStockMinimo))
+            elif inv:
                 # Rótulos ocultos con el nombre del artículo: un lector de pantalla anuncia "Stock de Arroz",
                 # no 25 casillas iguales.
                 nuevo_stock = c[3].number_input(f"Stock de {nombre}", value=num(a.ArticuloStock), min_value=0.0,
@@ -553,6 +553,8 @@ def pie_tabla(cambios: dict[int, dict], nombres: dict[int, str], pagina: int, pa
         c = st.columns([3, 4], vertical_alignment="center")
     with c[0]:
         controles_pagina_articulos(pagina, paginas, inicio, fin, total)
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
                             gap="small"):
         st.markdown(f"**{plural(n, 'artículo')} sin guardar** <small>· se pierden si cambias de página</small>"

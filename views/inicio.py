@@ -11,7 +11,7 @@ import reloj
 import services as svc
 import styles
 from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga, fila_nota_html
-from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, familia_id, icono_html, mes_corrido, moneda, mostrar_flash, navegar, num,
+from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, ejecutar, familia_id, icono_html, mes_corrido, moneda, mostrar_flash, navegar, num,
                           plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
 from views.finanzas import ventana_movimiento
@@ -38,9 +38,10 @@ IR = {
     "recurrentes": ("finanzas", "Recurrentes"),
     "presupuestos": ("finanzas", "Presupuestos"),
     "menu": ("recetas", "Planificador de Menú"),
+    "recetario": ("recetas", "Recetario"),
     "despensa": ("recetas", "Artículos y Despensa"),
     "compras": ("recetas", "Listas de Compras"),
-    "calendario": ("hogar", "Calendario"),
+    "calendario": ("calendario", "Calendario"),
 }
 
 
@@ -127,6 +128,43 @@ def _encabezado(db, lectura: bool) -> None:
         with c[1]:
             boton_ventana(":material/add: Registrar gasto", ventana_movimiento, key="ini_btn_gasto", derecha=True,
                           type="primary", help="Registra un gasto o un ingreso en una cuenta")
+
+
+# (paso de svc.PASOS_GUIA, título, explicación, destino en IR; None = abre la ventana de registrar)
+GUIA = (
+    ("cuentas", "Crea tus cuentas", "Banco, efectivo y tarjetas, con lo que hay hoy en cada una.", "cuentas"),
+    ("movimientos", "Registra un gasto", "O un ingreso. Así empiezan a moverse los saldos y los totales del mes.", None),
+    ("presupuestos", "Define un presupuesto", "Un tope al mes, por ejemplo para mercado: verás cuánto te queda.",
+     "presupuestos"),
+    ("articulos", "Anota tu despensa", "Artículo por artículo o todos juntos desde un archivo de Excel.", "despensa"),
+    ("menu", "Planifica una comida", "Crea una receta y asígnala a un día.", "menu"),
+    ("compras", "Haz la lista de compras", "Sale del menú y de lo que se está acabando.", "compras"),
+)
+
+
+def _guia(pasos: dict[str, bool]) -> None:
+    """Primeros pasos: se marcan solos con lo que la familia va registrando. Desaparece al terminar o al ocultarla."""
+    with st.container(border=True):
+        with st.container(key="ini_guia_titulo", horizontal=True, vertical_alignment="center"):
+            hechos = sum(pasos[p] for p in svc.PASOS_GUIA)
+            st.markdown(f"**Primeros pasos** · {hechos} de {len(svc.PASOS_GUIA)}  \n<small>Empieza por lo que más te "
+                        "sirva.</small>", unsafe_allow_html=True, width="stretch")
+            if st.button("Ocultar", key="ini_guia_ocultar", type="tertiary",
+                         help="Quita esta guía para toda la familia"):
+                ejecutar(svc.ocultar_guia, familia_id(), usuario_id(), ok="Guía oculta. Todo sigue en el menú.")
+        for paso, titulo, detalle, destino in GUIA:
+            if paso == "menu" and not pasos["recetas"]:  # sin recetas, el planificador no tiene qué asignar
+                destino = "recetario"
+            with st.container(key=f"ini_guia_paso_{paso}", horizontal=True, vertical_alignment="center"):
+                if pasos[paso]:
+                    st.markdown(f":green[:material/check_circle:] {titulo}", width="stretch")
+                    continue
+                st.markdown(f":material/radio_button_unchecked: **{titulo}**  \n<small>{detalle}</small>",
+                            unsafe_allow_html=True, width="stretch")
+                if destino is None:
+                    boton_ventana("Abrir", ventana_movimiento, key="ini_guia_registrar", ancho="content", help=titulo)
+                else:
+                    st.button("Abrir", key=f"ini_guia_ir_{paso}", on_click=navegar, args=IR[destino], help=titulo)
 
 
 def _periodo(db, r: svc.ResumenInicio) -> None:
@@ -290,11 +328,11 @@ def _presupuesto(r: svc.ResumenInicio) -> None:
             pct = gastado / total * 100 if total > 0 else 0
             with st.container(key="ini_pre_met"):  # se apilan si la tarjeta es angosta (styles.py)
                 c = st.columns(2)
-            c[0].metric("Ejecutado", moneda(gastado))
+            c[0].metric("Gastado", moneda(gastado))
             c[1].metric("Disponible", _moneda_signo(total - gastado))
             st.progress(min(pct / 100, 1.0), text=f"{porcentaje(pct)} de {moneda(total)}")
             con_gasto = [e for e in r.presupuestos if e.ejecutado > 0]
-            st.markdown("<div class='ht-list-sub' style='margin-top:0.75rem'>Mayor ejecución</div>",
+            st.markdown("<div class='ht-list-sub' style='margin-top:0.75rem'>Donde más se ha gastado</div>",
                         unsafe_allow_html=True)
             if not con_gasto:
                 st.caption("Aún no hay gastos asociados a las subcategorías presupuestadas.")
@@ -318,7 +356,7 @@ def _despensa(r: svc.ResumenInicio) -> None:
             "<div class='ht-list-row'>"
             f"<div class='ht-list-main'>{escape(a.ArticuloNombre)}"
             f"<div class='ht-list-sub'>{escape(a.ArticuloPasillo or 'Sin pasillo')}</div></div>"
-            f"<span class='ht-chip ht-chip-alert'>{num(a.ArticuloStock):g} / {num(a.ArticuloStockMinimo):g} "
+            f"<span class='ht-chip ht-chip-alert'>{svc.fmt_cantidad(a.ArticuloStock)} / {svc.fmt_cantidad(a.ArticuloStockMinimo)} "
             f"{escape(a.ArticuloUnidad or '')}</span></div>"
             for a in r.bajo_stock[:5]
         ]
@@ -462,7 +500,7 @@ def _grilla_menu(db, hoy: date, lectura: bool) -> None:
                             elegida = m
     if not comidas:
         st.caption("No hay comidas planificadas en estos días.")
-    if st.button(":material/calendar_month: Planificar menú", key="ini_ir_menu", width="stretch",
+    if st.button(":material/calendar_month: " + ("Ver el planificador" if lectura else "Planificar menú"), key="ini_ir_menu", width="stretch",
                  on_click=_ir_menu, args=(dias[0],)):
         st.rerun()  # sale del fragmento: sin esto solo se volvería a dibujar la tarjeta
     # Borde izquierdo del color de cada receta, como .ht-comida en la grilla del Planificador.
@@ -536,6 +574,9 @@ def render(db) -> None:
     _encabezado(db, lectura)
     mostrar_flash()
     r = svc.resumen_inicio(db, familia_id())
+    if r.guia and not lectura:
+        with seccion_segura("la guía de primeros pasos", db):
+            _guia(r.guia)
 
     # Primera fila: menú de varios días y calendario (en el teléfono se apilan).
     c = st.columns([3, 2])

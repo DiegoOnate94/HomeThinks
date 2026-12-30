@@ -7,7 +7,7 @@ import streamlit as st
 import reloj
 import services as svc
 import styles
-from views.common import (boton_ventana, ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje,
+from views.common import (boton_ventana, cuando, ejecutar, en_lectura, familia_id, flash, mostrar_flash, num, plural, porcentaje,
                           usuario_id)
 from views.finanzas import input_monto
 from views.sesion import sesion_ventana
@@ -26,11 +26,6 @@ def _m(valor, moneda) -> str:
 
 def _pct(valor) -> str:
     return porcentaje(valor, 2)
-
-
-def _cuando(fecha: date) -> str:
-    dias = (fecha - reloj.hoy()).days
-    return f"hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
 
 
 def _selector_subcategoria(subcategorias: list, key: str):
@@ -65,7 +60,7 @@ def seccion_metricas(cdts: list) -> None:
                         help="Intereses netos (después de retención) que faltan por recibir de los CDT activos.")
             if r.proximo_pago:
                 c[2].metric("Próximo pago", r.proximo_pago.strftime("%d/%m/%Y"),
-                            delta=f"{r.proximo_cdt} · {_cuando(r.proximo_pago)}", delta_color="off")
+                            delta=f"{r.proximo_cdt} · {cuando(r.proximo_pago)}", delta_color="off")
             else:
                 c[2].metric("Próximo pago", "—")
 
@@ -175,7 +170,7 @@ def form_cobrar(cdt, subcategorias: list) -> None:
     k = f"cdt_cob_{cdt.CDTId}"
     numero = svc.pagos_cdt_ordenados(cdt).index(pago) + 1
     st.markdown(f"**{_m(pago.CDTPagoMontoNeto, mon)} netos** · {pago.CDTPagoFecha.strftime('%d/%m/%Y')} "
-                f"({_cuando(pago.CDTPagoFecha)})")
+                f"({cuando(pago.CDTPagoFecha)})")
     st.caption(f"Bruto {_m(pago.CDTPagoMontoBruto, mon)} − retención {_m(pago.CDTPagoRetencion, mon)}. Se "
                f"registra como ingreso en '{svc.nombre_cuenta(cdt.cuenta)}'.")
     with st.container(key=f"{k}_par2_neto"):
@@ -291,16 +286,19 @@ def tarjeta_cdt(cdt) -> None:
                     delta=f"{_m(cobrado, mon)} cobrados" if cobrado else None, delta_color="off",
                     help=f"Retención aplicada: {_pct(cdt.CDTRetencionPct or 0)}.")
         c[2].metric("Vencimiento", cdt.CDTFechaVencimiento.strftime("%d/%m/%Y"),
-                    delta=_cuando(cdt.CDTFechaVencimiento), delta_color="off" if reloj.hoy() < cdt.CDTFechaVencimiento
+                    delta=cuando(cdt.CDTFechaVencimiento), delta_color="off" if reloj.hoy() < cdt.CDTFechaVencimiento
                     else "inverse")
         transcurrido = (reloj.hoy() - cdt.CDTFechaApertura).days
         avance = min(max(transcurrido / cdt.CDTPlazoDias, 0.0), 1.0) if cdt.CDTPlazoDias else 1.0
         st.progress(avance, text=f"Plazo transcurrido: {porcentaje(100 * avance, 0)} (abierto el "
                                  f"{cdt.CDTFechaApertura.strftime('%d/%m/%Y')})")
         if reloj.hoy() >= cdt.CDTFechaVencimiento:
-            st.warning(":material/alarm: El CDT ya venció: liquídalo para registrar el capital y los intereses en tu cuenta.")
+            st.warning(":material/alarm: El CDT ya venció." if en_lectura() else
+                       ":material/alarm: El CDT ya venció: liquídalo para registrar el capital y los intereses en tu cuenta.")
         with st.expander(":material/table_rows: Calendario de intereses"):
             tabla_pagos(cdt)
+        if en_lectura():
+            return
         # Con key: los botones bajan de fila cuando no caben completos (ver styles.py).
         pago = svc.proximo_pago_cdt(cdt)
         cobro = (svc.pagos_cdt_ordenados(cdt).index(pago) + 1
@@ -394,6 +392,8 @@ def encabezado() -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("CDT", "Certificados de depósito a término: intereses, vencimientos y liquidación")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         abrir = st.button(":material/savings: Abrir CDT", type="primary", key="cdt_btn_abrir",
                           help="El capital sale de una de tus cuentas de ahorro")
@@ -414,5 +414,6 @@ def render(db) -> None:
         tarjeta_cdt(cdt)
     if not activos:
         with st.container(border=True):
-            st.info("No tienes CDT activos. Para abrir uno, usa «Abrir CDT», arriba.")
+            st.info("No hay CDT activos." if en_lectura() else
+                    "No tienes CDT activos. Para abrir uno, usa «Abrir CDT», arriba.")
     seccion_cerrados(cdts)

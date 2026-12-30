@@ -10,7 +10,7 @@ import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (plural, ejecutar, familia_id, flash, form_agregar_compra, moneda, moneda_unitaria,
+from views.common import (anotar_uso, plural, ejecutar, en_lectura, familia_id, flash, form_agregar_compra, moneda, moneda_unitaria,
                           mostrar_flash, nombre_frecuencia, num, pedir_recarga, porcentaje, recargar_si_pedido, seccion_segura,
                           selector_id, solo_lectura, usuario_id, firma_filas)
 from views.finanzas import avisar_saldo, cuotas_y_tasa, editor_reparto, input_sale_de_cuenta, monto_cuenta, texto_disponible
@@ -21,7 +21,7 @@ SIN_PASILLO = "Sin pasillo"
 
 def etiqueta_lista(lista) -> str:
     return (f"{lista.ListaCompraNombre} · {svc.ESTADOS_LISTA.get(lista.ListaEstado, lista.ListaEstado)}"
-            f" · {plural(len(lista.detalles), 'ítem')} · #{lista.ListaCompraId}")
+            f" · {plural(len(lista.detalles), 'artículo')} · #{lista.ListaCompraId}")
 
 
 def agrupar_por_pasillo(detalles, agrupar: bool = False) -> dict[str, list]:
@@ -68,18 +68,19 @@ def panel_marcados(marcados: list, plegado: bool) -> None:
     if not marcados:
         return
     with st.expander(f":material/shopping_cart: Marcados para comprar ({len(marcados)})", expanded=not plegado):
-        st.caption("Se incluyen al generar la lista (aunque no estén en el menú ni bajo el mínimo) y la marca se "
-                   "quita. También puedes pasarlos a una lista pendiente con 'Agregar marcados'.")
+        if not en_lectura():
+            st.caption("Se incluyen al generar la lista (aunque no estén en el menú ni bajo el mínimo) y la marca se "
+                       "quita. También puedes pasarlos a una lista pendiente con 'Agregar marcados'.")
         for a in marcados:
             with st.container(key=f"lc_marc_row_{a.ArticuloId}"):
                 c = st.columns([5, 2, 1], vertical_alignment="center")
             unidad = svc.unidad_compra_articulo(a)
             c[0].markdown(f"**{escape(a.ArticuloNombre)}**  \n<small>:material/signpost: {escape(a.ArticuloPasillo or SIN_PASILLO)}"
-                          + (f" · stock {num(a.ArticuloStock):g} {escape(a.ArticuloUnidad)}"
-                             if a.ArticuloManejaInventario else " · :material/shopping_cart: compra manual") + "</small>",
+                          + (f" · stock {svc.fmt_cantidad(a.ArticuloStock)} {escape(a.ArticuloUnidad)}"
+                             if a.ArticuloManejaInventario else " · :material/shopping_cart: sin inventario") + "</small>",
                           unsafe_allow_html=True)
-            c[1].write(f"{num(a.ArticuloCantidadPorComprar or 1):g} {unidad}")
-            if c[2].button(":material/close:", key=f"lc_desmarcar_{a.ArticuloId}", help="Quitar la marca"):
+            c[1].write(f"{svc.fmt_cantidad(a.ArticuloCantidadPorComprar or 1)} {unidad}")
+            if not en_lectura() and c[2].button(":material/close:", key=f"lc_desmarcar_{a.ArticuloId}", help="Quitar la marca"):
                 ejecutar(svc.desmarcar_para_comprar, familia_id(), a.ArticuloId,
                          ok=f"'{a.ArticuloNombre}' ya no está marcado.")
 
@@ -134,8 +135,8 @@ def dialogo_marcar() -> None:
                                         else nombre_frecuencia(c or None))
             orden = f[3].selectbox("Ordenar por", list(ORDENES_MARCAR), format_func=ORDENES_MARCAR.get,
                                    key="lc_m_f_orden")
-            solo_manual = st.toggle("Solo compra manual", value=True, key="lc_m_f_manual",
-                                    help="Artículos que no manejan inventario. Desactívalo para ver todos.")
+            solo_manual = st.toggle("Solo sin inventario", value=True, key="lc_m_f_manual",
+                                    help="Los que no llevan inventario: la app no sabe cuándo se acaban. Desactívalo para ver todos.")
         vistas = svc.filtrar_articulos(
             activos, nombre=busqueda,
             pasillo=None if pasillo == "(Todos)" else ("" if pasillo == "(Sin pasillo)" else pasillo),
@@ -169,7 +170,7 @@ def fila_marcar(a, bloqueada: bool = False) -> None:
     datos = [a.ArticuloPasillo or SIN_PASILLO, nombre_frecuencia(a.ArticuloFrecuenciaCompra),
              svc.unidad_compra_articulo(a)]
     if a.ArticuloManejaInventario:
-        datos.append(f"stock {num(a.ArticuloStock):g} {a.ArticuloUnidad}")
+        datos.append(f"stock {svc.fmt_cantidad(a.ArticuloStock)} {a.ArticuloUnidad}")
     c[1].markdown(f"<small>{escape(' · '.join(datos))}</small>", unsafe_allow_html=True)
     if a.ArticuloPorComprar:
         c[2].number_input(f"Cantidad de {a.ArticuloNombre}", value=num(a.ArticuloCantidadPorComprar or 1), min_value=0.0,
@@ -179,7 +180,7 @@ def fila_marcar(a, bloqueada: bool = False) -> None:
 
 def boton_agregar_marcados(lista, marcados: list) -> None:
     """Pasa a esta lista los artículos marcados para comprar. Sin marcados no se dibuja."""
-    if marcados and st.button(f":material/add: Agregar marcados ({len(marcados)})", width="stretch",
+    if marcados and not en_lectura() and st.button(f":material/add: Agregar marcados ({len(marcados)})", width="stretch",
                               key=f"lc_add_marc_{lista.ListaCompraId}",
                               help="Agrega a esta lista los artículos marcados para comprar."):
         ejecutar(svc.agregar_marcados_a_lista, familia_id(), lista.ListaCompraId, usuario_id=usuario_id(),
@@ -206,7 +207,7 @@ def recalcular_lista(lista) -> None:
                 except svc.ServiceError as e:
                     st.error(str(e))
                     return
-            lineas = [f"- **{x.articulo}**: {num(x.antes):g} → {num(x.despues):g} {x.unidad} ({x.motivo})"
+            lineas = [f"- **{x.articulo}**: {svc.fmt_cantidad(x.antes)} → {svc.fmt_cantidad(x.despues)} {x.unidad} ({x.motivo})"
                       for x in res.cambios]
             texto = "Lista recalculada." + ("\n\n" + "\n".join(lineas) if lineas else " Sin cambios.")
             if res.avisos:
@@ -222,7 +223,8 @@ def opciones_lista(lista, barra) -> bool:
     with barra.popover(":material/tune: Opciones"):
         agrupar = toggle_agrupar(lista.ListaCompraId)
         compartir_lista(lista, agrupar)
-        recalcular_lista(lista)
+        if not en_lectura():
+            recalcular_lista(lista)
     return agrupar
 
 
@@ -234,13 +236,13 @@ def detalle_recetas(articulo, usos: list, con_rango: bool) -> None:
         return
     partes = []  # un solo st.markdown: en la lista comprada hay un globo por artículo y cada elemento se envía
     for u in usos:
-        base = f"{num(u.cantidad):g} {escape(u.unidad)} para {plural(u.porciones_base, 'porción', 'porciones')}"
+        base = f"{svc.fmt_cantidad(u.cantidad)} {escape(u.unidad)} para {plural(u.porciones_base, 'porción', 'porciones')}"
         if u.comidas:
             partes.append(f"**{escape(u.receta_nombre)}** · <small>{base}</small>")
             lineas = []
             for cm in u.comidas:
                 txt = (f"{cm.fecha.strftime('%d/%m/%Y')} · {svc.MOMENTOS.get(cm.momento, cm.momento)} · "
-                       f"{plural(cm.comensales, 'comensal', 'comensales')} → {num(cm.cantidad):g} {escape(u.unidad)}")
+                       f"{plural(cm.comensales, 'comensal', 'comensales')} → {svc.fmt_cantidad(cm.cantidad)} {escape(u.unidad)}")
                 lineas.append(f"- ~~{txt}~~ :material/check_circle: preparada" if cm.preparada else f"- {txt}")
             partes.append("\n".join(lineas))
         else:
@@ -250,7 +252,7 @@ def detalle_recetas(articulo, usos: list, con_rango: bool) -> None:
     en_menu = [u for u in usos if u.comidas]
     if en_menu:
         total = sum((u.cantidad_menu for u in en_menu), Decimal(0))
-        st.caption(f"Total pendiente en el menú de la lista: {num(total):g} "
+        st.caption(f"Total pendiente en el menú de la lista: {svc.fmt_cantidad(total)} "
                    f"{escape(en_menu[0].unidad)}" if len({u.unidad for u in en_menu}) == 1
                    else "Las recetas usan unidades distintas para este ingrediente.")
 
@@ -472,10 +474,10 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
     lineas = []
     for a in abastecidos:
         if a.maneja_inventario:
-            txt = (f"- **{a.articulo_nombre}**: +{num(a.cantidad):g} "
-                   f"(stock {num(a.stock_anterior):g} → {num(a.stock_nuevo):g})")
+            txt = (f"- **{a.articulo_nombre}**: +{svc.fmt_cantidad(a.cantidad)} "
+                   f"(stock {svc.fmt_cantidad(a.stock_anterior)} → {svc.fmt_cantidad(a.stock_nuevo)})")
         else:
-            txt = f"- {a.articulo_nombre}: {num(a.cantidad):g} (no maneja inventario)"
+            txt = f"- {a.articulo_nombre}: {svc.fmt_cantidad(a.cantidad)} (sin inventario)"
         if a.precio_unitario is not None:
             txt += f" · pagado {moneda_unitaria(a.precio_unitario)}/u"
             if a.precio_referencia_actualizado:
@@ -491,7 +493,9 @@ def cerrar_compra(lista_id: int, costo_real: float, items: list[dict], actualiza
                   f"{'Queda' if res.pendientes == 1 else 'Quedan'} {plural(res.pendientes, 'artículo')} por comprar en esta lista.")
     else:
         titulo = f"Compra cerrada por {moneda(costo_real)}."
-    flash(f"{titulo}{asiento}\n\nArtículos comprados:\n\n" + "\n".join(lineas))
+    # El botón está al final de la página: en el teléfono el aviso de arriba queda fuera de la vista.
+    flash(f"{titulo}{asiento}\n\nArtículos comprados:\n\n" + "\n".join(lineas),
+          toast=f"Compra registrada por {moneda(costo_real)}.")
     st.rerun()
 
 
@@ -688,9 +692,12 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     items: list[dict] = []
     estimado = Decimal(0)
     pagado_items = Decimal(0)
-    st.caption("Marca lo que compraste y escribe el **total pagado**.",
-               help="Con el total se calcula el precio por unidad y se compara con el precio de referencia y con tu "
-                    "última compra (▲ rojo = subió, ▼ verde = bajó).")
+    if lectura:
+        st.caption("Lo que falta por comprar. Las casillas marcadas son lo que ya lleva quien está comprando.")
+    else:
+        st.caption("Marca lo que compraste y escribe el **total pagado**.",
+                   help="Con el total se calcula el precio por unidad y se compara con el precio de referencia y con tu "
+                        "última compra (▲ rojo = subió, ▼ verde = bajó).")
     # Una sola línea sobre los artículos: opciones a la izquierda y «Abrir todos» a la derecha.
     barra = st.container(key=f"lc_barra_{lid}", horizontal=True, horizontal_alignment="distribute",
                          vertical_alignment="center")
@@ -708,7 +715,7 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     marcas = {k: m for k, m in st.session_state.get(f"lc_marcas_{lid}", {}).items() if k in ids}
     st.session_state[f"lc_marcas_{lid}"] = marcas
     leidas = {d.ListaCompraDetalleId: leer_marca(marcas, d) for d in lista.detalles}
-    quitado = st.session_state.get(f"lc_quitado_item_{lid}")  # último artículo quitado, para deshacerlo
+    quitado = None if lectura else st.session_state.get(f"lc_quitado_item_{lid}")  # último artículo quitado, para deshacerlo
     if quitado is not None and any(d.ArticuloId == quitado.articulo_id for d in lista.detalles):
         quitado = None  # ya volvió a la lista (recalcular o agregarlo a mano)
     pasillo_quitado = (quitado.pasillo or SIN_PASILLO) if quitado is not None else None
@@ -748,24 +755,24 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
             st.session_state.setdefault(chk_key, comprado)
             c = tabla.container(key=f"lc_row_{k}").columns([1, 4, 2, 1, 2, 3, 1, 1] if con_campos else [1, 4, 8, 1, 1],
                                                            vertical_alignment="center")
-            c[0].checkbox("Comprado", key=chk_key, label_visibility="collapsed")
-            extra = (f"stock {num(a.ArticuloStock):g}" if a.ArticuloManejaInventario else ":material/shopping_cart: compra manual")
+            c[0].checkbox("Comprado", key=chk_key, label_visibility="collapsed", disabled=lectura)
+            extra = (f"stock {svc.fmt_cantidad(a.ArticuloStock)}" if a.ArticuloManejaInventario else ":material/shopping_cart: sin inventario")
             manual = num(det.ListaCompraDetalleCantidadManual)
             if manual > 0:
                 extra += (" · :material/edit_note: agregado a mano" if manual >= num(det.ListaCompraDetalleCantidad)
-                          else f" · :material/edit_note: {manual:g} a mano")
+                          else f" · :material/edit_note: {svc.fmt_cantidad(manual)} a mano")
             if not agrupar:
                 extra += f" · :material/signpost: {escape(a.ArticuloPasillo or SIN_PASILLO)}"
             c[1].markdown(f"{'~~' if comprado else ''}**{escape(a.ArticuloNombre)}**{'~~' if comprado else ''}"
-                          f"  \n<small>Sugerido: {num(det.ListaCompraDetalleCantidad):g} "
+                          f"  \n<small>Sugerido: {svc.fmt_cantidad(det.ListaCompraDetalleCantidad)} "
                           f"{escape(unidad)} · {extra}</small>", unsafe_allow_html=True)
             if con_campos:
                 st.session_state.setdefault(cant_key, cantidad)
                 st.session_state.setdefault(total_key, total)
                 c[2].number_input("Cantidad comprada", min_value=0.0, step=1.0, format="%.2f", key=cant_key,
-                                  label_visibility="collapsed", disabled=not comprado)
+                                  label_visibility="collapsed", disabled=lectura or not comprado)
                 c[4].number_input("Total pagado", min_value=0.0, step=100.0, format="%.0f",
-                                  key=total_key, label_visibility="collapsed", disabled=not comprado,
+                                  key=total_key, label_visibility="collapsed", disabled=lectura or not comprado,
                                   help="Lo que pagaste por este artículo (cantidad completa)")
             pu = svc.precio_unitario(total, cantidad) if comprado else None
             barato = svc.mas_barato(precios_sup.get(a.ArticuloId, []), unidad)
@@ -784,13 +791,13 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
                 c[3].write(unidad)
                 c[5].markdown(precio, unsafe_allow_html=True)
             else:
-                cant_txt = f"{cantidad:g}".replace(".", ",")
+                cant_txt = svc.fmt_cantidad(cantidad)
                 c[2].markdown(f"<span class='ht-lc-datos'><span>{cant_txt}</span><span>{escape(unidad)}</span>"
                               f"<span>—</span><span>{precio}</span></span>", unsafe_allow_html=True)
             usos = recetas.get(a.ArticuloId, [])
             if c[-2].button(etiqueta_recetas(usos), key=f"lc_rec_{k}", width="stretch", help=AYUDA_RECETAS):
                 ver_recetas = (a, usos)
-            if c[-1].button(":material/close:", key=f"lc_quitar_{k}", help="Quitar de la lista"):
+            if not lectura and c[-1].button(":material/close:", key=f"lc_quitar_{k}", help="Quitar de la lista"):
                 quitar_articulo(lid, k)
         if aqui and quitado is not None:  # era el último de su pasillo
             fila_quitado(tabla, quitado)
@@ -802,24 +809,30 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
     costo_key = f"lc_costo_{lid}_{num(lista.ListaCompraTotal):.0f}"  # se recrea si cambia el estimado de la lista
     with st.container(key=f"lc_totales_{lid}"):
         c = st.columns([2, 2, 2, 3], vertical_alignment="bottom")
-    c[0].metric("Ítems marcados", f"{len(items)} / {len(lista.detalles)}")
-    c[1].metric("Estimado marcados", moneda(estimado))
-    c[2].metric("Suma pagada por ítem", moneda(pagado_items),
-                delta=(f"{moneda(pagado_items - estimado)} vs estimado" if pagado_items and estimado else None),
+    c[0].metric("Artículos marcados", f"{len(items)} / {len(lista.detalles)}")
+    c[1].metric("Estimado de lo marcado", moneda(estimado))
+    c[2].metric("Suma de lo pagado", moneda(pagado_items),
+                delta=(f"{moneda(pagado_items - estimado)} frente al estimado" if pagado_items and estimado else None),
                 delta_color="inverse")
-    # El costo sigue a la suma de lo pagado (o al estimado, si no hay totales) mientras no se escriba otro valor:
+    if lectura:  # sin el cierre de la compra
+        if ver_recetas:
+            ventana_recetas(*ver_recetas, con_rango)
+        return
+    # El costo sigue a la suma de lo pagado (o al estimado de lo marcado, si no hay totales; nunca al de toda la lista,
+    # que en una compra parcial registraría un gasto de más) mientras no se escriba otro valor:
     # `auto_key` guarda el último que puso la app, y si el campo tiene uno distinto lo escribió la persona.
     suma, auto_key = float(pagado_items), f"lc_auto_{costo_key}"
-    automatico = suma or num(lista.ListaCompraTotal)
+    automatico = suma or float(round(estimado, 2))
     if st.session_state.get(costo_key) in (None, st.session_state.get(auto_key)):
         st.session_state[costo_key] = automatico
     st.session_state[auto_key] = automatico
     costo = c[3].number_input(":material/payments: Costo real de la compra", min_value=0.0, step=1000.0,
                               key=costo_key,
-                              help="Lo que pagaste en esta compra. Toma la suma de lo pagado por ítem; si pagaste otro "
-                                   "valor (un descuento, un domicilio), escríbelo aquí.")
+                              help="Lo que pagaste en esta compra. Toma la suma de lo pagado por artículo (o el estimado de lo "
+                                   "marcado, si no escribiste totales); si pagaste otro valor (un descuento, un "
+                                   "domicilio), escríbelo aquí.")
     if suma and costo != suma:
-        c[3].button("Usar suma de ítems", key=f"lc_usar_suma_{lid}",
+        c[3].button("Usar la suma", key=f"lc_usar_suma_{lid}",
                     on_click=lambda: st.session_state.__setitem__(costo_key, suma))
     sin_total = sum(1 for it in items if not it["total"])
     if suma and costo == suma and sin_total:
@@ -831,7 +844,7 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
         help="Solo para artículos con total registrado y comprados en su unidad de inventario. "
              "Recalcula el costo de las recetas que los usan.")
     if any(it["cantidad"] <= 0 for it in items):
-        st.warning("Hay ítems marcados con cantidad 0; corrígelos antes de cerrar.")
+        st.warning("Hay artículos marcados con cantidad 0: escribe la cantidad antes de cerrar.")
     sup_id = selector_supermercado(sup_key, activos, len(items))
     for it in items:
         it["supermercado_id"] = sup_id
@@ -872,8 +885,8 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
         st.write("¿Eliminar esta lista pendiente?")
         if st.button(":material/delete: Eliminar", type="primary", key=f"lc_del_{lid}"):
             ejecutar(svc.eliminar_lista_compra, familia_id(), lid, ok="Lista eliminada.")
-    if not lectura:
-        guardar_marcas(lista, leidas)
+    guardar_marcas(lista, leidas)
+    anotar_uso()  # marcar no recarga la página: sin esto, una compra larga no contaría como tiempo en la app
     if ver_recetas:
         ventana_recetas(*ver_recetas, con_rango)
 
@@ -949,12 +962,14 @@ def detalle_lista_comprada(lista, anteriores: dict, pago: dict, recetas: dict, s
         st.markdown(texto_gastos(gastos))
     else:
         st.caption("Esta compra no tiene un gasto registrado en Finanzas.")
-        if num(lista.ListaCompraCostoReal) > 0:
+        if num(lista.ListaCompraCostoReal) > 0 and not en_lectura():
             asentar_gasto(lista, pago)
-    anular_compra(lista, origen)
+    if not en_lectura():
+        anular_compra(lista, origen)
     agrupar = toggle_agrupar(lista.ListaCompraId)
     compartir_lista(lista, agrupar)
-    editar_supermercados_lista(lista, supers)
+    if not en_lectura():
+        editar_supermercados_lista(lista, supers)
     with st.container(key="lc_comprada"):  # styles.py: sin tarjeta propia dentro de esta
         filas_lista_comprada(lista, anteriores, recetas, {x.SupermercadoId: x.SupermercadoNombre for x in supers}, agrupar)
 
@@ -992,8 +1007,8 @@ def filas_lista_comprada(lista, anteriores: dict, recetas: dict, supers: dict[in
                         precio += f" · {var}"
                 lugar = f" · en {escape(supers[det.SupermercadoId])}" if det.SupermercadoId in supers else ""
                 fila.markdown(f":material/check_circle: **{escape(a.ArticuloNombre)}** — "
-                            f"{num(det.ListaCompraDetalleCantidadComprada):g} {escape(unidad)} "
-                            f"<small>(sugerido {num(det.ListaCompraDetalleCantidad):g}){lugar}{precio}</small>",
+                            f"{svc.fmt_cantidad(det.ListaCompraDetalleCantidadComprada)} {escape(unidad)} "
+                            f"<small>(sugerido {svc.fmt_cantidad(det.ListaCompraDetalleCantidad)}){lugar}{precio}</small>",
                             unsafe_allow_html=True)
             else:
                 fila.markdown(f":material/radio_button_unchecked: ~~{escape(a.ArticuloNombre)}~~ — no comprado")
@@ -1072,7 +1087,9 @@ def comparar_supermercados(lista, precios_sup: dict) -> None:
 def vista_previa_lista(previa, todas: bool, frecuencia: str) -> None:
     """Resumen de lo que entrará en la lista antes de generarla."""
     if previa.incluidos == 0:
-        if not previa.hay_menus:
+        if previa.otra_frecuencia:
+            st.caption(f"Ningún artículo de compra {frecuencia} hace falta en ese rango: la lista quedaría vacía.")
+        elif not previa.hay_menus:
             st.caption("No hay comidas pendientes en ese rango ni artículos bajo el stock mínimo o marcados: "
                        "la lista quedaría vacía.")
         else:
@@ -1083,10 +1100,17 @@ def vista_previa_lista(previa, todas: bool, frecuencia: str) -> None:
             partes.append(f"{plural(previa.marcados, 'marcado')}")
         st.markdown(f"**Se {'incluirá' if previa.incluidos == 1 else 'incluirán'} {plural(previa.incluidos, 'artículo')}**"
                     + (f" <small>({' · '.join(partes)})</small>" if partes else ""), unsafe_allow_html=True)
+    if previa.otra_frecuencia:
+        n = len(previa.otra_frecuencia)
+        verbo = ("También " if previa.incluidos else "Sí ") + ("hace" if n == 1 else "hacen")
+        nombres = ", ".join(previa.otra_frecuencia[:6]) + ("…" if n > 6 else "")
+        st.caption(f":orange[:material/warning:] {verbo} falta {plural(n, 'artículo')} que no "
+                   f"{'es' if n == 1 else 'son'} de compra {frecuencia} ({nombres}). Elige **Todas** en «Tipo de lista» "
+                   f"para {'incluirlo' if n == 1 else 'incluirlos'}.")
     if previa.manuales:
         nombres = ", ".join(previa.manuales[:6]) + ("…" if len(previa.manuales) > 6 else "")
-        st.caption(f":material/shopping_cart: {len(previa.manuales)} quedan fuera por ser compra manual ({nombres}): agrégalos abajo "
-                   "si se acabaron.")
+        st.caption(f":material/shopping_cart: {len(previa.manuales)} sin inventario quedan fuera ({nombres}): si se acabaron, "
+                   "usa «Agregar artículo».")
     st.caption(("Todas las frecuencias" if todas else f"Solo artículos de compra {frecuencia}")
                + ". Cantidad = lo que pide el menú + stock mínimo − stock actual.")
 
@@ -1209,6 +1233,8 @@ def encabezado_compras(hay_articulos: bool) -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Listas de Compras", "Genera la lista desde el menú, compra y actualiza el stock")
+    if en_lectura():
+        return
     sin_art = None if hay_articulos else "Primero crea artículos en 'Artículos y Despensa'."
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         generar = st.button(":material/add: Generar lista", type="primary", key="lc_btn_generar",
@@ -1242,7 +1268,8 @@ def render(db) -> None:
     descartar_marcas(listas)
 
     if not listas:
-        st.info("Aún no hay listas de compras. Genera una con «Generar lista» o agrega un artículo con "
+        st.info("Aún no hay listas de compras." if en_lectura() else
+                "Aún no hay listas de compras. Genera una con «Generar lista» o agrega un artículo con "
                 "«Agregar artículo», arriba.")
         return
     por_id = {l.ListaCompraId: l for l in listas}

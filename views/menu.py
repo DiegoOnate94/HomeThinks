@@ -9,7 +9,7 @@ import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (boton_ventana, color_ui, ejecutar, familia_id, flash, icono_html, mostrar_flash, num, plural,
+from views.common import (boton_ventana, color_ui, ejecutar, en_lectura, familia_id, flash, icono_html, mostrar_flash, num, plural,
                           usuario_id)
 from views.sesion import sesion_ventana
 
@@ -32,11 +32,11 @@ def preparar_comida(menu_dia_id: int, nombre: str) -> None:
     lineas = []
     for d in descuentos:
         if d.maneja_inventario:
-            txt = f"- **{d.articulo_nombre}**: −{num(d.stock_anterior - d.stock_nuevo):g} (stock {num(d.stock_anterior):g} → {num(d.stock_nuevo):g})"
+            txt = f"- **{d.articulo_nombre}**: −{svc.fmt_cantidad(d.stock_anterior - d.stock_nuevo)} (stock {svc.fmt_cantidad(d.stock_anterior)} → {svc.fmt_cantidad(d.stock_nuevo)})"
             if d.faltante > 0:
-                txt += f" :material/warning: faltaron {num(d.faltante):g}"
+                txt += f" :material/warning: faltaron {svc.fmt_cantidad(d.faltante)}"
         else:
-            txt = f"- {d.articulo_nombre}: {num(d.cantidad_necesaria):g} (:material/shopping_cart: compra manual, no se descuenta)"
+            txt = f"- {d.articulo_nombre}: {svc.fmt_cantidad(d.cantidad_necesaria)} (:material/shopping_cart: sin inventario, no se descuenta)"
         lineas.append(txt)
     flash(f"'{nombre}' marcada como preparada.\n\n" + ("\n".join(lineas) or "_La receta no tiene ingredientes._"))
     st.rerun()
@@ -51,7 +51,7 @@ def desmarcar_comida(menu_dia_id: int, nombre: str) -> None:
             st.error(str(e))
             return
     lineas = [
-        f"- **{d.articulo_nombre}**: +{num(d.cantidad_necesaria):g} (stock {num(d.stock_anterior):g} → {num(d.stock_nuevo):g})"
+        f"- **{d.articulo_nombre}**: +{svc.fmt_cantidad(d.cantidad_necesaria)} (stock {svc.fmt_cantidad(d.stock_anterior)} → {svc.fmt_cantidad(d.stock_nuevo)})"
         for d in reposiciones if d.maneja_inventario and d.cantidad_necesaria > 0
     ]
     flash(f"'{nombre}' vuelve a estar pendiente.\n\n"
@@ -425,6 +425,8 @@ def encabezado_menu() -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Planificador de Menú", "Asigna recetas a los días y marca lo que ya preparaste")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         asignar = st.button(":material/add: Asignar receta", type="primary", key="menu_btn_asignar",
                             help="Agregar una receta a uno o varios días")
@@ -471,8 +473,9 @@ def render(db) -> None:
         st.session_state[CLAVE_RANGO] = (hoy, hoy + timedelta(days=6))
     with st.container(border=True), st.container(key="menu_rango"):
         rango = st.date_input("Días que se muestran", format="DD/MM/YYYY", key=CLAVE_RANGO,
-                              help="Solo cambia lo que ves abajo. Para agregar comidas usa "
-                                   ":material/add: Asignar receta, arriba.")
+                              help="Solo cambia lo que ves abajo."
+                                   + ("" if en_lectura() else " Para agregar comidas usa :material/add: Asignar receta, "
+                                                              "arriba."))
     if not isinstance(rango, (tuple, list)) or len(rango) != 2:
         st.info("Selecciona la fecha inicial y la final del rango.")
         return
@@ -484,7 +487,8 @@ def render(db) -> None:
         st.error(str(e))
         return
     if not menu and not svc.hay_recetas(db, familia_id()):  # con comidas en el rango ya se sabe que hay recetas
-        st.info("Primero crea recetas en el :material/menu_book: Recetario.")
+        st.info("Aún no hay recetas ni comidas planificadas." if en_lectura() else
+                "Primero crea recetas en el :material/menu_book: Recetario.")
         return
 
     st.session_state[RANGO_VENTANAS] = (desde, hasta)
@@ -509,7 +513,8 @@ def render(db) -> None:
                     st.button(":material/chevron_right:", key="menu_sem_sig", help="Semana siguiente",
                               on_click=mover_rango, args=(7,))
             st.markdown(grilla_semana(desde, hasta, hoy, por_dia), unsafe_allow_html=True)
-            st.caption("Abajo, cada día con sus acciones: marcar como preparada, editar o quitar.")
+            if not en_lectura():
+                st.caption("Abajo, cada día con sus acciones: marcar como preparada, editar o quitar.")
 
     dia = desde
     while dia <= hasta:
@@ -533,6 +538,9 @@ def dia_menu(dia: date, hoy: date, comidas: list) -> None:
 
 def fila_comida(m, k: int) -> None:
     """Una comida del día: tarjeta, Preparada/Desmarcar, Editar (abre su ventana) y Quitar."""
+    if en_lectura():
+        st.markdown(tarjeta_comida(m), unsafe_allow_html=True)
+        return
     c = st.columns([5, 2, 1.5, 1.5], vertical_alignment="center")
     c[0].markdown(tarjeta_comida(m), unsafe_allow_html=True)
     if not m.MenuDiaPreparado:

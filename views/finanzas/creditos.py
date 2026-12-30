@@ -1,4 +1,4 @@
-"""Vista: Créditos y Obligaciones (préstamos, tasas y tabla de amortización)."""
+"""Vista: Créditos (préstamos, tasas y tabla de amortización)."""
 from html import escape
 
 import pandas as pd
@@ -8,7 +8,7 @@ import reloj
 import services as svc
 import styles
 from database import SessionLocal
-from views.common import (boton_ventana, ejecutar, familia_id, firma_filas, flash, moneda, mostrar_flash, num, plural, porcentaje,
+from views.common import (boton_ventana, cuando, ejecutar, en_lectura, familia_id, firma_filas, flash, moneda, mostrar_flash, num, plural, porcentaje,
                           selector_id, usuario_id)
 from views.finanzas import input_sale_de_cuenta, monto_cuenta
 from views.sesion import sesion_ventana
@@ -63,7 +63,7 @@ def seccion_metricas(creditos: list) -> None:
                     help="Suma de la próxima cuota pendiente (capital + interés + seguro) de cada crédito activo.")
         if r.proximo_vencimiento:
             dias = (r.proximo_vencimiento - reloj.hoy()).days
-            estado = f"vencida hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
+            estado = ("vencida " if dias < 0 else "") + cuando(r.proximo_vencimiento)
             c[2].metric("Próximo vencimiento", r.proximo_vencimiento.strftime("%d/%m/%Y"),
                         delta=f"{r.proximo_credito} · {estado}", delta_color="off" if dias >= 0 else "inverse")
         else:
@@ -279,7 +279,7 @@ def indicadores(credito) -> None:
                 delta_color="off",
                 help="Plazo pactado − plazo proyectado con la cuota actual (por abonos y subsidios a capital).")
     # Espacio duro: el monto no se parte entre "$" y la cifra cuando el valor pasa a otra línea.
-    c[1].metric("Ahorro vs lo esperado", moneda(ind.ahorro).replace(" ", " "), delta_color="off",
+    c[1].metric("Ahorro frente a lo pactado", moneda(ind.ahorro).replace(" ", " "), delta_color="off",
                 delta=f"{porcentaje(100 * ind.ahorro / ind.costo_esperado, 0)} menos en intereses y seguros"
                 if ind.costo_esperado > 0 and ind.ahorro > 0 else None,
                 help=f"Intereses + seguros del plan original ({ind.plazo_original} cuotas de "
@@ -546,6 +546,8 @@ def tarjeta_credito(credito, cuentas: list) -> None:
                 tabla_cuotas(credito)
             with proyeccion:
                 proyeccion_abonos(credito)
+        if en_lectura():
+            return
         # Con key: los botones bajan de fila cuando no caben completos (ver styles.py).
         with st.container(key=f"cred_acc_{credito.CreditoId}"), st.container(key=f"ht_frag_cred_{k}"):
             acciones_credito(k, credito.CreditoNombre, proxima.CreditoCuotaNumero if proxima else None,
@@ -616,7 +618,9 @@ def encabezado() -> None:
     with st.container(key="cred_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
-        styles.render_page_header("Créditos y Obligaciones", "Control de préstamos, tasas y tabla de amortización")
+        styles.render_page_header("Créditos", "Control de préstamos, tasas y tabla de amortización")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nuevo = st.button(":material/add: Nuevo crédito", type="primary", key="cred_btn_nuevo",
                           help="Registra un crédito nuevo o uno que ya estás pagando")
@@ -638,6 +642,8 @@ def seccion_pagados(creditos: list) -> None:
             "Último pago": max((q.CreditoCuotaFechaPago for q in c.cuotas if q.CreditoCuotaFechaPago),
                                default=None),
         } for c in pagados], hide_index=True, width="stretch")
+        if en_lectura():
+            return
         por_id = {c.CreditoId: c for c in pagados}
         with st.container(horizontal=True, vertical_alignment="bottom"):
             elegido = selector_id("Crédito pagado", list(por_id), key="cred_pagado",
@@ -661,7 +667,8 @@ def render(db) -> None:
         tarjeta_credito(credito, cuentas)
     if not creditos:
         with st.container(border=True):
-            st.info("Aún no tienes créditos. Registra el primero con «Nuevo crédito», arriba.")
+            st.info("Aún no hay créditos." if en_lectura() else
+                    "Aún no tienes créditos. Registra el primero con «Nuevo crédito», arriba.")
     elif not activos:
         st.info("No tienes créditos activos.")
     seccion_pagados(creditos)

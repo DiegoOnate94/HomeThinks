@@ -31,9 +31,9 @@ from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, selecti
 import reloj
 from database import (DEFAULT_MONEDA_ID, DEFAULT_USUARIO_ID, TIPO_MOVIMIENTO_GASTO_ID, TIPO_MOVIMIENTO_INGRESO_ID,
                       sembrar_familia)
-from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaAplazada, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, ListaCompraMarca, MenuDia, MenuDiaDescuento, Moneda, PagoTarjetaCorte, PasilloSubCategoria, Supermercado,
+from models import (Articulo, CalendarioNota, Categoria, CompraTarjeta, CompraTarjetaAplazada, CompraTarjetaEtiqueta, Cuenta, Etiqueta, EtiquetaSubCategoria, Familia, FamiliaGuiaOculta, FamiliaInvitacion, FamiliaMiembro, FamiliaUbicacion, ListaCompra, ListaCompraDetalle, ListaCompraMarca, MenuDia, MenuDiaDescuento, Moneda, PagoTarjetaCorte, PasilloSubCategoria, Supermercado,
                     Movimiento, Notificacion, MovimientoRecurrente, Presupuesto, Receta, RecetaArticulo, SubCategoria, Transferencia,
-                    Usuario)
+                    UsoVisita, Usuario)
 
 COLOR_DEFECTO = "#BFA181"  # --muted-gold del Sistema de Diseño
 COLOR_DEFECTO_ANTERIOR = "#4F8BF9"  # azul usado antes como defecto; las vistas lo muestran como COLOR_DEFECTO
@@ -120,6 +120,14 @@ def _dec(valor, campo: str, *, permitir_none: bool = False, minimo: Decimal = _C
     if (estricto and d <= minimo) or (not estricto and d < minimo):
         raise ServiceError(f"'{campo}' debe ser {'mayor' if estricto else 'mayor o igual'} que {minimo}.")
     return d
+
+
+def _importe(valor, campo: str) -> Decimal:
+    """Monto de dinero obligatorio y mayor que cero, también redondeado al centavo: 0,002 se vería como «0,00»."""
+    importe = _dec(valor, campo, estricto=True).quantize(_Q4)
+    if importe.quantize(_CENTAVO) <= 0:
+        raise ServiceError(f"'{campo}' es demasiado pequeño: revisa la cifra que escribiste.")
+    return importe
 
 
 def _texto(valor: Optional[str], campo: str, largo: int, *, obligatorio: bool = False) -> Optional[str]:
@@ -998,6 +1006,7 @@ class UsuarioAdminVista:
     pidio_ayuda: bool = False  # tiene una solicitud de ayuda con la contraseña sin atender
     invitado_por: Optional[str] = None  # nombre de quien lo trajo a la app (Usuario.UsuarioInvitadoPorId)
     login_bloqueado: bool = False  # agotó los intentos de iniciar sesión
+    ultima_conexion: Optional[datetime] = None  # última actividad (hora del servidor); None = sin registro
 
 
 def es_admin_app(db: Session, usuario_id: Optional[int]) -> bool:
@@ -1029,15 +1038,16 @@ def listar_usuarios_admin(db: Session, actor_id: int, hoy: Optional[date] = None
     usuarios: dict[int, Usuario] = {}
     familias: dict[int, dict[int, RolFamiliaVista]] = {}
     solicitudes: dict[int, tuple[Notificacion, Usuario]] = {}
-    for u, rol, fid, nombre, dueno, aviso in db.execute(
+    ultimas: dict[int, Optional[datetime]] = {}
+    for u, rol, fid, nombre, dueno, aviso, ultima in db.execute(
             select(Usuario, FamiliaMiembro.RolFamilia, Familia.FamiliaId, Familia.FamiliaNombre, Familia.UsuarioId,
-                   Notificacion)
+                   Notificacion, _ultima_conexion())
             .outerjoin(FamiliaMiembro, and_(FamiliaMiembro.UsuarioMiembroFamiliaId == Usuario.UsuarioId,
                                             FamiliaMiembro.FamiliaMiembroEstado == "A"))
             .outerjoin(Familia, and_(Familia.FamiliaId == FamiliaMiembro.FamiliaId, Familia.FamiliaEstado == "A"))
             .outerjoin(Notificacion, and_(Notificacion.NotificacionRefId == Usuario.UsuarioId, *_es_solicitud()))
             .order_by(Usuario.UsuarioId, FamiliaMiembro.FamiliaMiembroId)):
-        usuarios[u.UsuarioId] = u
+        usuarios[u.UsuarioId], ultimas[u.UsuarioId] = u, ultima
         if fid is not None:
             familias.setdefault(u.UsuarioId, {})[fid] = RolFamiliaVista(fid, nombre, rol, u.UsuarioId == dueno)
         if aviso is not None:
@@ -1052,8 +1062,193 @@ def listar_usuarios_admin(db: Session, actor_id: int, hoy: Optional[date] = None
             u.UsuarioId == DEFAULT_USUARIO_ID, not u.UsuarioClave, bool(u.UsuarioClave) and u.UsuarioClaveFecha is None,
             estado.clave_vence, estado.codigo_vence, estado.pendiente, recuperacion_bloqueada(u.UsuarioUser),
             tuple(sorted(familias.get(u.UsuarioId, {}).values(), key=lambda f: clave_alfabetica(f.nombre))),
-            u.UsuarioFechaCrea, u.UsuarioId in con_solicitud, nombres.get(u.UsuarioInvitadoPorId), login_bloqueado(u)))
+            u.UsuarioFechaCrea, u.UsuarioId in con_solicitud, nombres.get(u.UsuarioInvitadoPorId), login_bloqueado(u),
+            ultimas[u.UsuarioId]))
     return sorted(vistas, key=lambda v: (not v.activo, not v.es_admin_app, clave_alfabetica(v.nombre)))
+
+
+# ---------------------------------------------------------------------------
+# Uso de la app: última conexión y opciones más usadas (solo el administrador de la app)
+# ---------------------------------------------------------------------------
+USO_INACTIVIDAD = timedelta(minutes=30)  # sin actividad por más tiempo, lo siguiente es otra conexión
+PERIODOS_USO = {7: "Últimos 7 días", 30: "Últimos 30 días", 90: "Últimos 90 días"}
+
+
+def _ultima_conexion():
+    """Columna con la última actividad de cada `Usuario` de la consulta."""
+    return (select(func.max(UsoVisita.VisitaUltima)).where(UsoVisita.UsuarioId == Usuario.UsuarioId)
+            .correlate(Usuario).scalar_subquery())
+
+
+def registrar_visita(db: Session, usuario_id: int, opcion: str, inicio: datetime, entrada: bool, movil: bool) -> None:
+    """Anota que la persona abrió una opción del menú. No es un dato de la familia: también con rol de solo lectura."""
+    with _transaccion(db, exigir_rol=False):
+        db.add(UsoVisita(UsuarioId=usuario_id, VisitaOpcion=opcion[:50], VisitaInicio=inicio, VisitaUltima=inicio,
+                         VisitaEntrada=entrada, VisitaMovil=movil))
+
+
+def prolongar_visita(db: Session, usuario_id: int, inicio: datetime, ultima: datetime) -> None:
+    """La persona sigue en la opción que abrió en `inicio`."""
+    with _transaccion(db, exigir_rol=False):
+        db.execute(update(UsoVisita).where(UsoVisita.UsuarioId == usuario_id, UsoVisita.VisitaInicio == inicio)
+                   .values(VisitaUltima=ultima))
+
+
+@dataclass
+class UsoOpcion:
+    nombre: str
+    veces: int = 0  # veces que alguien la eligió (sin contar cuando la app la muestra sola al entrar)
+    tiempo: timedelta = timedelta()
+    personas: int = 0
+    ultima: Optional[datetime] = None  # hora de la familia activa
+
+
+@dataclass
+class UsoPersona:
+    usuario_id: int
+    nombre: str
+    activo: bool
+    ultima: Optional[datetime]  # última conexión de siempre, no solo del periodo; hora de la familia activa
+    conexiones: int = 0
+    dias: int = 0
+    tiempo: timedelta = timedelta()
+    favorita: Optional[str] = None
+
+
+@dataclass
+class UsoApp:
+    desde: date
+    hasta: date
+    medido_desde: Optional[date]  # primera visita registrada; None = aún no hay
+    opciones: list[UsoOpcion]  # las del menú, de la más a la menos abierta
+    personas: list[UsoPersona]  # la conexión más reciente primero
+    por_dia: dict[date, int]  # conexiones de cada día del periodo
+    por_hora: dict[tuple[int, int], int]  # (día de la semana, hora) -> opciones abiertas
+    conexiones: int
+    conexiones_movil: int
+    duracion_media: timedelta
+    registros: list[tuple[str, int]]  # qué se guardó en el periodo, de más a menos
+
+
+def _contar_registros(db: Session, desde: datetime) -> list[tuple[int, str, datetime]]:
+    """(usuario, qué registró, cuándo) desde `desde`. Sin lo que crea la app: copias en cuentas compartidas, movimientos
+    de recurrentes y espejos de transferencias."""
+    fuentes = (
+        ("Movimientos", Movimiento.MovimientoUsuCrea, Movimiento.MovimientoFechaCrea,
+         (Movimiento.MovimientoOrigenId.is_(None), Movimiento.MovimientoRecurrenteId.is_(None),
+          Movimiento.TransferenciaId.is_(None))),
+        ("Transferencias", Transferencia.TransferenciaUsuCrea, Transferencia.TransferenciaFechaCrea, ()),
+        ("Recetas", Receta.RecetaUsuCrea, Receta.RecetaFechaCrea, ()),
+        ("Comidas del menú", MenuDia.MenuDiaUsuCrea, MenuDia.MenuDiaFechaCrea, ()),
+        ("Listas de compras", ListaCompra.ListaCompraUsuCrea, ListaCompra.ListaCompraFechaCrea, ()),
+        ("Notas y eventos", CalendarioNota.CalendarioNotaUsuCrea, CalendarioNota.CalendarioNotaFechaCrea, ()),
+    )
+    return [tuple(f) for f in db.execute(union_all(*(
+        select(usuario.label("usuario"), literal(nombre).label("tipo"), fecha.label("fecha"))
+        .where(fecha >= desde, usuario.is_not(None), *filtros) for nombre, usuario, fecha, filtros in fuentes)))]
+
+
+def _usuarios_uso(db: Session) -> list[tuple]:
+    """(id, nombre, estado, última y primera conexión) de todos los usuarios: una consulta por sesión."""
+    memoria = _memoria(db)
+    if "usuarios_uso" not in memoria:
+        primera = (select(func.min(UsoVisita.VisitaInicio)).where(UsoVisita.UsuarioId == Usuario.UsuarioId)
+                   .correlate(Usuario).scalar_subquery())
+        memoria["usuarios_uso"] = [tuple(f) for f in db.execute(select(
+            Usuario.UsuarioId, Usuario.UsuarioNombre, Usuario.UsuarioEstado, _ultima_conexion(), primera))]
+    return memoria["usuarios_uso"]
+
+
+def nombres_usuarios(db: Session, actor_id: int) -> dict[int, str]:
+    """Todos los usuarios de la app, en orden alfabético, para el filtro de «Uso de la App»."""
+    _exigir_admin_app(db, actor_id)
+    return {f[0]: f[1] for f in sorted(_usuarios_uso(db), key=lambda f: clave_alfabetica(f[1]))}
+
+
+def analizar_uso(db: Session, actor_id: int, opciones: Iterable[str], dias: int = 30,
+                 usuarios: Optional[Callable[[int], bool]] = None) -> UsoApp:
+    """Uso de la app en los últimos `dias` (contando hoy), en tres consultas. `opciones`: las del menú que se comparan;
+    las demás (Administrador) solo cuentan como conexión. `usuarios`: a quiénes incluir (None = todos).
+
+    Conexión: visitas seguidas de una persona sin más de USO_INACTIVIDAD entre ellas, en cualquier equipo. El tiempo en
+    una opción va hasta la siguiente que abrió en la misma conexión; en la última, hasta su última actividad."""
+    _exigir_admin_app(db, actor_id)
+    incluir = usuarios or (lambda _: True)
+    hasta = reloj.hoy()
+    desde = hasta - timedelta(days=dias - 1)
+    corte = datetime.now() - timedelta(days=dias + 1)  # un día de más: el servidor puede estar en otra zona horaria
+
+    personas: dict[int, UsoPersona] = {}
+    primeras = []
+    for uid, nombre, estado, ultima, inicio in _usuarios_uso(db):
+        if inicio:
+            primeras.append(reloj.de_servidor(inicio).date())
+        if incluir(uid):
+            personas[uid] = UsoPersona(uid, nombre, estado == "A", reloj.de_servidor(ultima) if ultima else None)
+
+    por_opcion = {o: UsoOpcion(o) for o in opciones}
+    quienes: dict[str, set[int]] = {}
+    veces: dict[int, dict[str, int]] = {}
+    dias_persona: dict[int, set[date]] = {}
+    por_dia = {desde + timedelta(days=i): 0 for i in range(dias)}
+    por_hora: dict[tuple[int, int], int] = {}
+    total = movil = 0
+    duracion = timedelta()
+    filas = [f for f in db.execute(
+        select(UsoVisita.UsuarioId, UsoVisita.VisitaOpcion, UsoVisita.VisitaInicio, UsoVisita.VisitaUltima,
+               UsoVisita.VisitaEntrada, UsoVisita.VisitaMovil)
+        .where(UsoVisita.VisitaInicio >= corte)
+        .order_by(UsoVisita.UsuarioId, UsoVisita.VisitaInicio, UsoVisita.UsoVisitaId)) if f.UsuarioId in personas]
+    fin_anterior: dict[int, datetime] = {}  # última actividad de la conexión en curso de cada persona
+    for i, f in enumerate(filas):
+        uid, persona = f.UsuarioId, personas[f.UsuarioId]
+        siguiente = filas[i + 1] if i + 1 < len(filas) and filas[i + 1].UsuarioId == uid else None
+        fin = max(f.VisitaUltima, f.VisitaInicio)
+        if siguiente is not None and siguiente.VisitaInicio - fin <= USO_INACTIVIDAD:
+            fin = siguiente.VisitaInicio
+        nueva = uid not in fin_anterior or f.VisitaInicio - fin_anterior[uid] > USO_INACTIVIDAD
+        fin_anterior[uid] = fin
+        local = reloj.de_servidor(f.VisitaInicio)
+        if not desde <= local.date() <= hasta:
+            continue
+        tiempo = fin - f.VisitaInicio
+        duracion += tiempo
+        persona.tiempo += tiempo
+        dias_persona.setdefault(uid, set()).add(local.date())
+        if nueva:
+            total += 1
+            movil += bool(f.VisitaMovil)
+            persona.conexiones += 1
+            por_dia[local.date()] += 1
+        clave = (local.weekday(), local.hour)
+        por_hora[clave] = por_hora.get(clave, 0) + 1
+        opcion = por_opcion.get(f.VisitaOpcion)
+        if opcion is None:
+            continue
+        opcion.tiempo += tiempo
+        opcion.ultima = max(opcion.ultima or local, local)
+        if not f.VisitaEntrada:
+            opcion.veces += 1
+            quienes.setdefault(opcion.nombre, set()).add(uid)
+            cuenta = veces.setdefault(uid, {})
+            cuenta[opcion.nombre] = cuenta.get(opcion.nombre, 0) + 1
+    for nombre, uids in quienes.items():
+        por_opcion[nombre].personas = len(uids)
+    for uid, p in personas.items():
+        p.dias = len(dias_persona.get(uid, ()))
+        p.favorita = max(veces[uid], key=veces[uid].get) if uid in veces else None
+
+    registros: dict[str, int] = {}
+    for uid, tipo, fecha in _contar_registros(db, corte):
+        if uid in personas and desde <= reloj.de_servidor(fecha).date() <= hasta:
+            registros[tipo] = registros.get(tipo, 0) + 1
+    return UsoApp(
+        desde, hasta, min(primeras, default=None),
+        sorted(por_opcion.values(), key=lambda o: (-o.veces, -o.tiempo, clave_alfabetica(o.nombre))),
+        sorted(personas.values(), key=lambda p: (p.ultima is None, -(p.ultima.timestamp() if p.ultima else 0),
+                                                 clave_alfabetica(p.nombre))),
+        por_dia, por_hora, total, movil, duracion / total if total else timedelta(),
+        sorted(registros.items(), key=lambda r: -r[1]))
 
 
 def cambiar_roles_usuario(db: Session, actor_id: int, usuario_id: int, roles: dict[int, str]) -> None:
@@ -2973,6 +3168,7 @@ class VistaPreviaLista:
     marcados: int             # marcados para comprar
     manuales: list[str]       # de compra manual que usa el menú y quedan fuera
     hay_menus: bool           # hay comidas pendientes en el rango
+    otra_frecuencia: list[str]  # hacen falta, pero quedan fuera por no ser de la frecuencia elegida
 
 
 def previsualizar_lista_compra(db: Session, familia_id: int, fecha_inicio, fecha_fin,
@@ -2989,13 +3185,21 @@ def previsualizar_lista_compra(db: Session, familia_id: int, fecha_inicio, fecha
     m_desde = _momento(momento_desde) if momento_desde else None
     m_hasta = _momento(momento_hasta) if momento_hasta else None
     manuales: dict[int, Articulo] = {}
-    necesidades, hay_menus = _necesidades_compra(db, familia_id, d, h, frecuencia, m_desde, m_hasta,
-                                                 manuales=manuales, activos=activos)
+    # Se calculan todas las frecuencias y se separan aquí: así se avisa de lo que falta y queda fuera sin otra consulta.
+    todas, hay_menus = _necesidades_compra(db, familia_id, d, h, None, m_desde, m_hasta,
+                                           manuales=manuales, activos=activos)
+
+    def es_de_la_lista(art: Articulo) -> bool:
+        return frecuencia is None or art.ArticuloFrecuenciaCompra == frecuencia
+
+    necesidades = {i for i, (a, _) in todas.items() if es_de_la_lista(a)}
     marcados = ({a.ArticuloId for a in listar_por_comprar(db, familia_id, activos=activos)}
                 if incluir_marcados else set())
-    fuera = sorted((a.ArticuloNombre for i, a in manuales.items() if i not in marcados), key=str.casefold)
-    return VistaPreviaLista(incluidos=len(set(necesidades) | marcados), por_menu=len(necesidades),
-                            marcados=len(marcados), manuales=fuera, hay_menus=hay_menus)
+    fuera = sorted((a.ArticuloNombre for i, a in manuales.items() if i not in marcados and es_de_la_lista(a)),
+                   key=str.casefold)
+    otra = sorted((a.ArticuloNombre for i, (a, _) in todas.items() if i not in necesidades | marcados), key=str.casefold)
+    return VistaPreviaLista(incluidos=len(necesidades | marcados), por_menu=len(necesidades),
+                            marcados=len(marcados), manuales=fuera, hay_menus=hay_menus, otra_frecuencia=otra)
 
 
 def _necesidades_compra(db: Session, familia_id: int, d: Optional[date], h: Optional[date],
@@ -3284,8 +3488,8 @@ def recalcular_lista_compra(db: Session, familia_id: int, lista_id: int, *, incl
             calc = necesidades.pop(art.ArticuloId, (art, _CERO))[1] if unidad == art.ArticuloUnidad else _CERO
             if manual > 0 and art.ArticuloManejaInventario and calc == 0 and \
                     Decimal(art.ArticuloStock or 0) > Decimal(art.ArticuloStockMinimo or 0):
-                texto = (f"{art.ArticuloNombre}: tienes {float(art.ArticuloStock):g} {art.ArticuloUnidad} "
-                         f"(mínimo {float(art.ArticuloStockMinimo or 0):g})")
+                texto = (f"{art.ArticuloNombre}: tienes {fmt_cantidad(art.ArticuloStock)} {art.ArticuloUnidad} "
+                         f"(mínimo {fmt_cantidad(art.ArticuloStockMinimo)})")
                 if quitar_manuales_cubiertos:
                     manual = _CERO
                 else:
@@ -3363,7 +3567,7 @@ def quitar_item_lista(db: Session, familia_id: int, detalle_id: int) -> ItemQuit
         .where(ListaCompraDetalle.ListaCompraDetalleId == detalle_id, ListaCompra.FamiliaId == familia_id)
     ).first()
     if det is None:
-        raise ServiceError("El ítem no existe.")
+        raise ServiceError("El artículo ya no está en la lista.")
     lista = _get_lista(db, det.ListaCompraId, familia_id)
     if lista.ListaEstado != "P":
         raise ServiceError("Solo se pueden modificar listas pendientes.")
@@ -3947,7 +4151,7 @@ def finalizar_lista_compra(
     if ajenos:
         raise ServiceError(f"Ítems que no pertenecen a la lista: {sorted(ajenos)}.")
     if not comprados:
-        raise ServiceError("Marca al menos un ítem como comprado.")
+        raise ServiceError("Marca al menos un artículo como comprado.")
     for sup_id in {i.supermercado_id for i in comprados.values() if i.supermercado_id is not None}:
         _get_supermercado(db, lista.FamiliaId, sup_id, solo_activo=True)
 
@@ -4136,7 +4340,16 @@ SUBCATEGORIA_DESPENSA = "Supermercado y Despensa"
 
 def _fmt_moneda(valor) -> str:
     # Espacio sin corte (\u00a0): el símbolo nunca queda al final de una línea separado del número.
-    return f"$\u00a0{Decimal(valor or 0):,.0f}".replace(",", ".")
+    # El signo va antes del símbolo (así st.metric reconoce un delta negativo); lo que redondea a cero no lo lleva.
+    d = round(Decimal(valor or 0), 0)
+    return f"{'-' if d < 0 else ''}$\u00a0{abs(d):,.0f}".replace(",", ".")
+
+
+def fmt_cantidad(valor) -> str:
+    """Cantidad con formato es-CO, hasta 4 decimales y sin ceros sobrantes: 3 · 1.500 · 0,25."""
+    d = round(Decimal(str(valor or 0)), 4)
+    texto = f"{abs(d):,.4f}".rstrip("0").rstrip(".")
+    return ("-" if d < 0 else "") + texto.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def fmt_monto(valor, moneda: Optional[Moneda] = None) -> str:
@@ -4144,8 +4357,9 @@ def fmt_monto(valor, moneda: Optional[Moneda] = None) -> str:
     if moneda is None or moneda.MonedaId == DEFAULT_MONEDA_ID:
         return _fmt_moneda(valor)
     simbolo = moneda.MonedaSimbolo or moneda.MonedaCodigo
-    texto = f"{Decimal(valor or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"{simbolo}\u00a0{texto}"
+    d = round(Decimal(valor or 0), 2)
+    texto = f"{abs(d):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{'-' if d < 0 else ''}{simbolo}\u00a0{texto}"
 
 
 def codigo_moneda(cuenta: Cuenta) -> str:
@@ -4217,7 +4431,7 @@ def obtener_cuenta(db: Session, familia_id: int, cuenta_id: int) -> Cuenta:
 def _columnas_uso(familia_id: int) -> list:
     """Columnas 1 / 0: si la familia tiene créditos, CDT, préstamos y recurrentes de los que muestran `listar_creditos`,
     `listar_cdts`, `listar_prestamos` y `listar_recurrentes` (los mismos filtros de estado: si cambian allá, cambiar
-    aquí). Con `case` y no el EXISTS solo, que SQL Server no admite como columna."""
+    aquí), y los pasos de la guía de Inicio (`_guia_inicio`). Con `case` y no el EXISTS solo, que SQL Server no admite como columna."""
     from models import CDT, Credito, Prestamo
 
     condiciones = {
@@ -4226,8 +4440,45 @@ def _columnas_uso(familia_id: int) -> list:
         "prestamos": (Prestamo.FamiliaId == familia_id, Prestamo.PrestamoEstado == "A"),
         "recurrentes": (MovimientoRecurrente.FamiliaId == familia_id,
                         MovimientoRecurrente.MovimientoRecurrenteEstado != "I"),
+        # Guía de Inicio. La cuenta con que nace la familia no cuenta mientras siga en cero.
+        "guia_oculta": (FamiliaGuiaOculta.FamiliaId == familia_id,),
+        "guia_cuentas": (Cuenta.FamiliaId == familia_id, Cuenta.CuentaEstado == "A",
+                         or_(Cuenta.CuentaSaldoActual != 0, Cuenta.CuentaTipo == "TCR",
+                             Cuenta.CuentaEsPrincipal.is_(False))),
+        "guia_movimientos": (Movimiento.FamiliaId == familia_id,),
+        "guia_presupuestos": (Presupuesto.FamiliaId == familia_id,),
+        "guia_articulos": (Articulo.FamiliaId == familia_id, Articulo.ArticuloEstado == "A"),
+        "guia_recetas": (Receta.FamiliaId == familia_id,),
+        "guia_menu": (MenuDia.FamiliaId == familia_id,),
+        "guia_compras": (ListaCompra.FamiliaId == familia_id,),
     }
     return [case((exists().where(*c), 1), else_=0).label(f"uso_{n}") for n, c in condiciones.items()]
+
+
+def _anotar_uso(db: Session, familia_id: int, fila) -> None:
+    _memoria(db)[("uso", familia_id)] = {n.removeprefix("uso_"): bool(v) for n, v in fila._mapping.items()
+                                         if n.startswith("uso_")}
+
+
+PASOS_GUIA = ("cuentas", "movimientos", "presupuestos", "articulos", "menu", "compras")
+
+
+def _guia_inicio(db: Session, familia_id: int) -> Optional[dict[str, bool]]:
+    """Primeros pasos de la familia y si ya los hizo (más «recetas», que decide a dónde lleva el del menú); None si
+    ya están todos o los ocultó. No consulta: lo trae `listar_cuentas(con_uso=True)`, salvo sin ninguna cuenta."""
+    if ("uso", familia_id) not in _memoria(db):
+        _anotar_uso(db, familia_id, db.execute(select(*_columnas_uso(familia_id))).one())
+    uso = _memoria(db)[("uso", familia_id)]
+    pasos = {p: uso[f"guia_{p}"] for p in (*PASOS_GUIA, "recetas")}
+    pasos["cuentas"] = pasos["cuentas"] or pasos["movimientos"]
+    return None if uso["guia_oculta"] or all(pasos[p] for p in PASOS_GUIA) else pasos
+
+
+def ocultar_guia(db: Session, familia_id: int, usuario_id: int) -> None:
+    """Quita los «Primeros pasos» de Inicio para toda la familia."""
+    with _transaccion(db):
+        if db.get(FamiliaGuiaOculta, familia_id) is None:
+            db.add(FamiliaGuiaOculta(FamiliaId=familia_id, UsuarioId=usuario_id))
 
 
 def _en_uso(db: Session, familia_id: int, nombre: str) -> bool:
@@ -4262,8 +4513,7 @@ def listar_cuentas(db: Session, familia_id: int, incluir_inactivas: bool = False
         filas = db.execute(q).all()
         cuentas = [f.Cuenta for f in filas]
         if filas:
-            _memoria(db)[("uso", familia_id)] = {
-                n: bool(getattr(filas[0], f"uso_{n}")) for n in ("creditos", "cdts", "prestamos", "recurrentes")}
+            _anotar_uso(db, familia_id, filas[0])
     else:
         cuentas = list(db.scalars(q))
     if incluir_inactivas and tipo is None:  # están todas: evita la consulta de `_ids_cuentas_ocultas`
@@ -4683,12 +4933,12 @@ def etiqueta_cuenta(cuenta: Cuenta) -> str:
         return f"{principal}{nombre_cuenta(cuenta)} ({tipo}{' ·' + cod if cod else ''} · privada)"
     if cuenta.CuentaTipo == "TCR":
         return (f"{principal}{cuenta.CuentaNombre} (Crédito · disponible "
-                f"{fmt_monto(cuenta.CuentaCupoDisponible, mon)}{cod})")
+                f"{fmt_monto(cuenta.CuentaCupoDisponible, mon)})")
     if cuenta.CuentaPadreId is not None:
         return (f"{principal}{nombre_cuenta(cuenta)} (Bolsillo · disponible "
-                f"{fmt_monto(cuenta.CuentaSaldoActual, mon)}{cod})")
+                f"{fmt_monto(cuenta.CuentaSaldoActual, mon)})")
     return (f"{principal}{cuenta.CuentaNombre} (Ahorro · disponible "
-            f"{fmt_monto(cuenta.CuentaSaldoActual, mon)}{cod})")
+            f"{fmt_monto(cuenta.CuentaSaldoActual, mon)})")
 
 
 def crear_cuenta(
@@ -5803,7 +6053,7 @@ def registrar_movimiento(
       (p. ej. `finalizar_lista_compra`).
     """
     tipo_id = _tipo_movimiento(tipo)
-    importe = _dec(monto, "Monto", estricto=True).quantize(_Q4)
+    importe = _importe(monto, "Monto")
     cuenta = _get_cuenta(db, familia_id, cuenta_id, solo_activa=True)
     categoria_id = _validar_clasificacion(db, familia_id, tipo_id, categoria_id, subcategoria_id)
     nuevo_cupo = _cupo_tras_movimiento(cuenta, tipo_id, importe)
@@ -6339,7 +6589,7 @@ def registrar_transferencia(
     """
     if int(cuenta_origen_id) == int(cuenta_destino_id):
         raise ServiceError("La cuenta de origen y la de destino deben ser distintas.")
-    importe = _dec(monto, "Monto", estricto=True).quantize(_Q4)
+    importe = _importe(monto, "Monto")
     if familia_id is None:
         origen_familia = db.scalar(select(Cuenta.FamiliaId).where(Cuenta.CuentaId == cuenta_origen_id))
         if origen_familia is None:
@@ -6353,7 +6603,7 @@ def registrar_transferencia(
             raise ServiceError(f"'{origen.CuentaNombre}' ({codigo_moneda(origen)}) y '{destino.CuentaNombre}' "
                                f"({codigo_moneda(destino)}) tienen monedas distintas: indica el monto que llega "
                                "a la cuenta destino.")
-        importe_destino = _dec(monto_destino, "Monto que llega a destino", estricto=True).quantize(_Q4)
+        importe_destino = _importe(monto_destino, "Monto que llega a destino")
         tasa = (importe_destino / importe).quantize(Decimal("0.000001"))
     else:
         importe_destino, tasa = importe, None
@@ -6756,7 +7006,7 @@ def registrar_compra_tarjeta(
     if cuenta.CuentaTipo != "TCR":
         raise ServiceError("Las compras con detalle solo se registran en tarjetas de crédito.")
     descripcion = _texto(descripcion, "Descripción", 250, obligatorio=True)
-    valor = _dec(valor_total, "Valor total", estricto=True).quantize(_Q4)
+    valor = _importe(valor_total, "Valor total")
     pendiente = valor if saldo in (None, "") else _dec(saldo, "Saldo").quantize(_Q4)
     if pendiente > valor:
         raise ServiceError("El saldo no puede superar el valor total de la compra.")
@@ -7678,7 +7928,7 @@ def monto_pago_tarjeta(estado: EstadoTarjeta, modo: str, monto=None) -> Decimal:
     if modo == "total":
         return estado.deuda if estado.total_adelantado else estado.pago_total
     if modo == "otro":
-        return _dec(monto, "Monto", estricto=True).quantize(_Q4)
+        return _importe(monto, "Monto")
     raise ServiceError("Modalidad de pago inválida: use mínimo, total u otro valor.")
 
 
@@ -9191,7 +9441,7 @@ def crear_cdt(
     cuenta = _cuenta_cdt(db, familia_id, cuenta_id)
     apertura = _fecha(fecha_apertura) if fecha_apertura else reloj.hoy()
     pagos = calcular_pagos_cdt(monto, tasa_ea, apertura, plazo_dias, periodicidad, retencion_pct)
-    capital = _dec(monto, "Monto invertido", estricto=True).quantize(_Q4)
+    capital = _importe(monto, "Monto invertido")
     if descontar_de_cuenta and capital > Decimal(cuenta.CuentaSaldoActual or 0):
         raise ServiceError(f"Saldo insuficiente en '{nombre_cuenta(cuenta)}': disponible "
                            f"{_fmt_saldo(cuenta, cuenta.CuentaSaldoActual)}.")
@@ -9529,7 +9779,7 @@ def _datos_recurrente(db: Session, familia_id: int, cuenta_id, tipo, monto, desc
         CategoriaId=categoria_id,
         SubCategoriaId=subcategoria_id,
         MovimientoRecurrenteDescripcion=_texto(descripcion, "Descripción", 250, obligatorio=True),
-        MovimientoRecurrenteMonto=_dec(monto, "Monto", estricto=True).quantize(_Q4),
+        MovimientoRecurrenteMonto=_importe(monto, "Monto"),
         MovimientoRecurrenteFrecuencia=frecuencia,
         MovimientoRecurrenteDia=_dia_recurrente(frecuencia, inicio, dia),
         MovimientoRecurrenteFechaInicio=inicio,
@@ -10073,7 +10323,7 @@ def crear_prestamo(
     tipo = _tipo_prestamo(tipo)
     recibido = tipo == PRESTAMO_RECIBIDO
     contraparte = _texto(contraparte, "Persona", 150, obligatorio=True)
-    capital = _dec(monto, "Monto prestado", estricto=True).quantize(_Q4)
+    capital = _importe(monto, "Monto prestado")
     saldo = capital if saldo_actual in (None, "") else _dec(saldo_actual, "Saldo pendiente").quantize(_Q4)
     if saldo > capital:
         raise ServiceError("El saldo pendiente no puede ser mayor que el monto prestado.")
@@ -10574,6 +10824,7 @@ class ResumenInicio:
     cuentas_otra_moneda: int = 0  # cuentas y tarjetas visibles que no son en pesos: no suman en ningún total
     cdts_otra_moneda: int = 0  # tampoco suman; siguen ahí aunque se haya cerrado su cuenta
     prestamos_otra_moneda: int = 0
+    guia: Optional[dict[str, bool]] = None  # primeros pasos hechos y pendientes (`_guia_inicio`); None = no mostrar
 
     @property
     def patrimonio_neto(self) -> Decimal:
@@ -10708,4 +10959,5 @@ def resumen_inicio(db: Session, familia_id: int, hoy: Optional[date] = None,
         cdts_otra_moneda=sum(1 for c in lista_cdts if c.CDTEstado == "A" and c.MonedaId != DEFAULT_MONEDA_ID),
         prestamos_otra_moneda=sum(1 for p in todos_prestamos
                                   if p.MonedaId != DEFAULT_MONEDA_ID and Decimal(p.PrestamoSaldo) > 0),
+        guia=_guia_inicio(db, familia_id),
     )

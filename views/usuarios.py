@@ -9,7 +9,7 @@ import reloj
 import services as svc
 import styles  # (Sistema de Diseño Paper Card; el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import boton_ventana, ejecutar, flash, mostrar_flash, navegar, plural, usuario_id
+from views.common import boton_ventana, ejecutar, flash, hace_cuanto, mostrar_flash, navegar, plural, usuario_id
 from views.hogar import AYUDA_ROLES
 
 FILTROS = {
@@ -99,6 +99,7 @@ def _nuevo_usuario(familias: list[svc.FamiliaVista]) -> None:
         c = st.columns(2)
         nombre = c[0].text_input("Nombre", max_chars=150, key=f"usr_nuevo_nombre_{n}")
         user = c[1].text_input("Usuario", max_chars=50, key=f"usr_nuevo_user_{n}", autocomplete="off",
+                               placeholder="ana.perez",
                                help="Con este nombre inicia sesión: sin espacios ni tildes.")
         email = st.text_input("Correo (opcional)", max_chars=150, key=f"usr_nuevo_email_{n}", autocomplete="off")
         clave = st.text_input("Contraseña temporal (opcional)", type="password", key=f"usr_nuevo_clave_{n}",
@@ -328,15 +329,17 @@ def render(db) -> None:
             detalle = f"{escape(u.user)}" + (f" · {escape(u.email)}" if u.email else "")
             invito = (f"<br><small>Invitado por {escape(u.invitado_por)} · {_fecha(u.creado)}</small>"
                       if u.invitado_por else "")
+            conexion = (f"<br><small>Última conexión: {hace_cuanto(u.ultima_conexion)}</small>"
+                        if u.ultima_conexion else "<br><small>Sin conexiones registradas</small>")
             c[0].markdown(f"**{escape(u.nombre)}**{' (tú)' if u.usuario_id == usuario_id() else ''}"
-                          f"<br><small>{detalle}</small><br><small>{familias}</small>{invito}<br>"
+                          f"<br><small>{detalle}</small><br><small>{familias}</small>{invito}{conexion}<br>"
                           + " ".join(_chips(u)), unsafe_allow_html=True)
             if u.usuario_id == usuario_id():
                 c[1].button("Mi Cuenta", key="usr_mi_cuenta", width="stretch", on_click=navegar,
                             args=("cuenta", "Mi Cuenta"), help="Tu contraseña y tu código se cambian en Mi Cuenta.")
             else:
                 with c[1]:
-                    boton_ventana(":material/tune: Opciones", ventana_opciones, u, key=f"usr_opc_{u.usuario_id}",
+                    boton_ventana(":material/tune: Opciones", ventana_opciones, u, key=f"usr_opc_{u.usuario_id}", en_solo_lectura=True,
                                   width="stretch", help=f"Opciones de {u.nombre}")
         st.caption(f"{plural(len(lista), 'usuario')} · Las contraseñas temporales se cambian al entrar. "
                    "Nadie, ni el administrador, puede ver las contraseñas guardadas.")

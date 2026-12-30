@@ -11,8 +11,8 @@ import reloj
 import services as svc
 import styles
 from database import SessionLocal, init_db, revisar_archivo_db
-from views import acceso, calendario, compras, despensa, finanzas, hogar, inicio, menu, presupuestos, recetario, usuarios
-from views.common import (aviso_sin_conexion, cambiar_familia, cerrar_sesion, familia_id, navegar, plural, seccion_segura,
+from views import acceso, calendario, compras, despensa, finanzas, hogar, inicio, menu, presupuestos, recetario, uso, usuarios
+from views.common import (anotar_uso, aviso_sin_conexion, cambiar_familia, cerrar_sesion, familia_id, fijar_lectura, navegar, plural, seccion_segura,
                           sesion_activa, usuario_id, zona_activa)
 from views.finanzas import cdt, creditos, prestamos, recurrentes
 from views.sesion import sesion_pagina
@@ -71,44 +71,57 @@ def _recurrentes_automaticos() -> None:
 # Las opciones son texto plano (es lo que guarda st.session_state["nav_<módulo>"]); el ícono solo se
 # añade al dibujarlas (ICONOS). Si se renombra una opción, actualizar IR en views/inicio.py y
 # OPCION_TARJETAS en views/finanzas.
-# "inicio" no es un grupo: se dibuja como una sola opción («Inicio») que abre el Dashboard.
+# En cada grupo va primero lo de uso diario. Los de DIRECTOS no son grupos: su única opción se dibuja sin título
+# («Inicio» abre el Dashboard).
 INICIO = "Dashboard"
+DIRECTOS = ("inicio", "calendario", "familia")
 MODULOS = {
     "inicio": ("Inicio", "home", {
         INICIO: inicio.render,
     }),
-    "recetas": ("Recetas", "restaurant", {
-        "Artículos y Despensa": despensa.render,
-        "Recetario": recetario.render,
-        "Planificador de Menú": menu.render,
+    "calendario": ("Calendario", "event_note", {
+        "Calendario": calendario.render,
+    }),
+    "recetas": ("Cocina y compras", "restaurant", {
         "Listas de Compras": compras.render,
+        "Planificador de Menú": menu.render,
+        "Recetario": recetario.render,
+        "Artículos y Despensa": despensa.render,
     }),
     "finanzas": ("Finanzas", "account_balance_wallet", {
-        "Mis Cuentas": finanzas.render_cuentas,
         "Transacciones": finanzas.render_transacciones,
+        "Mis Cuentas": finanzas.render_cuentas,
         finanzas.OPCION_TARJETAS: finanzas.render_tarjetas,
-        "Recurrentes": recurrentes.render,
         "Presupuestos": presupuestos.render,
+        "Recurrentes": recurrentes.render,
         "Categorías y Etiquetas": finanzas.render_categorias,
     }),
-    "deudas": ("Deudas y CDT", "trending_up", {
+    "deudas": ("Créditos y ahorro", "trending_up", {
         "Créditos": creditos.render,
         "Préstamos": prestamos.render,
         "CDT": cdt.render,
     }),
-    "hogar": ("Hogar", "cottage", {
+    "familia": ("Familia y Miembros", "family_restroom", {
         "Familia y Miembros": hogar.render_familia,
-        "Calendario": calendario.render,
     }),
 }
 # Grupo «Administrador»: solo lo ve el administrador de la app (se agrega más abajo, con la sesión validada).
 MODULO_ADMIN = ("Administrador", "admin_panel_settings", {
     "Usuarios": usuarios.render,
+    "Uso de la App": lambda db: uso.render(db, _opciones_medidas()),
 })
 # No está en los grupos: se abre desde el perfil, al pie del menú (foto y nombre).
 CUENTA = "Mi Cuenta"
+
+
+def _opciones_medidas() -> list[str]:
+    """Las opciones que compara «Uso de la App»: todas menos las del administrador."""
+    return [o for mod, (_, _, ops) in MODULOS.items() if mod != "admin" for o in ops] + [CUENTA]
+
+
 # Íconos de línea (Material Symbols Rounded, incluidos en Streamlit): uno distinto por opción.
 ICONOS = {
+    INICIO: "home",
     "Artículos y Despensa": "kitchen",
     "Recetario": "menu_book",
     "Planificador de Menú": "calendar_month",
@@ -125,12 +138,13 @@ ICONOS = {
     "Familia y Miembros": "family_restroom",
     "Calendario": "event_note",
     "Usuarios": "manage_accounts",
+    "Uso de la App": "monitoring",
 }
 
 
 def _etiqueta_menu(opcion: str) -> str:
     # La negrita separa el nombre del ícono: con el menú contraído, styles.py lo muestra como tooltip.
-    return f":material/{ICONOS[opcion]}: **{opcion}**"
+    return f":material/{ICONOS[opcion]}: **{'Inicio' if opcion == INICIO else opcion}**"
 
 
 def _elegir_vista(modulo: str) -> None:
@@ -179,18 +193,17 @@ with SessionLocal() as db, sesion_pagina(db):  # las ventanas que se abren en es
         with st.container(key="sb_marca"):
             styles.render_sidebar_brand(sidebar=False)
             st.button("Ir al inicio", key="sb_logo", type="tertiary", on_click=navegar, args=("inicio", INICIO))
-        # «Inicio» es una opción directa que abre el Dashboard. Los demás módulos son grupos plegables; empiezan cerrados.
+        # Los módulos que no están en DIRECTOS son grupos plegables; empiezan cerrados.
         # sb_menu es la única parte del panel con scroll: queda entre la marca y el pie, que nunca la tapan.
         # Contraído (botón del borde), styles.py lo deja en una tira de íconos, con los mismos grupos plegables.
         with st.container(key="sb_menu"):
             for _mod, (_titulo, _icono, _ops) in MODULOS.items():
-                _es_inicio = _mod == "inicio"
-                with st.container(key="sb_inicio" if _es_inicio else f"sb_grupo_{_mod}"):
-                    if not _es_inicio:
+                _directo = _mod in DIRECTOS
+                with st.container(key=f"sb_directo_{_mod}" if _directo else f"sb_grupo_{_mod}"):
+                    if not _directo:
                         styles.render_sidebar_group(_titulo, _icono)
                     st.radio(_titulo, list(_ops), key=f"nav_{_mod}", on_change=_elegir_vista, args=(_mod,),
-                             format_func=(lambda _: ":material/home: **Inicio**") if _es_inicio else _etiqueta_menu,
-                             label_visibility="collapsed")
+                             format_func=_etiqueta_menu, label_visibility="collapsed")
         iniciales = "".join(p[0] for p in perfil.usuario_nombre.split()[:2]).upper() or "?"
         with st.container(key="sb_pie"):  # fijo abajo: no se sale de la ventana al abrir grupos
             with st.container(key="sb_perfil"):  # todo el bloque abre Mi Cuenta (el botón lo cubre, invisible)
@@ -208,8 +221,9 @@ with SessionLocal() as db, sesion_pagina(db):  # las ventanas que se abren en es
 
     vista = next((st.session_state[f"nav_{m}"] for m in ("cuenta", *MODULOS) if st.session_state.get(f"nav_{m}") in VISTAS),
                  next(iter(VISTAS)))
+    fijar_lectura(familia.rol == svc.ROL_LECTURA)  # las vistas ocultan con ella los botones que guardan
     if familia.rol == svc.ROL_LECTURA:
-        st.info("Tienes acceso de solo lectura en esta familia: puedes consultar todo, pero no guardar cambios.",
+        st.info("Tienes acceso de solo lectura en esta familia: puedes consultar, pero no guardar cambios.",
                 icon=":material/visibility:")
     with seccion_segura("esta página", db):
         VISTAS[vista](db)
@@ -220,5 +234,6 @@ with SessionLocal() as db, sesion_pagina(db):  # las ventanas que se abren en es
         st.session_state["_cambios_vista"] = st.session_state.get("_cambios_vista", 0) + 1
         styles.cerrar_sidebar_movil(st.session_state["_cambios_vista"])
     st.session_state["_vista_anterior"] = vista
+    anotar_uso(vista)
 
 _apartar_memoria(id(svc))  # al final: con la primera página ya dibujada, todo está cargado

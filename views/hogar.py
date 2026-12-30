@@ -18,14 +18,18 @@ from views.common import (MESES, boton_ventana, cambiar_familia, campos_codigo, 
                           guardar_seguridad, mostrar_flash, selector_pais, usuario_id)
 from views.sesion import sesion_ventana
 
-AYUDA_ROLES = ("Administrador: registra y gestiona a los miembros. Miembro: registra y edita todo. "
-               "Solo lectura: consulta, sin guardar cambios.")
+DESCRIPCION_ROL = {svc.ROL_ADMIN: "registra, edita y gestiona a los miembros.",
+                   svc.ROL_MIEMBRO: "registra y edita cuentas, compras, menú y presupuestos.",
+                   svc.ROL_LECTURA: "consulta, sin guardar cambios."}
+AYUDA_ROLES = " ".join(f"{nombre}: {DESCRIPCION_ROL[r]}" for r, nombre in svc.ROLES_FAMILIA.items())
 CHIP_ROL = {svc.ROL_ADMIN: "ht-chip-gold", svc.ROL_MIEMBRO: "ht-chip-info", svc.ROL_LECTURA: ""}
 
 
 def _selector_rol(key: str, actual: str = svc.ROL_MIEMBRO, roles=tuple(svc.ROLES_FAMILIA)) -> str:
-    return st.selectbox("Rol", roles, index=roles.index(actual), format_func=svc.ROLES_FAMILIA.get, key=key,
-                        help=AYUDA_ROLES)
+    rol = st.selectbox("Rol", roles, index=roles.index(actual), format_func=svc.ROLES_FAMILIA.get, key=key)
+    # Todos a la vista: dentro de un formulario, elegir otro no vuelve a dibujar el texto.
+    st.caption("  \n".join(f"**{svc.ROLES_FAMILIA[r]}:** {DESCRIPCION_ROL[r]}" for r in roles))
+    return rol
 
 
 def _chip(texto: str, clase: str = "") -> str:
@@ -84,7 +88,7 @@ def _miembros(db, familia: svc.FamiliaVista) -> None:
             if not m.es_propietario and (soy_admin or yo):
                 with c[1]:
                     boton_ventana(":material/tune: Opciones", ventana_miembro, m.usuario_id, m.nombre,
-                                  key=f"hog_opc_{m.usuario_id}", width="stretch", help=f"Opciones de {m.nombre}")
+                                  key=f"hog_opc_{m.usuario_id}", width="stretch", en_solo_lectura=True, help=f"Opciones de {m.nombre}")
         if familia.es_personal:
             st.caption("Esta familia es personal: solo tú puedes verla.")
         elif not familia.es_propietario:
@@ -145,6 +149,7 @@ def _invitar(db, familia: svc.FamiliaVista) -> None:
                 del st.session_state["hog_invitacion"]
                 st.rerun(scope="fragment")
     else:
+        st.caption("Lo más fácil: la persona abre un enlace o un código QR y crea su propio usuario.")
         with st.form("form_invitar", border=False):
             para = st.text_input("Para quién es (opcional)", max_chars=150, key="hog_inv_para", autocomplete="off",
                                  help="Solo para que la reconozcas en la lista de pendientes.")
@@ -165,7 +170,7 @@ def _invitar(db, familia: svc.FamiliaVista) -> None:
         vence = reloj.de_servidor(i.vence)
         with st.container(key=f"hog_row_inv_{i.invitacion_id}"):
             c = st.columns([3, 1.6], vertical_alignment="center")
-        c[0].markdown(f"{escape(i.para or 'Sin nombre')}<br><small>{svc.ROLES_FAMILIA[i.rol]} · vence el "
+        c[0].markdown(f"{escape(i.para or 'Invitación sin nombre')}<br><small>{svc.ROLES_FAMILIA[i.rol]} · vence el "
                       f"{vence.day} de {MESES[vence.month - 1].lower()}</small>", unsafe_allow_html=True)
         if c[1].button(":material/close: Anular", key=f"hog_inv_anular_{i.invitacion_id}", width="stretch"):
             st.session_state.pop("hog_invitacion", None)  # podría ser la que está en pantalla
@@ -174,15 +179,17 @@ def _invitar(db, familia: svc.FamiliaVista) -> None:
 
 
 def _agregar_persona(db, familia: svc.FamiliaVista) -> None:
-    invitar, nueva, existente = st.tabs(["Invitar", "Usuario nuevo", "Ya tiene usuario"])
+    invitar, nueva, existente = st.tabs(["Invitar", "Crear usuario", "Ya tiene usuario"])
     with invitar:
         _invitar(db, familia)
     # Sin clear_on_submit: si hay un error se conserva lo escrito. Al guardar, el nonce vacía el formulario.
     n = st.session_state.get("hog_nonce", 0)
+    nueva.caption("Tú creas el usuario y una contraseña inicial, y se los entregas a la persona.")
     with nueva, st.form(f"form_usuario_{n}", border=False):
         nombre = st.text_input("Nombre", max_chars=150, key=f"hog_nombre_{n}")
         user = st.text_input("Usuario", max_chars=50, key=f"hog_user_{n}", autocomplete="off",
-                             help="Con este nombre inicia sesión: sin espacios ni tildes.")
+                             placeholder="ana.perez, sin espacios ni tildes",
+                             help="Con este nombre inicia sesión.")
         email = st.text_input("Correo (opcional)", max_chars=150, key=f"hog_email_{n}", autocomplete="off")
         clave = st.text_input("Contraseña inicial", type="password", key=f"hog_clave_{n}",
                               autocomplete="new-password",
@@ -193,6 +200,7 @@ def _agregar_persona(db, familia: svc.FamiliaVista) -> None:
             if not ejecutar(svc.crear_usuario, usuario_id(), familia.familia_id, nombre, user, clave, rol, email,
                             ok=f"{nombre.strip()} ya puede entrar con el usuario '{user.strip().lower()}'."):
                 st.session_state["hog_nonce"] = n
+    existente.caption("Para alguien que ya entra a HomeThinks con su propio usuario.")
     with existente, st.form("form_miembro", border=False):
         user = st.text_input("Usuario", max_chars=50, key="hog_user_existente", autocomplete="off")
         rol = _selector_rol("hog_rol_existente")
@@ -422,14 +430,16 @@ def render_cuenta(db) -> None:
         st.markdown("#### :material/devices: Sesiones")
         st.caption("Si dejaste la sesión abierta en otro equipo o perdiste un teléfono, ciérrala en todos. "
                    "También se cierra aquí: vuelves a iniciar sesión con tu contraseña.")
-        boton_ventana(":material/logout: Cerrar sesión en todos los equipos", ventana_sesiones, key="mic_btn_sesiones")
+        boton_ventana(":material/logout: Cerrar sesión en todos los equipos", ventana_sesiones, key="mic_btn_sesiones",
+                      en_solo_lectura=True)
     with der:
         with st.container(border=True):
             st.markdown("#### :material/key: Contraseña")
             st.caption(f"Debes cambiarla antes del {estado.clave_vence:%d/%m/%Y}.")
-            boton_ventana(":material/key: Cambiar contraseña", ventana_clave, key="mic_btn_clave")
+            boton_ventana(":material/key: Cambiar contraseña", ventana_clave, key="mic_btn_clave", en_solo_lectura=True)
         with st.container(border=True):
             st.markdown("#### :material/lock_reset: Código de recuperación")
             st.caption("Con él creas una contraseña nueva si olvidas la tuya. Sirve una sola vez. "
                        f"Debes cambiarlo antes del {estado.codigo_vence:%d/%m/%Y}.")
-            boton_ventana(":material/lock_reset: Cambiar código", ventana_codigo, key="mic_btn_codigo")
+            boton_ventana(":material/lock_reset: Cambiar código", ventana_codigo, key="mic_btn_codigo",
+                          en_solo_lectura=True)

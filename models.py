@@ -16,6 +16,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     SmallInteger,
@@ -76,6 +77,24 @@ class Usuario(Base):
     notificaciones: Mapped[List["Notificacion"]] = relationship(back_populates="usuario")
 
 
+class UsoVisita(Base):
+    """Una opción del menú abierta por una persona, para «Uso de la App» (solo el administrador de la app). Guarda qué
+    opción y cuándo, nunca lo que se ve en ella. Las conexiones no se guardan: salen de juntar las visitas seguidas
+    (services.analizar_uso). Fechas con la hora del servidor, sin fracciones de segundo."""
+    __tablename__ = "UsoVisita"
+    __table_args__ = (Index("IX_UsoVisita_Usuario", "UsuarioId", "VisitaInicio"),
+                      Index("IX_UsoVisita_Inicio", "VisitaInicio"))
+
+    UsoVisitaId: Mapped[int] = _pk()
+    UsuarioId: Mapped[int] = mapped_column(ForeignKey("Usuario.UsuarioId"), nullable=False)
+    VisitaOpcion: Mapped[str] = mapped_column(String(50), nullable=False)  # texto de la opción en el menú de app.py
+    VisitaInicio: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    VisitaUltima: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # última actividad en esa opción
+    # La app la mostró sola al entrar (o al volver tras un rato): cuenta como conexión, no como opción elegida.
+    VisitaEntrada: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    VisitaMovil: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
 class Familia(Base):
     __tablename__ = "Familia"
 
@@ -108,6 +127,14 @@ class FamiliaUbicacion(Base):
     FamiliaId: Mapped[int] = mapped_column(ForeignKey("Familia.FamiliaId"), primary_key=True, autoincrement=False)
     PaisCodigo: Mapped[str] = mapped_column(String(2), nullable=False)  # ISO 3166
     ZonaHoraria: Mapped[str] = mapped_column(String(50), nullable=False)  # IANA, p. ej. America/Bogota
+
+
+class FamiliaGuiaOculta(Base):
+    """La familia ocultó los «Primeros pasos» de Inicio. Sin fila: se muestran mientras falte alguno."""
+    __tablename__ = "FamiliaGuiaOculta"
+
+    FamiliaId: Mapped[int] = mapped_column(ForeignKey("Familia.FamiliaId"), primary_key=True, autoincrement=False)
+    UsuarioId: Mapped[int] = mapped_column(ForeignKey("Usuario.UsuarioId"), nullable=False)  # quién la ocultó
 
 
 class FamiliaMiembro(Base):

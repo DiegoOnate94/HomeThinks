@@ -318,7 +318,8 @@ def _renovar_clave(usuario_id: int, actual: str) -> None:
 
 
 def _renovar_codigo(usuario_id: int, actual: str) -> None:
-    pie = ("Contraseña guardada · Ahora crea tu código" if st.session_state.get("acc_clave_guardada") else
+    pie = ("Paso 3 de 3 · Por si olvidas tu contraseña" if st.session_state.get("acc_registrado") else
+           "Contraseña guardada · Ahora crea tu código" if st.session_state.get("acc_clave_guardada") else
            "Guárdalo en un lugar seguro, por si olvidas tu clave")
     with _tarjeta(sub="Nuevo código", pie=pie) as avisos:
         with st.form("form_renovar_codigo", border=False):
@@ -349,7 +350,7 @@ def _terminar_renovacion(usuario_id: int) -> None:
     with SessionLocal() as db:
         pendiente = svc.estado_seguridad(svc.obtener_usuario_activo(db, usuario_id)).pendiente
     if not pendiente:
-        for clave in ("acc_actual", "acc_clave_guardada"):
+        for clave in ("acc_actual", "acc_clave_guardada", "acc_registrado"):
             st.session_state.pop(clave, None)
         flash("Tu cuenta está protegida.")
     st.rerun()
@@ -357,7 +358,7 @@ def _terminar_renovacion(usuario_id: int) -> None:
 
 def _primer_uso() -> None:
     with _tarjeta("Bienvenido", "Crea el acceso del administrador para empezar",
-                  "Tus datos actuales se conservan: este usuario es el dueño de todo lo que ya registraste."):
+                  "Con este usuario administras el hogar y a quienes invites"):
         with st.form("form_primer_uso", border=False):
             nombre = st.text_input("Tu nombre", max_chars=150, autocomplete="name")
             user = st.text_input("Usuario", value="admin", max_chars=50, autocomplete="username",
@@ -413,6 +414,7 @@ def _registro_datos() -> None:
         with st.form("form_registro", border=False):
             nombre = st.text_input("Tu nombre", max_chars=150, autocomplete="name")
             user = st.text_input("Usuario", max_chars=50, autocomplete="username",
+                                 placeholder="ana.perez, sin espacios ni tildes",
                                  help="Con este nombre inicias sesión: sin espacios ni tildes.")
             enviado = st.form_submit_button("Continuar", type="primary", width="stretch")
         _boton_salir("Volver")
@@ -443,6 +445,7 @@ def _registro_clave(inv: svc.InvitacionVista, nombre: str, user: str) -> None:
     abrir_sesion(usuario.UsuarioId, inv.familia_id)
     # Le falta el código de recuperación: _renovar() sigue directo en ese paso, sin volver a pedir la contraseña.
     st.session_state["acc_actual"], st.session_state["acc_clave_guardada"] = clave, True
+    st.session_state["acc_registrado"] = True  # el código es el último de los tres pasos del registro
     flash(f"Ya eres parte de {inv.familia}.")
     st.rerun()
 

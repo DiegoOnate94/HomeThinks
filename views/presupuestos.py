@@ -6,7 +6,7 @@ import streamlit as st
 import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
-from views.common import (MESES, ajuste_inicio_mes, boton_ventana, ejecutar, familia_id, icono_html, mes_corrido, mostrar_flash,
+from views.common import (MESES, ajuste_inicio_mes, boton_ventana, ejecutar, en_lectura, familia_id, icono_html, mes_corrido, mostrar_flash,
                           moneda, num, porcentaje, rango_periodo)
 from views.sesion import sesion_ventana
 
@@ -86,11 +86,11 @@ def resumen(ejecucion) -> None:
     with st.container(border=True):
         c = st.columns(3)
         c[0].metric("Presupuestado", moneda(total))
-        c[1].metric("Ejecutado", moneda(gastado))
+        c[1].metric("Gastado", moneda(gastado))
         c[2].metric("Disponible", moneda(total - gastado))
         if total > 0:
             pct = gastado / total * 100
-            st.progress(min(pct / 100, 1.0), text=f"{porcentaje(pct)} del presupuesto total consumido")
+            st.progress(min(pct / 100, 1.0), text=f"{porcentaje(pct)} del presupuesto total gastado")
 
 
 def fila_ejecucion(e, anio: int, mes: int, pasillos: list[str] = ()) -> None:
@@ -133,7 +133,7 @@ def _contenido_editar(presupuesto_id: int, anio: int, mes: int) -> None:
             st.info("Este tope ya no existe. Cierra la ventana para actualizar la página.")
             return
         st.markdown(f"**{escape(e.subcategoria_nombre)}** <small>· {escape(e.categoria_nombre)} · "
-                    f"{MESES[mes - 1]} {anio}</small>  \n<small>Ejecutado {moneda(e.ejecutado)} · "
+                    f"{MESES[mes - 1]} {anio}</small>  \n<small>Gastado {moneda(e.ejecutado)} · "
                     f"{porcentaje(float(e.porcentaje))}</small>", unsafe_allow_html=True)
         with st.form(f"form_pre_edit_{e.presupuesto_id}", border=False):
             nuevo = st.number_input("Monto presupuestado", min_value=0.0, value=num(e.presupuesto), step=10000.0,
@@ -174,7 +174,9 @@ def encabezado(anio: int, mes: int) -> None:
     with st.container(key="pre_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
-        styles.render_page_header("Presupuestos", "Tope mensual por subcategoría de gasto y su ejecución")
+        styles.render_page_header("Presupuestos", "Tope mensual de cada subcategoría y cuánto llevas gastado")
+    if en_lectura():
+        return
     origen = MESES[(mes - 2) % 12]
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         definir = st.button(":material/add: Definir presupuesto", type="primary", key="pre_btn_definir",
@@ -197,8 +199,9 @@ def gasto_fuera(fuera: list) -> None:
         st.markdown(f"<span class='ht-chip ht-chip-warn'>{moneda(total)} fuera del presupuesto</span>",
                     unsafe_allow_html=True)
         st.caption("Estos gastos del mes no tienen subcategoría o su subcategoría no tiene tope, así que no suman "
-                   "al Ejecutado. Asígnales subcategoría en Transacciones o define su tope en "
-                   "'Definir presupuesto'.")
+                   "a lo gastado del presupuesto."
+                   + ("" if en_lectura() else " Asígnales subcategoría en Transacciones o define su tope en "
+                                              "'Definir presupuesto'."))
         for g in fuera:
             st.markdown(f"**{escape(g.nombre)}** <small>· {g.cantidad} gasto{'s' if g.cantidad != 1 else ''}"
                         f"</small> — {moneda(g.total)}", unsafe_allow_html=True)
@@ -247,13 +250,13 @@ def resumen_etiquetas(ejecucion) -> None:
     """Totales presupuestado / ejecutado por etiqueta (Vivienda, Ocio, Deudas…)."""
     grupos: dict[str, list] = {}
     for e in ejecucion:
-        grupos.setdefault(e.etiqueta_nombre or "Sin etiqueta", []).append(e)
+        grupos.setdefault(e.etiqueta_nombre or "Sin rubro", []).append(e)
     with st.container(border=True):
-        st.markdown("#### :material/sell: Por etiqueta")
+        st.markdown("#### :material/sell: Por rubro")
         st.dataframe([{
-            "Etiqueta": nombre,
+            "Rubro": nombre,
             "Presupuestado": moneda(sum(num(x.presupuesto) for x in filas)),
-            "Ejecutado": moneda(sum(num(x.ejecutado) for x in filas)),
+            "Gastado": moneda(sum(num(x.ejecutado) for x in filas)),
             "Disponible": moneda(sum(num(x.restante) for x in filas)),
         } for nombre, filas in grupos.items()], hide_index=True, width="stretch")
 
@@ -283,7 +286,7 @@ def render(db) -> None:
             resumen(ejecucion)
             gasto_fuera(fuera)
             with st.container(border=True):
-                st.markdown("#### :material/trending_up: Ejecución por rubro")
+                st.markdown("#### :material/trending_up: Gasto por subcategoría")
                 st.caption(f":green[:material/check_circle:] bajo {UMBRAL_ALERTA} % · :orange[:material/warning:] desde {UMBRAL_ALERTA} % · :red[:material/error:] más de 100 %. "
                            "Solo cuentan gastos activos en pesos; las transferencias y los gastos en otra moneda "
                            "no suman.")
@@ -292,12 +295,12 @@ def render(db) -> None:
                 for e in ejecucion:  # ya viene ordenada por etiqueta
                     if e.etiqueta_nombre != etiqueta_actual:
                         etiqueta_actual = e.etiqueta_nombre
-                        st.markdown(f"**:material/sell: {escape(etiqueta_actual or 'Sin etiqueta').upper()}**")
+                        st.markdown(f"**:material/sell: {escape(etiqueta_actual or 'Sin rubro').upper()}**")
                     fila_ejecucion(e, anio, mes, pasillos.get(e.subcategoria_id, []))
         else:
             with st.container(border=True):
-                st.info(f"No hay presupuesto definido para {MESES[mes - 1]} {anio}. Usa «Definir presupuesto» o "
-                        "«Copiar mes anterior», arriba.")
+                st.info(f"No hay presupuesto definido para {MESES[mes - 1]} {anio}."
+                        + ("" if en_lectura() else " Usa «Definir presupuesto» o «Copiar mes anterior», arriba."))
             gasto_fuera(fuera)
     with der:
         if ejecucion:

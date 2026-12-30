@@ -583,7 +583,10 @@ button:disabled {
     opacity: 0.85;
   }
 }
-.st-key-sb_inicio {
+[class*="st-key-sb_directo_"] {
+  margin-top: 0.35rem;
+}
+.st-key-sb_directo_inicio {
   margin-top: 0.75rem;
 }
 .ht-brand {
@@ -686,11 +689,11 @@ button:disabled {
 [class*="st-key-sb_grupo_"] [data-testid="stRadio"] {
   padding: 2px 0 0.25rem 0.75rem;
 }
-/* «Inicio» se ve como los títulos de los grupos */
-[data-testid="stSidebar"] .st-key-sb_inicio [data-testid="stRadioOption"] {
+/* Las opciones sin grupo (Inicio, Calendario, Familia y Miembros) se ven como los títulos de los grupos */
+[data-testid="stSidebar"] [class*="st-key-sb_directo_"] [data-testid="stRadioOption"] {
   min-height: 2.5rem;
 }
-[data-testid="stSidebar"] .st-key-sb_inicio [data-testid="stRadioOption"]:not(:has(input:checked)) p :is(strong, span[role="img"]) {
+[data-testid="stSidebar"] [class*="st-key-sb_directo_"] [data-testid="stRadioOption"]:not(:has(input:checked)) p :is(strong, span[role="img"]) {
   color: var(--muted-gold) !important;
   font-weight: 600;
 }
@@ -1075,6 +1078,10 @@ button:disabled {
     padding-top: 0.35rem;
     border-top: 1px solid var(--sidebar-hover);
   }
+  [data-collapsed="true"] [class*="st-key-sb_directo_"]:not(.st-key-sb_directo_inicio) {
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--sidebar-hover);
+  }
   [data-collapsed="true"] .ht-nav-group summary {
     min-height: 2.25rem;
     padding: 0 12px;
@@ -1212,6 +1219,23 @@ button:disabled {
   color: var(--subtitle-color);
   font-size: 0.9rem;
   margin-top: 0.35rem;
+}
+
+/* Primeros pasos (Inicio): cada paso en una línea, con su botón a la derecha también en el teléfono. */
+.st-key-ini_guia_titulo, [class*="st-key-ini_guia_paso_"] {
+  flex-wrap: nowrap;
+}
+[class*="st-key-ini_guia_paso_"] {
+  border-top: 1px solid #E2E8F0;
+  padding-top: 0.6rem;
+}
+.st-key-ini_guia_titulo > :first-child,
+[class*="st-key-ini_guia_paso_"] > :first-child { flex: 1 1 0; min-width: 0; }
+.st-key-ini_guia_titulo > :last-child,
+[class*="st-key-ini_guia_paso_"] > :last-child:not(:first-child) { flex: 0 0 auto; }
+.st-key-ini_guia_titulo small, [class*="st-key-ini_guia_paso_"] small { color: #64748B; }
+@media (max-width: 640px) {
+  [class*="st-key-ini_guia_paso_"] small { display: none; }
 }
 
 /* ---------- Dashboard (Inicio) ---------- */
@@ -4946,6 +4970,18 @@ _MILES_SCRIPT = """<script>(() => {
     }
   }, true);
   document.addEventListener('focusout', (e) => { if (e.target.matches?.(CAMPO)) terminar(e.target); }, true);
+  // Al entrar a un campo se selecciona todo, como con Tab: si no, un clic en «0,00» deja el cursor al final y escribir
+  // 20 daría 0,0020. Solo el primer clic: el siguiente ubica el cursor para corregir una cifra.
+  let recien = null;
+  document.addEventListener('focusin', (e) => {
+    recien = e.target.matches?.(CAMPO) ? e.target : null;
+    if (recien) recien.select();
+  }, true);
+  document.addEventListener('click', (e) => {
+    if (recien && e.target === recien) recien.select();
+    recien = null;
+  }, true);
+  document.addEventListener('beforeinput', () => { recien = null; }, true);
   // Sin soltar el campo: si perdiera el foco, el teclado del teléfono se cerraría.
   boton.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
   boton.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });

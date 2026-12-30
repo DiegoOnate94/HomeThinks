@@ -10,7 +10,7 @@ import reloj
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (MESES, boton_ventana, ejecutar, familia_id, flash, mes_corrido, moneda, mostrar_flash, navegar, num, pedir_recarga, plural, porcentaje,
+from views.common import (MESES, boton_ventana, ejecutar, en_lectura, familia_id, flash, mes_corrido, moneda, mostrar_flash, navegar, num, pedir_recarga, plural, porcentaje,
                           firma_filas, rango_periodo, recargar_si_pedido, restaurar_seleccion, selector_id, usuario_id)
 from views.sesion import sesion_ventana
 
@@ -30,9 +30,8 @@ def es_moneda_base(cuenta) -> bool:
 
 
 def monto_cuenta(valor, cuenta) -> str:
-    """'$ 1.000.000' para COP; 'US$ 250,00 USD' para otras monedas."""
-    texto = svc.fmt_monto(valor, cuenta.moneda)
-    return texto if es_moneda_base(cuenta) else f"{texto}\u00a0{svc.codigo_moneda(cuenta)}"
+    """'$ 1.000.000' para COP; 'US$ 250,00' o '€ 250,00' para otras monedas (el símbolo ya las distingue)."""
+    return svc.fmt_monto(valor, cuenta.moneda)
 
 
 def moneda_de(cuenta):
@@ -329,6 +328,8 @@ def tarjeta_cuenta(db, c, cuentas_raiz: list, compras_tcr: dict, titulares: dict
             if num(c.CuentaSaldoActual) < 0:
                 st.caption(":material/warning: Saldo negativo: registra un ingreso o ajusta el saldo inicial.")
             resumen_cdts_cuenta(c, list(cdts))
+        if en_lectura():
+            return
         # Con key: si la tarjeta es angosta, los dos botones se apilan en vez de cortarse (ver styles.py).
         with st.container(key=f"{'ht_frag_opc' if es_tcr else 'cta_acc'}_{c.CuentaId}"):
             acciones_cuenta(c.CuentaId, c.CuentaNombre, es_tcr)
@@ -390,10 +391,10 @@ def opciones_cuenta(db, c, cuentas: list, titulares: dict, compartida: list, mon
         form_editar_tarjeta(c)
     else:
         form_nuevo_bolsillo(c)
-        if not any(x.CuentaPadreId == c.CuentaId for x in cuentas):
-            form_mover_a_bolsillo(c, [x for x in cuentas if x.CuentaPadreId is None])
-    form_titular_cuenta(c, titulares)
     form_compartir_cuenta(db, c, compartida)
+    form_titular_cuenta(c, titulares)
+    if not es_tcr and not any(x.CuentaPadreId == c.CuentaId for x in cuentas):
+        form_mover_a_bolsillo(c, [x for x in cuentas if x.CuentaPadreId is None])
     if not compartida:
         form_moneda_cuenta(c, list(monedas))
     st.divider()
@@ -424,6 +425,9 @@ def lista_bolsillos(padre, bolsillos) -> None:
 @st.fragment
 def fila_bolsillo(bolsillo_id: int, nombre: str, parte: float, texto: str) -> None:
     """Un bolsillo: barra con su saldo (`parte` del total de la cuenta) y "Opciones", que abre su ventana."""
+    if en_lectura():
+        st.progress(parte, text=texto)
+        return
     c = st.columns([3.4, 1.6], vertical_alignment="center")
     c[0].progress(parte, text=texto)
     if c[1].button(":material/tune: Opciones", key=f"fin_opc_bol_{bolsillo_id}", width="stretch",
@@ -555,7 +559,7 @@ def form_nueva_cuenta(monedas: list, titulares: dict) -> None:
     saldo = cupo = disponible = corte = pago = manejo = None
     if tipo == "AHO":
         c = filas[1]
-        saldo = c[0].number_input("Saldo inicial", min_value=0.0, step=10000.0, format="%.2f",
+        saldo = c[0].number_input("Saldo inicial", min_value=0.0, step=10000.0, format=formato,
                                   key=f"fin_cta_saldo_{n}")
         col_titular = c[1]
     else:
@@ -675,9 +679,10 @@ def seccion_cuentas(db, todas: list, cdts: list) -> None:
             with st.container(key=f"cta_resumen_{mon_id}"):
                 c = st.columns(3)
             c[0].metric("Saldo en débito / ahorros", fm(sum(num(x.CuentaSaldoActual) for x in ahorro_g)))
-            c[1].metric("Cupo disponible en tarjetas", fm(sum(num(x.CuentaCupoDisponible) for x in tcr_g)))
-            c[2].metric("Deuda en tarjetas",
-                        fm(sum(num(x.CuentaCupoTotal) - num(x.CuentaCupoDisponible) for x in tcr_g)))
+            if tcr_g:  # sin tarjetas en esa moneda, serían dos ceros sin sentido
+                c[1].metric("Cupo disponible en tarjetas", fm(sum(num(x.CuentaCupoDisponible) for x in tcr_g)))
+                c[2].metric("Deuda en tarjetas",
+                            fm(sum(num(x.CuentaCupoTotal) - num(x.CuentaCupoDisponible) for x in tcr_g)))
         ocultas = [x for x in todas if x.CuentaPadreId is None and not svc.saldo_visible(x)]
         aviso_ocultas(len(ocultas), sum(1 for x in ocultas if x.CuentaTipo == "TCR"))
     raiz = [c for c in cuentas if c.CuentaPadreId is None]  # los bolsillos se muestran dentro de su cuenta
@@ -710,7 +715,7 @@ def seccion_cuentas(db, todas: list, cdts: list) -> None:
                                estados.get(cuenta.CuentaId), cdts_por_cuenta.get(cuenta.CuentaId, []),
                                compartidas[cuenta.CuentaId], bolsillos.get(cuenta.CuentaId, []))
     else:
-        st.info("Aún no tienes cuentas. Crea la primera con «Nueva cuenta», arriba.")
+        st.info("Aún no hay cuentas." if en_lectura() else "Aún no tienes cuentas. Crea la primera con «Nueva cuenta», arriba.")
 
 
 AUTO = "auto"
@@ -1361,6 +1366,8 @@ def form_nueva_compra(tarjeta, etiquetas: dict, subcategorias: list) -> None:
 
 def panel_compra(compra) -> None:
     """Edición y anulación de la compra seleccionada."""
+    if en_lectura():
+        return
     if compra is None:
         st.caption("Selecciona una compra de la tabla para actualizar su saldo o anularla.")
         return
@@ -1509,7 +1516,8 @@ def avisos_tarjeta(tarjeta, activas: list, estado=None) -> None:
         st.caption(f":material/info: La deuda de la tarjeta ({moneda(deuda)}) supera en {moneda(deuda - detallado)} el "
                    f"saldo de las compras ({moneda(compras)}){texto_cargos}: cargos de cortes anteriores "
                    "o compras sin registrar.")
-    recalcular_cupo(tarjeta, deuda, compras, cargos)
+    if not en_lectura():
+        recalcular_cupo(tarjeta, deuda, compras, cargos)
 
 
 def recalcular_cupo(tarjeta, deuda: float, compras: float, cargos: float) -> None:
@@ -1700,6 +1708,8 @@ def _encabezado_tarjetas(tarjeta_id: int | None, nombre: str) -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Tarjetas", "Estado de cuenta, compras a cuotas y pago de tus tarjetas de crédito")
+    if en_lectura():
+        return
     sin = None if elegida else "No hay una tarjeta de crédito que puedas gestionar."
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nueva = st.button(":material/add: Nueva compra", type="primary", key="tcr_btn_compra", disabled=not elegida,
@@ -1738,7 +1748,11 @@ def panel_etiquetas(db, rubros: set[str] = frozenset(), subcategorias: list = ()
         for e, n, sub_id in etiquetas:
             fila = st.container(key=f"etq_row_{e.EtiquetaId}")
             c = fila.columns([4, 1], vertical_alignment="center")
-            c[0].markdown(f"**{escape(e.EtiquetaNombre)}** <small>· {plural(n, 'compra')}</small>", unsafe_allow_html=True)
+            c[0].markdown(f"**{escape(e.EtiquetaNombre)}** <small>· {plural(n, 'compra')}"
+                          + (f" · {escape(por_sub[sub_id].SubCategoriaNombre)}" if en_lectura() and sub_id in por_sub else "")
+                          + "</small>", unsafe_allow_html=True)
+            if en_lectura():
+                continue
             texto = por_sub[sub_id].SubCategoriaNombre if sub_id in por_sub else "Elegir subcategoría"
             # Debajo, en su propia línea: junto a "Eliminar" el texto salía cortado.
             with fila.popover(f":material/edit: {texto}", width="stretch",
@@ -1814,7 +1828,7 @@ def resumen_estado(estado) -> None:
     if estado.cargos > 0:
         if estado.cargos_registrados:
             st.caption(":material/credit_card: Los intereses y la cuota de manejo de este corte ya están cargados a la tarjeta.")
-        elif st.button(f":material/add: Cargar {texto_cargos_faltantes(estado)} a la tarjeta", key=f"fin_cargos_{estado.cuenta.CuentaId}",
+        elif not en_lectura() and st.button(f":material/add: Cargar {texto_cargos_faltantes(estado)} a la tarjeta", key=f"fin_cargos_{estado.cuenta.CuentaId}",
                        help="Regístralos si pagas la tarjeta por fuera de 'Pagar tarjeta' (al pagar desde aquí "
                             "se cargan solos). Se registran como gasto y aumentan la deuda."):
             ejecutar(svc.registrar_cargos_tarjeta, familia_id(), estado.cuenta.CuentaId, usuario_id=usuario_id(),
@@ -2009,7 +2023,7 @@ def fila_subcategoria(s, pasillos: list[str]) -> None:
     c[0].markdown(f"• {s.SubCategoriaNombre}"
                   + (f"  \n<small>:material/signpost: {escape(', '.join(pasillos))}</small>" if pasillos else ""),
                   unsafe_allow_html=True)
-    if c[-1].button(":material/close:", key=f"fin_del_sub_{s.SubCategoriaId}", help="Eliminar subcategoría"):
+    if not en_lectura() and c[-1].button(":material/close:", key=f"fin_del_sub_{s.SubCategoriaId}", help="Eliminar subcategoría"):
         ejecutar_baja(svc.eliminar_subcategoria, familia_id(), s.SubCategoriaId, nombre=s.SubCategoriaNombre)
 
 
@@ -2029,6 +2043,8 @@ def bloque_categoria(cat, etiquetas: list[str], pasillos: dict[int, list[str]]) 
                     unsafe_allow_html=True)
         for s in subs:
             fila_subcategoria(s, pasillos.get(s.SubCategoriaId, []))
+        if en_lectura():
+            return
         with st.form(f"form_sub_{cat.CategoriaId}", clear_on_submit=True, border=False):
             with st.container(key=f"cat_fila_sub_{cat.CategoriaId}"):  # campo y botón en una línea en el teléfono
                 c = st.columns([4, 2], vertical_alignment="bottom")
@@ -2052,7 +2068,7 @@ def categorias_desactivadas(categorias: list, tipo: str) -> None:
             with st.container(key=f"etq_row_cat_{cat.CategoriaId}"):  # nombre y botón en una línea (styles.py)
                 c = st.columns([4, 1], vertical_alignment="center")
             c[0].markdown(f"**{escape(cat.CategoriaNombre)}**")
-            if c[1].button(":material/check_circle: Reactivar", key=f"fin_react_cat_{cat.CategoriaId}",
+            if not en_lectura() and c[1].button(":material/check_circle: Reactivar", key=f"fin_react_cat_{cat.CategoriaId}",
                            width="stretch"):
                 ejecutar(svc.reactivar_categoria, familia_id(), cat.CategoriaId,
                          ok=f"Categoría '{cat.CategoriaNombre}' reactivada.")
@@ -2117,6 +2133,8 @@ def encabezado_categorias() -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Categorías y Etiquetas", "Organiza ingresos y gastos para reportes y presupuestos")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nueva = st.button(":material/add: Nueva categoría", type="primary", key="cat_btn_nueva",
                           help="Crea una categoría de ingreso o de gasto")
@@ -2344,6 +2362,8 @@ def historial_transacciones(db) -> None:
                    "muestra en la fila de la compra.")
         filas = evento.selection.rows if evento else []
         sel = transacciones[filas[0]] if filas and filas[0] < len(transacciones) else None
+        if en_lectura():
+            return
         if sel is None:
             st.caption("Selecciona una fila para ver sus acciones (reclasificar, anular, eliminar, reversar o editar).")
         elif sel.tipo == "M":
@@ -2378,6 +2398,8 @@ def encabezado_transacciones() -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Transacciones", "Registra ingresos, gastos y transferencias, y consulta el historial")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         movimiento = st.button(":material/add: Ingreso / gasto", type="primary", key="trx_btn_movimiento",
                                help="Registra un ingreso o un gasto en una cuenta")
@@ -2399,10 +2421,12 @@ def render_transacciones(db) -> None:
 def seccion_transacciones(db) -> None:
     pendientes = svc.pendientes_recurrentes(svc.recurrentes_visibles(db, familia_id()))
     if pendientes:
-        st.info(f":material/event_repeat: Tienes {plural(len(pendientes), 'movimiento recurrente pendiente', 'movimientos recurrentes pendientes')} por registrar. Regístralos en "
-                "**Finanzas → Recurrentes**.")
+        st.info(f":material/event_repeat: Tienes {plural(len(pendientes), 'movimiento recurrente pendiente', 'movimientos recurrentes pendientes')} por registrar." + ("" if en_lectura() else
+                " Regístralos en **Finanzas → Recurrentes**."))
     c = st.columns([4, 1.4], vertical_alignment="center")
-    c[0].caption(":material/credit_card: Las compras con tarjeta de crédito que registres aquí también quedan en **Tarjetas**, junto "
+    c[0].caption(":material/credit_card: Las compras con tarjeta de crédito están también en **Tarjetas**, junto al estado de "
+                 "cuenta." if en_lectura() else
+                 ":material/credit_card: Las compras con tarjeta de crédito que registres aquí también quedan en **Tarjetas**, junto "
                  "al estado de cuenta.")
     c[1].button("Ir a Tarjetas", key="fin_trx_ir_tarjetas", width="stretch", on_click=navegar,
                 args=("finanzas", OPCION_TARJETAS))
@@ -2420,6 +2444,8 @@ def encabezado_cuentas(n_cuentas: int) -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Mis Cuentas", "Saldos de cuentas, bolsillos y tarjetas de crédito")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nueva = st.button(":material/add: Nueva cuenta", type="primary", key="cta_btn_nueva",
                           help="Cuenta de ahorro, efectivo o tarjeta de crédito")

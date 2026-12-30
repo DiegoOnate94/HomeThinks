@@ -8,7 +8,7 @@ import reloj
 import services as svc
 import styles
 from database import SessionLocal
-from views.common import (boton_ventana, ejecutar, familia_id, firma_filas, flash, mostrar_flash, num, plural,
+from views.common import (boton_ventana, cuando, ejecutar, en_lectura, familia_id, firma_filas, flash, mostrar_flash, num, plural,
                           usuario_id)
 from views.finanzas import (cuotas_y_tasa, editor_reparto, es_moneda_base, etiqueta_cuenta, input_monto,
                             monto_cuenta)
@@ -31,11 +31,6 @@ def _clasificacion(rec) -> str:
     if rec.subcategoria:
         return f"{rec.categoria.CategoriaNombre} › {rec.subcategoria.SubCategoriaNombre}"
     return rec.categoria.CategoriaNombre if rec.categoria else "Sin categoría"
-
-
-def _cuando(fecha: date) -> str:
-    dias = (fecha - reloj.hoy()).days
-    return f"hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +80,7 @@ def form_registrar(o, cuentas: list, etiquetas: list[str]) -> None:
     k = f"rec_reg_{rec.MovimientoRecurrenteId}_{o.fecha.isoformat()}"
     signo = "+ " if _es_ingreso(rec) else "− "
     st.markdown(f"**{escape(rec.MovimientoRecurrenteDescripcion)}** · {signo}{_monto(rec)}  \n"
-                f"<small>Fecha prevista {o.fecha.strftime('%d/%m/%Y')} ({_cuando(o.fecha)}) · "
+                f"<small>Fecha prevista {o.fecha.strftime('%d/%m/%Y')} ({cuando(o.fecha)}) · "
                 f"{escape(_clasificacion(rec))}</small>", unsafe_allow_html=True)
     por_id = {c.CuentaId: c for c in cuentas}
     ids = list(por_id)
@@ -126,7 +121,7 @@ def seccion_pendientes(pendientes: list) -> None:
         if not pendientes:
             st.caption("Todo al día: no hay recurrentes con fecha vencida.")
             return
-        if c[1].button(f"Registrar todos ({len(pendientes)})", type="primary", width="stretch",
+        if not en_lectura() and c[1].button(f"Registrar todos ({len(pendientes)})", type="primary", width="stretch",
                        key="rec_reg_todos", help="Registra cada ocurrencia con su monto fijo, en su fecha."):
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
             ejecutar(svc.registrar_pendientes_recurrentes, familia_id(), usuario_id=usuario_id(),
@@ -141,10 +136,12 @@ def seccion_pendientes(pendientes: list) -> None:
                 fila = st.columns([3.6, 1.6, 1.9, 1.5], vertical_alignment="center")
             icono = ":green[:material/arrow_upward:]" if _es_ingreso(rec) else ":red[:material/arrow_downward:]"
             fila[0].markdown(f"{icono} **{escape(rec.MovimientoRecurrenteDescripcion)}**  \n"
-                             f"<small>{o.fecha.strftime('%d/%m/%Y')} ({_cuando(o.fecha)}) · "
+                             f"<small>{o.fecha.strftime('%d/%m/%Y')} ({cuando(o.fecha)}) · "
                              f"{escape(svc.nombre_cuenta(rec.cuenta))} · {escape(_clasificacion(rec))}</small>",
                              unsafe_allow_html=True)
             fila[1].markdown(f"**{('+ ' if _es_ingreso(rec) else '− ') + _monto(rec)}**")
+            if en_lectura():
+                continue
             if not es_siguiente:
                 fila[2].caption("Registra antes la anterior")
                 continue
@@ -327,11 +324,27 @@ def tabla_recurrentes(recurrentes: list):
     return recurrentes[sel[0]] if sel and sel[0] < len(recurrentes) else None
 
 
+def historial_recurrente(db, rec, contenedor) -> None:
+    with contenedor.popover(":material/receipt_long: Historial", width="stretch"):
+        movs = svc.ultimos_movimientos_recurrente(db, familia_id(), rec.MovimientoRecurrenteId)
+        if movs:
+            st.dataframe([{"Fecha": m.MovimientoFecha.strftime("%d/%m/%Y"), "Cuenta": m.cuenta.CuentaNombre,
+                           "Monto": monto_cuenta(m.MovimientoMonto, m.cuenta),
+                           "Estado": "Activo" if m.MovimientoEstado == "A" else "Anulado"} for m in movs],
+                         hide_index=True, width="stretch")
+        else:
+            st.caption("Aún no ha generado movimientos.")
+
+
 def panel_acciones(db, rec) -> None:
     if rec is None:
-        st.caption("Selecciona un recurrente de la tabla para editarlo, pausarlo, eliminarlo o ver su historial.")
+        st.caption("Selecciona un recurrente de la tabla para ver su historial." if en_lectura() else
+                   "Selecciona un recurrente de la tabla para editarlo, pausarlo, eliminarlo o ver su historial.")
         return
     nombre = rec.MovimientoRecurrenteDescripcion
+    if en_lectura():
+        historial_recurrente(db, rec, st)
+        return
     with st.container(key="rcr_par2_acciones"):
         c = st.columns(4)
     with c[0]:
@@ -347,15 +360,7 @@ def panel_acciones(db, rec) -> None:
                        help="Las fechas que pasaron durante la pausa no se generan."):
             st.session_state[TABLA_NONCE] = st.session_state.get(TABLA_NONCE, 0) + 1
             ejecutar(svc.reanudar_recurrente, familia_id(), rec.MovimientoRecurrenteId, ok=f"'{nombre}' reanudado.")
-    with c[2].popover(":material/receipt_long: Historial", width="stretch"):
-        movs = svc.ultimos_movimientos_recurrente(db, familia_id(), rec.MovimientoRecurrenteId)
-        if movs:
-            st.dataframe([{"Fecha": m.MovimientoFecha.strftime("%d/%m/%Y"), "Cuenta": m.cuenta.CuentaNombre,
-                           "Monto": monto_cuenta(m.MovimientoMonto, m.cuenta),
-                           "Estado": "Activo" if m.MovimientoEstado == "A" else "Anulado"} for m in movs],
-                         hide_index=True, width="stretch")
-        else:
-            st.caption("Aún no ha generado movimientos.")
+    historial_recurrente(db, rec, c[2])
     with c[3].popover(":material/delete: Eliminar", width="stretch"):
         st.caption("Si ya generó movimientos se inactiva (el histórico se conserva); si no, se elimina. Los "
                    "movimientos registrados no se borran.")
@@ -430,7 +435,9 @@ def encabezado() -> None:
     with st.container(key="rcr_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
-        styles.render_page_header("Movimientos Recurrentes", "Gastos e ingresos fijos: arriendo, salario, suscripciones")
+        styles.render_page_header("Recurrentes", "Gastos e ingresos fijos: arriendo, salario, suscripciones")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nuevo = st.button(":material/add: Nuevo recurrente", type="primary", key="rcr_btn_nuevo",
                           help="Un gasto o ingreso que se repite: arriendo, salario, una suscripción…")
@@ -449,7 +456,8 @@ def render(db) -> None:
     seccion_proximos(recurrentes)
     if not recurrentes:
         with st.container(border=True):
-            st.info("Aún no tienes movimientos recurrentes. Crea el primero con «Nuevo recurrente», arriba.")
+            st.info("Aún no hay movimientos recurrentes." if en_lectura() else
+                    "Aún no tienes movimientos recurrentes. Crea el primero con «Nuevo recurrente», arriba.")
     if recurrentes:
         with st.container(border=True):
             with st.container(key="rcr_cab_mis"):

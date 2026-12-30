@@ -1,8 +1,9 @@
 """Utilidades compartidas por las vistas de HomeThinks (formato, mensajes y ejecución de servicios)."""
 import secrets
+import threading
 import zlib
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from html import escape
 
@@ -105,6 +106,17 @@ def solo_lectura(db) -> bool:
     return svc.rol_para_mostrar(db, usuario_id(), familia_id()) == svc.ROL_LECTURA
 
 
+def fijar_lectura(valor: bool) -> None:
+    """Anota si el rol en la familia activa es de solo lectura (app.py, en cada ejecución de la página)."""
+    st.session_state["_solo_lectura"] = valor
+
+
+def en_lectura() -> bool:
+    """Como solo_lectura(), sin consultar: sirve en los fragmentos. Con ella se ocultan los botones que guardan; el
+    permiso lo exige services.py al guardar."""
+    return bool(st.session_state.get("_solo_lectura"))
+
+
 def abrir_sesion(usuario: int, familia: int | None) -> None:
     """Fija el usuario y la familia. Borra el resto del estado (filtros, selecciones, página): guarda
     identificadores de la familia anterior. La app queda en el Dashboard."""
@@ -141,9 +153,64 @@ def navegar(modulo: str, opcion: str) -> None:
     st.session_state[f"nav_{modulo}"] = opcion
 
 
+USO_CADA = timedelta(minutes=2)  # cada cuánto se guarda, como mucho, que la persona sigue en la misma opción
+
+
+def anotar_uso(opcion: str | None = None) -> None:
+    """Anota para «Uso de la App» la opción abierta (app.py, con la página ya dibujada) o, sin `opcion`, que la persona
+    sigue en ella (fragmentos en los que se trabaja un buen rato sin recargar la página). Guarda en otro hilo: no
+    demora la página, y si falla solo se pierde ese dato."""
+    ahora = datetime.now().replace(microsecond=0)
+    uso = st.session_state.get("_uso")
+    if uso is None and opcion is None:
+        return
+    volvio = uso is not None and ahora - uso["ultima"] > svc.USO_INACTIVIDAD
+    cambio = uso is not None and opcion is not None and opcion != uso["opcion"]
+    if uso is None or volvio or cambio:
+        opcion = opcion or uso["opcion"]
+        st.session_state["_uso"] = {"opcion": opcion, "inicio": ahora, "ultima": ahora, "guardado": ahora}
+        navegador = st.context.headers.get("User-Agent") or ""
+        _guardar_uso(svc.registrar_visita, usuario_id(), opcion, ahora, not cambio, "Mobi" in navegador)
+        return
+    uso["ultima"] = ahora
+    if ahora - uso["guardado"] >= USO_CADA:
+        uso["guardado"] = ahora
+        _guardar_uso(svc.prolongar_visita, usuario_id(), uso["inicio"], ahora)
+
+
+def _guardar_uso(fn, *args) -> None:
+    def guardar() -> None:
+        try:
+            with SessionLocal() as db:
+                fn(db, *args)
+        except Exception as e:
+            _log.warning("No se anotó el uso de la app: %s", type(e).__name__)
+
+    threading.Thread(target=guardar, daemon=True, name="uso-app").start()
+
+
+def hace_cuanto(momento: datetime) -> str:
+    """Cuándo fue una marca con la hora del servidor: «hace un momento», «hace 25 min», «hoy 14:05», «ayer 09:30»,
+    «hace 4 días», «03/11/2026»."""
+    minutos = int((datetime.now() - momento).total_seconds() // 60)
+    if minutos < 60:
+        return "hace un momento" if minutos < 5 else f"hace {minutos} min"
+    local = reloj.de_servidor(momento)
+    dias = (reloj.hoy() - local.date()).days
+    if dias < 2:
+        return f"{'ayer' if dias == 1 else 'hoy'} {local:%H:%M}"
+    return cuando(local.date()) if dias <= 30 else f"{local:%d/%m/%Y}"
+
+
 def moneda(valor) -> str:
-    # Espacio sin corte (\u00a0): el "$" nunca queda al final de una línea separado del número.
-    return f"$\u00a0{Decimal(valor or 0):,.0f}".replace(",", ".")
+    return svc.fmt_monto(valor)
+
+
+def cuando(fecha: date) -> str:
+    """Qué tan lejos está una fecha: «hoy», «mañana», «en 5 días», «ayer», «hace 3 días»."""
+    dias = (fecha - reloj.hoy()).days
+    cerca = {-1: "ayer", 0: "hoy", 1: "mañana"}
+    return cerca.get(dias) or (f"hace {-dias} días" if dias < 0 else f"en {dias} días")
 
 
 def moneda_unitaria(valor) -> str:
@@ -280,6 +347,8 @@ def mes_corrido(p: svc.PeriodoMes) -> bool:
 
 def ajuste_inicio_mes(db, key: str) -> None:
     """Botón para elegir el día en que empieza el mes (Dashboard y Presupuestos), con vista previa de las fechas."""
+    if en_lectura():
+        return
     actual = svc.dia_inicio_mes(db, familia_id())
     with st.popover(":material/edit_calendar: Inicio del mes", help="Elige qué día empieza tu mes de gastos."):
         dia = st.selectbox("El mes empieza el día", range(1, 32), index=actual - 1, key=f"{key}_dia_{actual}",
@@ -315,10 +384,13 @@ def recargar_si_pedido() -> None:
 
 
 def boton_ventana(etiqueta: str, abrir, *args, key: str, ancho: str = "stretch", derecha: bool = False,
-                  **opciones) -> None:
+                  en_solo_lectura: bool = False, **opciones) -> None:
     """Botón que abre una ventana con `abrir(*args)` sin recargar la página: va en su propio fragmento, así que al
     pulsarlo solo se ejecutan el botón y la ventana. `args` son los de la última carga de la página: valores simples
-    (id, nombre) o datos ya cargados. `ancho="content"` para una fila horizontal; `derecha` lo alinea a la derecha."""
+    (id, nombre) o datos ya cargados. `ancho="content"` para una fila horizontal; `derecha` lo alinea a la derecha.
+    Con rol de solo lectura no se dibuja, salvo `en_solo_lectura` (lo que es de la persona y no de la familia)."""
+    if en_lectura() and not en_solo_lectura:
+        return
     with st.container(key=f"ht_frag_{key}", width=ancho):  # ht_frag_: sin él el fragmento se vería como una tarjeta
         _boton_ventana(etiqueta, abrir, args, derecha, {"key": key, **opciones})
 
@@ -476,7 +548,7 @@ def nombre_frecuencia(codigo) -> str:
 
 
 def etiqueta_articulo(a) -> str:
-    return a.ArticuloNombre + ("" if a.ArticuloManejaInventario else " (compra manual)")
+    return a.ArticuloNombre + ("" if a.ArticuloManejaInventario else " (sin inventario)")
 
 
 def form_agregar_compra(key: str, articulos: list, pendientes: list) -> None:
@@ -491,9 +563,9 @@ def form_agregar_compra(key: str, articulos: list, pendientes: list) -> None:
     if selector:
         # Fuera del form para que el selector se filtre al cambiarlo.
         manuales = [a for a in articulos if not a.ArticuloManejaInventario]
-        if st.toggle(f":material/shopping_cart: Solo artículos de compra manual ({len(manuales)})", value=bool(manuales),
+        if st.toggle(f":material/shopping_cart: Solo artículos sin inventario ({len(manuales)})", value=bool(manuales),
                      key=f"solo_manual_{key}", disabled=not manuales,
-                     help="Muestra solo los artículos que no manejan inventario (se agregan a mano a la lista)."):
+                     help="Los que no llevan inventario: la app no sabe cuándo se acaban, así que se agregan a mano a la lista."):
             articulos = manuales
     with st.form(f"form_compra_{key}", clear_on_submit=True, border=False):
         if not selector:

@@ -13,7 +13,7 @@ import reloj
 import services as svc
 import styles
 from database import SessionLocal
-from views.common import (boton_ventana, ejecutar, familia_id, flash, mostrar_flash, num, plural, porcentaje,
+from views.common import (boton_ventana, cuando, ejecutar, en_lectura, familia_id, flash, mostrar_flash, num, plural, porcentaje,
                           usuario_id)
 from views.finanzas import formato_campo, input_monto
 from views.sesion import sesion_ventana
@@ -94,11 +94,6 @@ def _mayuscula(texto: str) -> str:
     return texto[:1].upper() + texto[1:]
 
 
-def _cuando(fecha: date) -> str:
-    dias = (fecha - reloj.hoy()).days
-    return f"hace {-dias} días" if dias < 0 else ("hoy" if dias == 0 else f"en {dias} días")
-
-
 def _input_valor(contenedor, etiqueta: str, cuenta, key: str, moneda=None, **kwargs) -> float:
     """Campo de dinero en la moneda de la cuenta; sin cuenta, en `moneda` (la del préstamo; None = COP)."""
     if cuenta is not None:
@@ -164,7 +159,7 @@ def seccion_metricas(tipo: str, prestamos: list, t: dict) -> None:
             if r.proximo_vence:
                 vencido = r.proximo_vence < reloj.hoy()
                 c[2].metric("Próximo pago acordado", r.proximo_vence.strftime("%d/%m/%Y"),
-                            delta=f"{r.proximo_deudor} · {_cuando(r.proximo_vence)}",
+                            delta=f"{r.proximo_deudor} · {cuando(r.proximo_vence)}",
                             delta_color="inverse" if vencido else "off")
             else:
                 c[2].metric("Próximo pago acordado", "—")
@@ -442,12 +437,12 @@ def tarjeta_prestamo(prestamo, t: dict) -> None:
             c[2].metric("Próxima cuota", svc.fmt_monto(cuota.monto, mon),
                         delta=f"{cuota.fecha.strftime('%d/%m/%Y')} · "
                               + (plural(atrasadas, "cuota atrasada", "cuotas atrasadas") if atrasadas
-                                 else _cuando(cuota.fecha)),
+                                 else cuando(cuota.fecha)),
                         delta_color="inverse" if atrasadas else "off", delta_arrow="off")
         elif prestamo.PrestamoFechaVence:
             vencido = svc.prestamo_vencido(prestamo)
             c[2].metric("Fecha de pago acordada", prestamo.PrestamoFechaVence.strftime("%d/%m/%Y"),
-                        delta=("Vencido " if vencido else "") + _cuando(prestamo.PrestamoFechaVence),
+                        delta=("Vencido " if vencido else "") + cuando(prestamo.PrestamoFechaVence),
                         delta_color="inverse" if vencido else "off")
         else:
             c[2].metric("Fecha de pago acordada", "Sin fecha")
@@ -462,6 +457,8 @@ def tarjeta_prestamo(prestamo, t: dict) -> None:
                 st.caption(f":material/event_repeat: {_mayuscula(' · '.join(notas))}")
         with st.expander(f":material/table_rows: Pagos ({len(prestamo.abonos)})"):
             tabla_abonos(prestamo)
+        if en_lectura():
+            return
         with st.container(key=f"prs_acc_par2_{prestamo.PrestamoId}"):
             c = st.columns(2)
         with c[0]:
@@ -488,7 +485,7 @@ def seccion_cerrados(tipo: str, prestamos: list, t: dict) -> None:
             column_config={"Fecha": st.column_config.DateColumn(format="DD/MM/YYYY"),
                            "Último pago": st.column_config.DateColumn(format="DD/MM/YYYY")})
         condonados = {p.PrestamoId: p for p in cerrados if p.PrestamoEstado == "C"}
-        if condonados:
+        if condonados and not en_lectura():
             c = st.columns([3, 1], vertical_alignment="bottom")
             pid = c[0].selectbox("Reactivar un préstamo condonado", list(condonados), key=f"pre_reactivar_{tipo}",
                                  format_func=lambda i: f"{condonados[i].PrestamoContraparte} · "
@@ -508,7 +505,7 @@ def panel_tipo(todos: list, tipo: str) -> None:
     if not prestamos:
         with st.container(border=True):
             boton = "Prestar dinero" if tipo == svc.PRESTAMO_OTORGADO else "Me prestaron"
-            st.info(f"{t['vacio']} Para registrar uno, usa «{boton}», arriba.")
+            st.info(t["vacio"] if en_lectura() else f"{t['vacio']} Para registrar uno, usa «{boton}», arriba.")
     elif not activos:
         st.info(t["vacio"])
     seccion_cerrados(tipo, prestamos, t)
@@ -572,6 +569,8 @@ def encabezado() -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Préstamos", "Dinero que prestaste o que te prestaron otras personas")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         prestar = st.button(":material/call_made: Prestar dinero", type="primary", key="prs_btn_prestar",
                             help="Dinero que le prestas a otra persona (va en «Me deben»)")

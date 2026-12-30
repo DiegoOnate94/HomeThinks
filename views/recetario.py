@@ -7,7 +7,7 @@ import streamlit as st
 import services as svc
 import styles  # Sistema de Diseño Paper Card (el CSS se inyecta desde app.py)
 from database import SessionLocal
-from views.common import (plural, boton_ventana, color_ui, icono_html, ejecutar, etiqueta_articulo, familia_id, moneda, mostrar_flash, num,
+from views.common import (plural, boton_ventana, color_ui, icono_html, ejecutar, en_lectura, etiqueta_articulo, familia_id, moneda, mostrar_flash, num,
                           nombre_frecuencia, panel_carga_masiva, pedir_recarga, usuario_id)
 from views.despensa import OPC_FRECUENCIA, UNIDADES, selector_pasillo
 from views.sesion import sesion_ventana
@@ -18,7 +18,7 @@ def vista_previa_recetas(validos: list[dict]) -> list[dict]:
     return [{
         "Fila": r["fila"], "Receta": r["nombre"], "Porciones": r["porciones"],
         "Tiempo (min)": r["tiempo"], "Ingredientes": len(r["ingredientes"]),
-        "Detalle": "; ".join(f"{i['articulo']} {num(i['cantidad']):g} {i['unidad']}" for i in r["ingredientes"]) or "—",
+        "Detalle": "; ".join(f"{i['articulo']} {svc.fmt_cantidad(i['cantidad'])} {i['unidad']}" for i in r["ingredientes"]) or "—",
     } for r in validos]
 
 def tarjeta_receta(r) -> str:
@@ -87,7 +87,7 @@ def gestor_ingredientes(r, opciones_art: dict, pasillos: list[str]) -> None:
             with st.container(key=f"ing_row_{iid}"):
                 c = st.columns(anchos, vertical_alignment="center")
             c[0].write(f"{nombre}" + (f" — _{ing.RecetaArticuloNota}_" if ing.RecetaArticuloNota else "")
-                       + ("" if a.ArticuloManejaInventario else "  \n:material/shopping_cart: _compra manual_"))
+                       + ("" if a.ArticuloManejaInventario else "  \n:material/shopping_cart: _sin inventario_"))
             cant = c[1].number_input(f"Cantidad de {nombre}", value=num(ing.RecetaArticuloCantidad),
                                      min_value=0.0001, step=1.0, format="%.2f", key=f"cant_{iid}",
                                      label_visibility="collapsed")
@@ -128,7 +128,7 @@ def gestor_ingredientes(r, opciones_art: dict, pasillos: list[str]) -> None:
     form_articulo_ingrediente(rid, pasillos)
     st.caption("Solo aparecen los artículos marcados como :material/restaurant: comestibles. "
                "Indica la cantidad que usa la receta en la unidad del artículo (ej. 200 g de arroz). "
-               "Los artículos :material/shopping_cart: de compra manual no se descuentan del inventario ni entran en la lista "
+               "Los artículos :material/shopping_cart: sin inventario no se descuentan del inventario ni entran en la lista "
                "generada: los agregas tú a la lista de compras cuando se acaban.")
 
 
@@ -265,6 +265,8 @@ def encabezado_recetario() -> None:
         c = st.columns([3, 2], vertical_alignment="center")
     with c[0]:
         styles.render_page_header("Recetario", "Recetas, ingredientes y costo estimado por porción")
+    if en_lectura():
+        return
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         nueva = st.button(":material/add: Nueva receta", type="primary", key="rec_btn_nueva",
                           help="Crear una receta")
@@ -292,7 +294,7 @@ def render(db) -> None:
                           on_click=lambda: st.session_state.update(rec_f_nombre=""))
         else:
             with st.container(border=True):
-                st.markdown("**Aún no tienes recetas**  \n"
+                st.markdown("**Aún no hay recetas**" if en_lectura() else "**Aún no tienes recetas**  \n"
                             "<small>Crea la primera con «Nueva receta» o súbelas todas de una vez con "
                             "«Importar Excel», arriba.</small>", unsafe_allow_html=True)
         return
@@ -308,25 +310,30 @@ def render(db) -> None:
                     tarjeta_con_acciones(r)
 
 
+def botones_receta(r) -> None:
+    with st.container(key=f"rec_acc_{r.RecetaId}"):
+        b = st.columns([3, 1], vertical_alignment="center")
+    with b[0]:
+        boton_ventana("Editar receta", dialogo_receta, r.RecetaId, r.RecetaNombre, key=f"edit_rec_{r.RecetaId}",
+                      width="stretch", help="Editar los datos y los ingredientes")
+    # Eliminar va dentro de "Más": no compite con Editar, que es la acción frecuente.
+    with b[1].popover("⋯ Más", help=f"Más acciones de {r.RecetaNombre}", width="stretch"):
+        st.markdown(f"**:material/delete: Eliminar '{escape(r.RecetaNombre)}'**")
+        st.caption("Se borra con sus ingredientes. Si está en el menú, quítala primero del planificador.")
+        if st.button(":material/delete: Eliminar receta", key=f"del_rec_{r.RecetaId}", type="primary"):
+            ejecutar(svc.eliminar_receta, familia_id(), r.RecetaId, ok=f"'{r.RecetaNombre}' eliminada.")
+
+
 def tarjeta_con_acciones(r) -> None:
     """Tarjeta de una receta con sus botones Editar / Eliminar y los desplegables de detalle."""
     with st.container(border=True):
         st.markdown(tarjeta_receta(r), unsafe_allow_html=True)
-        with st.container(key=f"rec_acc_{r.RecetaId}"):
-            b = st.columns([3, 1], vertical_alignment="center")
-        with b[0]:
-            boton_ventana("Editar receta", dialogo_receta, r.RecetaId, r.RecetaNombre, key=f"edit_rec_{r.RecetaId}",
-                          width="stretch", help="Editar los datos y los ingredientes")
-        # Eliminar va dentro de "Más": no compite con Editar, que es la acción frecuente.
-        with b[1].popover("⋯ Más", help=f"Más acciones de {r.RecetaNombre}", width="stretch"):
-            st.markdown(f"**:material/delete: Eliminar '{escape(r.RecetaNombre)}'**")
-            st.caption("Se borra con sus ingredientes. Si está en el menú, quítala primero del planificador.")
-            if st.button(":material/delete: Eliminar receta", key=f"del_rec_{r.RecetaId}", type="primary"):
-                ejecutar(svc.eliminar_receta, familia_id(), r.RecetaId, ok=f"'{r.RecetaNombre}' eliminada.")
+        if not en_lectura():
+            botones_receta(r)
         if r.ingredientes:
             with st.expander(f":material/grocery: Ver ingredientes ({len(r.ingredientes)})"):
                 st.markdown("\n".join(
-                    f"- {escape(i.articulo.ArticuloNombre)}: {num(i.RecetaArticuloCantidad):g} "
+                    f"- {escape(i.articulo.ArticuloNombre)}: {svc.fmt_cantidad(i.RecetaArticuloCantidad)} "
                     f"{escape(i.RecetaArticuloUnidad or i.articulo.ArticuloUnidad)}"
                     for i in sorted(r.ingredientes, key=lambda i: svc.clave_alfabetica(i.articulo.ArticuloNombre))))
         if r.RecetaInstrucciones:
