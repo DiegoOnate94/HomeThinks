@@ -70,13 +70,13 @@ def form_editar_articulo(a, pasillos: list[str]) -> None:
                                  placeholder="Sin precio")
         # Igual que en la fila de la tabla: sin inventario no hay stock que llevar.
         inv = bool(a.ArticuloManejaInventario)
-        sin_inv = "Sin inventario. Marca 'Maneja inventario' y guarda para poder editarlo."
+        sin_inv = "Sin inventario. Marca 'Llevar la cuenta de cuánto queda' y guarda para poder editarlo."
         stock = c4.number_input("Stock", value=num(a.ArticuloStock), min_value=0.0, step=1.0,
                                 disabled=not inv, help=None if inv else sin_inv)
         stock_min = c5.number_input("Mínimo", value=num(a.ArticuloStockMinimo), min_value=0.0, step=1.0,
                                     disabled=not inv, help=AYUDA_MINIMO if inv else sin_inv)
         c6, c6b = st.columns(2)
-        maneja_inv = c6.checkbox("Maneja inventario", value=bool(a.ArticuloManejaInventario),
+        maneja_inv = c6.checkbox("Llevar la cuenta de cuánto queda", value=bool(a.ArticuloManejaInventario),
                                  help="Desmárcalo para artículos que compras por bolsa/paquete y "
                                       "agregas a mano a la lista cuando se acaban (ej. arroz).")
         comestible = c6b.checkbox(":material/restaurant: Comestible", value=bool(a.ArticuloComestible), help=AYUDA_COMESTIBLE)
@@ -293,13 +293,13 @@ def form_nuevo_articulo(pasillos: list[str]) -> None:
         stock_min = c7.number_input("Stock mínimo", min_value=0.0, step=1.0, help=AYUDA_MINIMO)
         c8, c9 = st.columns(2)
         maneja_inv = c8.checkbox(
-            "Maneja inventario", value=True,
+            "Llevar la cuenta de cuánto queda", value=True,
             help="Se descuenta al preparar comidas. Desmárcalo para artículos que compras por bolsa/paquete y "
                  "agregas a mano a la lista de compras cuando se acaban (ej. arroz). En las recetas puedes "
                  "seguir indicando la cantidad en gramos.")
         comestible = c9.checkbox(":material/restaurant: Comestible", value=True, help=AYUDA_COMESTIBLE)
         unidad_compra = st.text_input("Unidad de compra (si no lleva inventario)", placeholder="bolsa, paquete…")
-        st.caption("El nombre se guarda con la primera letra de cada palabra en mayúscula.")
+        st.caption("El nombre se guarda con mayúscula inicial en cada palabra (menos «de», «con», «y»…).")
         if st.form_submit_button("Guardar artículo", type="primary"):
             ejecutar(
                 svc.crear_articulo, familia_id(), nombre, unidad=unidad, pasillo=pasillo,

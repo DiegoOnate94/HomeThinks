@@ -1357,7 +1357,7 @@ button:disabled {
 [class*="st-key-lc_marc_row_"] [data-testid="stMarkdownContainer"] p {
   margin-bottom: 0 !important;
 }
-/* ---------- Compras: popup "Marcar artículos" ----------
+/* ---------- Compras: popup "Marcar faltantes" ----------
    Filas de altura fija: al marcar aparece la casilla de cantidad sin que se muevan las demás. */
 .st-key-lc_m_tabla {
   gap: 0 !important;
@@ -1422,7 +1422,7 @@ button:disabled {
   min-width: 0 !important;
   width: auto !important;
 }
-/* Teléfono (ventana "Marcar artículos"): los cuatro filtros en dos columnas y la tarjeta con menos relleno, para ver antes la lista */
+/* Teléfono (ventana "Marcar faltantes"): los cuatro filtros en dos columnas y la tarjeta con menos relleno, para ver antes la lista */
 @media (max-width: 640px) {
   .st-key-lc_m_filtros [data-testid="stHorizontalBlock"] {
     display: grid !important;
@@ -4532,7 +4532,7 @@ button, a, label, summary, [role="button"], [role="option"], [role="tab"] {
 /* ---------- Insignias de Streamlit Community Cloud ----------
    En la nube, Streamlit pone dos insignias sobre la esquina inferior derecha (46 px de alto, fuera de la app: no se
    pueden quitar desde aquí). En el teléfono tapaban los botones de las barras fijas: ahí las barras suben.
-   La de "Marcar artículos" (lc_m_pie) sube en cualquier ancho: su ventana siempre llega a esa esquina.
+   La de "Marcar faltantes" (lc_m_pie) sube en cualquier ancho: su ventana siempre llega a esa esquina.
    _NUBE_SCRIPT pone data-ht-nube en html solo en la nube; en el equipo no cambia nada. */
 [data-ht-nube] .st-key-lc_m_pie {
   padding-bottom: 52px;

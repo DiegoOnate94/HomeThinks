@@ -424,13 +424,13 @@ def lista_bolsillos(padre, bolsillos) -> None:
 
 @st.fragment
 def fila_bolsillo(bolsillo_id: int, nombre: str, parte: float, texto: str) -> None:
-    """Un bolsillo: barra con su saldo (`parte` del total de la cuenta) y "Opciones", que abre su ventana."""
+    """Un bolsillo: barra con su saldo (`parte` del total de la cuenta) y "Gestionar", que abre su ventana."""
     if en_lectura():
         st.progress(parte, text=texto)
         return
     c = st.columns([3.4, 1.6], vertical_alignment="center")
     c[0].progress(parte, text=texto)
-    if c[1].button(":material/tune: Opciones", key=f"fin_opc_bol_{bolsillo_id}", width="stretch",
+    if c[1].button(":material/tune: Gestionar", key=f"fin_opc_bol_{bolsillo_id}", width="stretch",
                    help=f"Mover dinero, renombrar o eliminar '{nombre}'"):
         ventana_opciones_bolsillo(bolsillo_id, nombre)
 
@@ -934,9 +934,13 @@ def form_movimiento(db) -> None:
         tipo = arriba[0].radio("Tipo", TIPOS_MOV, index=1, horizontal=True, key="fin_mov_tipo")
         categorias = svc.listar_categorias(db, familia_id(), tipo)
         por_cat = {cat.CategoriaId: cat for cat in categorias}
+        if creada := st.session_state.pop(f"fin_mov_nueva_{tipo}_creada", None):  # la que se acaba de crear, ya elegida
+            st.session_state[f"fin_mov_cat_{tipo}"] = creada[0]
+            st.session_state[f"fin_mov_sub_{tipo}_{creada[0]}"] = creada[1]
+        sin_cat = "Elige una" if tipo == "Gasto" and categorias else "Sin categoría"  # obligatoria en un gasto
         cat_id = c[1].selectbox("Categoría", [None, *por_cat], key=f"fin_mov_cat_{tipo}",
-                                placeholder="Sin categoría",
-                                format_func=lambda i: "Sin categoría" if i is None else por_cat[i].CategoriaNombre)
+                                placeholder=sin_cat,
+                                format_func=lambda i: sin_cat if i is None else por_cat[i].CategoriaNombre)
         subs = svc.subcategorias_activas(por_cat[cat_id]) if cat_id else []
         por_sub = {s.SubCategoriaId: s for s in subs}
         sub_id = c[2].selectbox("Subcategoría", [None, *por_sub], key=f"fin_mov_sub_{tipo}_{cat_id}",
@@ -952,6 +956,7 @@ def form_movimiento(db) -> None:
         monto = input_monto(arriba[1], "Monto", cuenta_sel, f"fin_mov_monto_{n}_{cuenta_sel.MonedaId}",
                             help=f"{AYUDA_SUMA} El movimiento se registra en la moneda de la cuenta elegida.")
         fecha = arriba[2].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_mov_fecha_{n}")
+        crear_categoria_aqui(tipo, [cat.CategoriaNombre for cat in categorias], f"fin_mov_nueva_{tipo}")
         descripcion = st.text_input("Descripción (opcional)", key=f"fin_mov_desc_{n}", max_chars=250)
         extra = {}
         es_tarjeta = cuenta_sel.CuentaTipo == "TCR"
@@ -1152,7 +1157,7 @@ def editor_reparto(catalogo: Iterable[str], valor: float, key: str,
     opciones = list(dict.fromkeys([*catalogo, *montos_actuales]))
     elegidas = st.multiselect(
         "Etiquetas (opcional)", opciones, default=list(montos_actuales), accept_new_options=True,
-        key=f"{key}_sel", placeholder="Elige o escribe etiquetas (Diego, Alex, Ahorro…)",
+        key=f"{key}_sel", placeholder="Elige o escribe etiquetas (Ana, Luis, Ahorro…)",
         help="Reparte el valor de la compra entre etiquetas. Lo que no asignes queda sin etiqueta.")
     if not elegidas:
         return [], True
@@ -1220,6 +1225,34 @@ def input_tasa(k: str, actual_mv: float = 0.0, cuotas_n: int = 2, tipo_defecto: 
         st.warning(f":material/warning: {porcentaje(mv, 2)} mensual es muy alta (la usura ronda 2,5 % M.V.). Si tu extracto dice "
                    "E.A., elige 'E.A. (anual)'.")
     return round(mv, 4)
+
+
+def crear_categoria_aqui(tipo: str, categorias: Iterable[str], key: str) -> None:
+    """«¿No está la que buscas?»: crea una categoría o subcategoría sin salir del formulario. Los ids creados quedan en
+    `st.session_state[f"{key}_creada"]` para que el formulario los elija al volver a dibujarse (antes de sus
+    selectores: después no se puede cambiar su valor)."""
+    n = st.session_state.get(f"{key}_n", 0)  # va en las claves: al crear, los campos quedan vacíos y se pliega
+    gasto = tipo == "Gasto"
+    with st.expander("¿No está la que buscas? Crear una", key=f"{key}_exp_{n}"):
+        # Sin accept_new_options: si no se pulsa Enter, el selector borra lo escrito al pasar a otro campo.
+        nueva = "Una categoría nueva"
+        en = st.selectbox("Crear en", [nueva, *categorias], key=f"{key}_en_{n}")
+        c = st.columns(2)
+        cat = en if en != nueva else c[0].text_input("Nombre de la categoría", max_chars=100, key=f"{key}_cat_{n}",
+                                                     placeholder="Ej: Transporte" if gasto else "Ej: Trabajo")
+        sub = c[1 if en == nueva else 0].text_input(
+            "Subcategoría" if gasto else "Subcategoría (opcional)", max_chars=100, key=f"{key}_sub_{n}",
+            placeholder="Ej: Taxi" if gasto else "Ej: Primas")
+        crear = st.button("Crear y elegir", key=f"{key}_crear_{n}")
+        if crear:
+            with SessionLocal() as s:
+                try:
+                    st.session_state[f"{key}_creada"] = svc.crear_clasificacion(s, familia_id(), tipo, cat, sub)
+                except svc.ServiceError as e:
+                    st.error(str(e))  # junto al formulario, que conserva lo escrito
+                    return
+            st.session_state[f"{key}_n"] = n + 1
+            st.rerun(scope="fragment")
 
 
 def selector_subcategoria_gasto(subcategorias: list, key: str, actual=None, disabled: bool = False):
@@ -1354,7 +1387,11 @@ def form_nueva_compra(tarjeta, etiquetas: dict, subcategorias: list) -> None:
     opciones, valido = opciones_compra(tarjeta, valor, k, etiquetas)
     registrar_gasto = opciones["registrar_gasto"]
     with zona_sub:
+        if creada := st.session_state.pop(f"{k}_nueva_creada", None):
+            st.session_state[f"{k}_sub"] = creada[1]
         sub_id = selector_subcategoria_gasto(subcategorias, key=f"{k}_sub", disabled=not registrar_gasto)
+        if registrar_gasto:
+            crear_categoria_aqui("Gasto", dict.fromkeys(s.categoria.CategoriaNombre for s in subcategorias), f"{k}_nueva")
     if registrar_gasto:
         opciones["subcategorias_etiquetas"] = selector_subcategorias_etiquetas(
             opciones["etiquetas"], subcategorias, k, etiquetas)
@@ -1740,7 +1777,7 @@ def panel_etiquetas(db, rubros: set[str] = frozenset(), subcategorias: list = ()
     opciones = [None, *por_sub]
     with st.container(border=True):
         st.markdown("#### :material/sell: Etiquetas de compras")
-        st.caption("Reparten una compra con tarjeta entre personas o bolsillos (Alex, Diego…). Las categorías "
+        st.caption("Reparten una compra con tarjeta entre personas o bolsillos (Ana, Luis…). Las categorías "
                    "se agrupan por rubro, en 'Categorías de gasto'.")
         if not etiquetas:
             st.caption("Aún no hay etiquetas. Se crean al escribirlas en el reparto de una compra.")
@@ -1806,7 +1843,7 @@ def resumen_estado(estado) -> None:
                 f"pagar antes del {estado.fecha_pago.strftime('%d/%m/%Y')}</small>", unsafe_allow_html=True)
     m = st.columns(3)
     m[0].metric("Pago mínimo", moneda(estado.minimo),
-                help="Abono a capital de las cuotas del corte + intereses del mes + cuota de manejo.")
+                help="Capital de las cuotas del corte + intereses del mes + cuota de manejo.")
     m[1].metric("Pago total", moneda(estado.pago_total),
                 help="Toda la deuda de la tarjeta más los cargos del corte que aún no se han cargado.")
     m[2].metric("Pagado en el periodo", moneda(estado.pagado),
@@ -1814,7 +1851,7 @@ def resumen_estado(estado) -> None:
                 f"Pagos a la tarjeta desde el {estado.desde.strftime('%d/%m/%Y')} (después del límite de "
                 "pago del corte anterior).")
     m = st.columns(3)
-    m[0].metric("Abono a capital", moneda(estado.capital))
+    m[0].metric("Capital de las cuotas", moneda(estado.capital))
     m[1].metric("Intereses del mes", moneda(estado.intereses),
                 help="Saldo de capital al corte × tasa % M.V. de cada compra (las compras a 1 cuota no generan "
                      "intereses). Valor estimado: el banco puede calcularlo por días.")
@@ -1828,11 +1865,14 @@ def resumen_estado(estado) -> None:
     if estado.cargos > 0:
         if estado.cargos_registrados:
             st.caption(":material/credit_card: Los intereses y la cuota de manejo de este corte ya están cargados a la tarjeta.")
-        elif not en_lectura() and st.button(f":material/add: Cargar {texto_cargos_faltantes(estado)} a la tarjeta", key=f"fin_cargos_{estado.cuenta.CuentaId}",
-                       help="Regístralos si pagas la tarjeta por fuera de 'Pagar tarjeta' (al pagar desde aquí "
-                            "se cargan solos). Se registran como gasto y aumentan la deuda."):
-            ejecutar(svc.registrar_cargos_tarjeta, familia_id(), estado.cuenta.CuentaId, usuario_id=usuario_id(),
-                     ok=f"Cargos del corte registrados: {moneda(estado.cargos_sin_registrar)}.")
+        elif not en_lectura():
+            # Plegado: «Pagar tarjeta» ya los suma, y a la vista competía con ese botón.
+            with st.expander("¿Pagas esta tarjeta sin usar «Pagar tarjeta»?"):
+                st.caption("Entonces carga aquí los cobros del corte: se registran como gasto y aumentan la deuda. Con "
+                           "«Pagar tarjeta» se cargan solos.")
+                if st.button(f":material/add: Cargar {texto_cargos_faltantes(estado)}", key=f"fin_cargos_{estado.cuenta.CuentaId}"):
+                    ejecutar(svc.registrar_cargos_tarjeta, familia_id(), estado.cuenta.CuentaId, usuario_id=usuario_id(),
+                             ok=f"Cargos del corte registrados: {moneda(estado.cargos_sin_registrar)}.")
 
 
 def fila_compra(x, estado, moneda) -> dict:
@@ -2331,9 +2371,9 @@ def historial_transacciones(db) -> None:
             filas_tabla,
             hide_index=True, width="stretch", key=f"fin_tabla_trx_{firma}_{nonces}",
             on_select="rerun", selection_mode="single-row",
-            # El monto va junto a la fecha para que se vea sin desplazar la tabla en móvil.
-            column_order=("#", "Fecha", "Monto", "Tipo", "Cuenta", "Clasificación", "Presupuesto", "Descripción",
-                          "Detalle"),
+            # Fecha, monto y descripción primero: es lo que se ve en móvil sin desplazar la tabla. El código, al final.
+            column_order=("Fecha", "Monto", "Descripción", "Tipo", "Cuenta", "Clasificación", "Presupuesto", "Detalle",
+                          "#"),
             column_config={"#": st.column_config.TextColumn(help="M = movimiento, T = transferencia, "
                                                                  "C = compra con tarjeta"),
                            "Monto": st.column_config.TextColumn(
@@ -2343,9 +2383,9 @@ def historial_transacciones(db) -> None:
                                width=ancho_columna((f["Cuenta"] for f in filas_tabla), maximo=480)),
                            "Clasificación": st.column_config.TextColumn(
                                width=ancho_columna(f["Clasificación"] for f in filas_tabla)),
-                           # Tope de unas 47 letras: una descripción larga (hasta 250) no se lleva toda la tabla.
+                           # Con tope: una descripción larga (hasta 250) no se lleva toda la tabla.
                            "Descripción": st.column_config.TextColumn(
-                               width=ancho_columna((f["Descripción"] for f in filas_tabla), maximo=420)),
+                               width=ancho_columna((f["Descripción"] for f in filas_tabla), maximo=300)),
                            # Cuotas y saldo de las compras, o lo que llegó en una transferencia con cambio de moneda.
                            "Detalle": st.column_config.TextColumn(
                                width=ancho_columna((f["Detalle"] for f in filas_tabla), maximo=420)),
@@ -2359,7 +2399,7 @@ def historial_transacciones(db) -> None:
         if periodo is None and len(transacciones) == MOV_RECIENTES:
             st.caption("Se muestran solo las más recientes: elige un mes en **Periodo** para ver las anteriores.")
         st.caption("Las transferencias no cuentan como ingreso ni gasto. El gasto de una compra con tarjeta se "
-                   "muestra en la fila de la compra.")
+                   "muestra en la fila de la compra, que está también en **Tarjetas**.")
         filas = evento.selection.rows if evento else []
         sel = transacciones[filas[0]] if filas and filas[0] < len(transacciones) else None
         if en_lectura():
@@ -2421,15 +2461,10 @@ def render_transacciones(db) -> None:
 def seccion_transacciones(db) -> None:
     pendientes = svc.pendientes_recurrentes(svc.recurrentes_visibles(db, familia_id()))
     if pendientes:
-        st.info(f":material/event_repeat: Tienes {plural(len(pendientes), 'movimiento recurrente pendiente', 'movimientos recurrentes pendientes')} por registrar." + ("" if en_lectura() else
-                " Regístralos en **Finanzas → Recurrentes**."))
-    c = st.columns([4, 1.4], vertical_alignment="center")
-    c[0].caption(":material/credit_card: Las compras con tarjeta de crédito están también en **Tarjetas**, junto al estado de "
-                 "cuenta." if en_lectura() else
-                 ":material/credit_card: Las compras con tarjeta de crédito que registres aquí también quedan en **Tarjetas**, junto "
-                 "al estado de cuenta.")
-    c[1].button("Ir a Tarjetas", key="fin_trx_ir_tarjetas", width="stretch", on_click=navegar,
-                args=("finanzas", OPCION_TARJETAS))
+        c = st.columns([4, 1.4], vertical_alignment="center")
+        c[0].info(f":material/event_repeat: Tienes {plural(len(pendientes), 'movimiento recurrente pendiente', 'movimientos recurrentes pendientes')} por registrar.")
+        c[1].button("Ir a Recurrentes", key="fin_trx_ir_recurrentes", width="stretch", on_click=navegar,
+                    args=("finanzas", "Recurrentes"))
     historial_transacciones(db)
 
 

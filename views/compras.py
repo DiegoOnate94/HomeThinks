@@ -64,7 +64,7 @@ def compartir_lista(lista, agrupar: bool) -> None:
 
 def panel_marcados(marcados: list, plegado: bool) -> None:
     """Artículos marcados para comprar: entran en la próxima lista que se genere. Se marcan con el botón
-    "Marcar artículos" del encabezado. `plegado`: si hay una lista pendiente, para no alejar sus artículos."""
+    "Marcar faltantes" del encabezado. `plegado`: si hay una lista pendiente, para no alejar sus artículos."""
     if not marcados:
         return
     with st.expander(f":material/shopping_cart: Marcados para comprar ({len(marcados)})", expanded=not plegado):
@@ -113,7 +113,7 @@ def cambiar_cantidad_marca(articulo_id: int) -> None:
         st.session_state[f"lc_m_chk_{articulo_id}"] = False
 
 
-@st.dialog("Marcar artículos", width="medium", position="right", icon=":material/checklist:",
+@st.dialog("Marcar faltantes", width="medium", position="right", icon=":material/checklist:",
            on_dismiss=pedir_recarga)
 def dialogo_marcar() -> None:
     """Todos los artículos en filas (por defecto los de compra manual) para recorrerlos y marcarlos de un clic.
@@ -135,14 +135,15 @@ def dialogo_marcar() -> None:
                                         else nombre_frecuencia(c or None))
             orden = f[3].selectbox("Ordenar por", list(ORDENES_MARCAR), format_func=ORDENES_MARCAR.get,
                                    key="lc_m_f_orden")
-            solo_manual = st.toggle("Solo sin inventario", value=True, key="lc_m_f_manual",
+            manuales = any(not v.articulo.ArticuloManejaInventario for v in activos)
+            solo_manual = st.toggle("Solo sin inventario", value=manuales, key="lc_m_f_manual", disabled=not manuales,
                                     help="Los que no llevan inventario: la app no sabe cuándo se acaban. Desactívalo para ver todos.")
         vistas = svc.filtrar_articulos(
             activos, nombre=busqueda,
             pasillo=None if pasillo == "(Todos)" else ("" if pasillo == "(Sin pasillo)" else pasillo),
             frecuencia=None if frecuencia == TODAS_FREC else frecuencia)
         articulos = [v.articulo for v in svc.ordenar_articulos(vistas, orden)
-                     if not solo_manual or not v.articulo.ArticuloManejaInventario]
+                     if not (solo_manual and manuales) or not v.articulo.ArticuloManejaInventario]
         marcados = sum(bool(v.articulo.ArticuloPorComprar) for v in activos)
         with st.container(key="lc_m_tabla"):
             bloqueada = solo_lectura(db)
@@ -627,12 +628,13 @@ def selector_pago(lid: int, cuentas: list, subcategorias: list, principal_id, de
     if repartir and (sin_categoria or not articulos):
         op_resto = [None, *por_sub]
         subcategoria_id = c[1].selectbox(
-            "Subcategoría de los artículos sin pasillo con categoría", op_resto,
+            "¿Dónde anotar lo demás?", op_resto,
             index=op_resto.index(despensa_id) if despensa_id in por_sub else 0, key=f"lc_subcat_resto_{lid}",
             placeholder="Sin subcategoría",
             format_func=lambda i: "Sin subcategoría" if i is None
             else f"{por_sub[i].categoria.CategoriaNombre} › {por_sub[i].SubCategoriaNombre}",
-            help=("Para: " + ", ".join(sin_categoria)) if sin_categoria else None)
+            help=("Artículos sin pasillo o con un pasillo sin categoría: " + ", ".join(sin_categoria)) if sin_categoria
+            else None)
     if not mapa and cuenta_id is not None:
         st.caption(":material/signpost: Para cargar cada pasillo a su categoría del presupuesto en vez de toda la compra "
                    "a una sola, asígnalas en Artículos y Despensa › Pasillos.")
@@ -859,6 +861,8 @@ def _detalle_pendiente(lista, ultimos: dict, pago: dict, recetas: dict, supers: 
                    "en **Costo real de la compra**.")
     faltan = len(lista.detalles) - len(items)
     datos = (lid, costo, items, actualizar_ref, cuenta_id, subcategoria_id, repartir, tarjeta, sale)
+    if not items:
+        st.caption(":material/info: Para terminar la compra, marca lo que compraste.")
     with st.container(key=f"lc_cierre_{lid}"):
         b1, b2, b3 = st.columns([3, 2, 1]) if items and faltan else (*st.columns([3, 1]), None)
     if items and faltan:
@@ -1120,7 +1124,7 @@ def vista_previa_lista(previa, todas: bool, frecuencia: str) -> None:
 # vuelven a ejecutar solas al cambiar sus campos; al guardar, ejecutar() recarga la página y la ventana se
 # cierra. styles.py les pone fondo blanco por el contenedor st-key-lc_drawer_*.
 
-@st.dialog("Generar lista de compras", width="medium", position="right", icon=":material/add:")
+@st.dialog("Crear lista desde el menú", width="medium", position="right", icon=":material/add:")
 def ventana_generar() -> None:
     hoy = reloj.hoy()
     with st.container(key="lc_drawer_generar"), sesion_ventana() as db:
@@ -1160,7 +1164,7 @@ def ventana_generar() -> None:
             st.caption("Selecciona la fecha inicial y la final del rango.")
         elif previa is not None:
             vista_previa_lista(previa, tipo == todas, nombre_frecuencia(tipo).lower() if tipo != todas else "")
-        if st.button("Generar lista", type="primary", key="lc_generar",
+        if st.button("Crear lista", type="primary", key="lc_generar",
                      disabled=previa is None or previa.incluidos == 0) and previa is not None:
             st.session_state["lc_nonce"] = n + 1
             ejecutar(svc.generar_lista_compra, familia_id(), rango[0], rango[1], nombre=nombre,
@@ -1225,7 +1229,7 @@ def ventana_supermercados() -> None:
 
 @st.fragment
 def encabezado_compras(hay_articulos: bool) -> None:
-    """Título a la izquierda y, a la derecha, "Generar lista", "Marcar artículos" y "Agregar artículo", que
+    """Título a la izquierda y, a la derecha, "Lista del menú", "Marcar faltantes" y "Agregar artículo", que
     abren su ventana corrediza. Es un fragmento: abrir una ventana no vuelve a cargar la lista de detrás; lo que
     guarda recarga la página completa (`st.rerun()`)."""
     recargar_si_pedido()
@@ -1237,9 +1241,9 @@ def encabezado_compras(hay_articulos: bool) -> None:
         return
     sin_art = None if hay_articulos else "Primero crea artículos en 'Artículos y Despensa'."
     with c[1], st.container(horizontal=True, horizontal_alignment="right", gap="small"):
-        generar = st.button(":material/add: Generar lista", type="primary", key="lc_btn_generar",
+        generar = st.button(":material/add: Lista del menú", type="primary", key="lc_btn_generar",
                             help="Lista semanal, quincenal o mensual a partir del menú y el stock")
-        marcar = st.button(":material/checklist: Marcar artículos", key="lc_btn_marcar", disabled=not hay_articulos,
+        marcar = st.button(":material/checklist: Marcar faltantes", key="lc_btn_marcar", disabled=not hay_articulos,
                            help=sin_art or "Recorre los artículos y marca lo que falta para la próxima lista")
         agregar = st.button(":material/edit_note: Agregar artículo", key="lc_btn_agregar", disabled=not hay_articulos,
                             help=sin_art or "Agrega a mano lo que se te acabó a una lista")
@@ -1269,7 +1273,7 @@ def render(db) -> None:
 
     if not listas:
         st.info("Aún no hay listas de compras." if en_lectura() else
-                "Aún no hay listas de compras. Genera una con «Generar lista» o agrega un artículo con "
+                "Aún no hay listas de compras. Crea una con «Lista del menú» o agrega un artículo con "
                 "«Agregar artículo», arriba.")
         return
     por_id = {l.ListaCompraId: l for l in listas}

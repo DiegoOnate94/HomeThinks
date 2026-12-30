@@ -141,12 +141,15 @@ def _texto(valor: Optional[str], campo: str, largo: int, *, obligatorio: bool = 
     return v
 
 
+_ENLACES = frozenset("a al con de del e el en la las los o para por sin u y".split())
+
+
 def nombre_propio(texto: Optional[str]) -> Optional[str]:
-    """Primera letra de cada palabra en mayúscula; el resto se deja como se escribió (respeta siglas como
+    """Primera letra de cada palabra en mayúscula, menos los enlaces escritos en minúscula («Arroz con Pollo»); el resto se deja como se escribió (respeta siglas como
     'BBQ'). Normaliza los espacios repetidos. Se aplica a los nombres de artículos y recetas."""
     if texto is None:
         return None
-    return " ".join(p[:1].upper() + p[1:] for p in texto.split())
+    return " ".join(p if i and p in _ENLACES else p[:1].upper() + p[1:] for i, p in enumerate(texto.split()))
 
 
 def clave_alfabetica(texto: Optional[str]) -> tuple:
@@ -699,8 +702,8 @@ def _fijar_zona(db: Session, familia_id: int, zona: str) -> None:
 
 def crear_familia(db: Session, usuario_id: int, nombre: str, personal: bool = False,
                   zona: str = reloj.ZONA_DEFECTO) -> Familia:
-    """Crea la familia con el usuario como propietario y administrador, la cuenta principal en $ 0 y la
-    categoría de alimentación. Una familia personal no admite más miembros. `zona`: una de `reloj.ZONAS`."""
+    """Crea la familia con el usuario como propietario y administrador, la cuenta principal en $ 0 y unas
+    categorías básicas. Una familia personal no admite más miembros. `zona`: una de `reloj.ZONAS`."""
     with _transaccion(db, exigir_rol=False):
         _usuario_activo(db, usuario_id)
         familia = Familia(UsuarioId=usuario_id, FamiliaNombre=_validar_nombre_familia(db, usuario_id, nombre),
@@ -8149,25 +8152,48 @@ def _sub_gasto_activa(sub: SubCategoria) -> SubCategoria:
     return sub
 
 
-def _categoria_gasto(db: Session, familia_id: int, categoria) -> Categoria:
-    """La categoría de gasto activa con ese id, o con ese nombre (sin distinguir mayúsculas); si es un nombre
-    que no existe, la crea (dentro de una transacción)."""
+def _categoria_de_tipo(db: Session, familia_id: int, categoria, tipo_id: int = TIPO_MOVIMIENTO_GASTO_ID) -> Categoria:
+    """La categoría activa de ese tipo (gasto o ingreso) con ese id, o con ese nombre (sin distinguir mayúsculas); si
+    es un nombre que no existe, la crea (dentro de una transacción)."""
     if isinstance(categoria, int):
         cat = _get_categoria(db, familia_id, categoria)
-        if cat.TipoMovimientoId != TIPO_MOVIMIENTO_GASTO_ID or cat.CategoriaEstado != "A":
-            raise ServiceError(f"'{cat.CategoriaNombre}' no es una categoría de gasto activa.")
+        if cat.TipoMovimientoId != tipo_id or cat.CategoriaEstado != "A":
+            raise ServiceError(f"'{cat.CategoriaNombre}' no es una categoría de "
+                               f"{NOMBRE_TIPO_MOVIMIENTO[tipo_id].lower()} activa.")
         return cat
     nombre = _texto(categoria, "Categoría", 100, obligatorio=True)
     for cat in db.scalars(select(Categoria).where(
-            Categoria.FamiliaId == familia_id, Categoria.TipoMovimientoId == TIPO_MOVIMIENTO_GASTO_ID,
+            Categoria.FamiliaId == familia_id, Categoria.TipoMovimientoId == tipo_id,
             Categoria.CategoriaEstado == "A")):
         if cat.CategoriaNombre.casefold() == nombre.casefold():  # casefold: lower() de SQLite no cambia tildes
             return cat
-    cat = Categoria(FamiliaId=familia_id, TipoMovimientoId=TIPO_MOVIMIENTO_GASTO_ID, CategoriaNombre=nombre,
+    cat = Categoria(FamiliaId=familia_id, TipoMovimientoId=tipo_id, CategoriaNombre=nombre,
                     CategoriaColor=COLOR_DEFECTO, CategoriaEstado="A")
     db.add(cat)
     db.flush()
     return cat
+
+
+def crear_clasificacion(db: Session, familia_id: int, tipo, categoria: str,
+                        subcategoria: Optional[str] = None) -> tuple[int, Optional[int]]:
+    """Desde el formulario de un gasto o ingreso: la categoría con ese nombre (se crea si no existe) y su subcategoría,
+    en una transacción. Si ya existían, devuelve esas mismas. En un gasto la subcategoría es obligatoria: es la que
+    cuenta en el presupuesto. Devuelve (CategoriaId, SubCategoriaId o None)."""
+    tipo_id = _tipo_movimiento(tipo)
+    nombre_cat = _texto(categoria, "Categoría", 100, obligatorio=True)
+    nombre = _texto(subcategoria, "Subcategoría", 100, obligatorio=tipo_id == TIPO_MOVIMIENTO_GASTO_ID)
+    with _transaccion(db):
+        cat = _categoria_de_tipo(db, familia_id, nombre_cat, tipo_id)
+        sub = None
+        if nombre:
+            sub = next((s for s in subcategorias_activas(cat)
+                        if s.SubCategoriaNombre.casefold() == nombre.casefold()), None)
+            if sub is None:
+                sub = SubCategoria(CategoriaId=cat.CategoriaId, SubCategoriaNombre=nombre, SubCategoriaEstado="A")
+                db.add(sub)
+                db.flush()
+        ids = cat.CategoriaId, sub.SubCategoriaId if sub is not None else None
+    return ids
 
 
 def definir_presupuesto(db: Session, familia_id: int, anio: int, mes: int, monto, *,
@@ -8187,7 +8213,7 @@ def definir_presupuesto(db: Session, familia_id: int, anio: int, mes: int, monto
         if subcategoria_id is not None:
             sub = _sub_gasto_activa(_get_subcategoria(db, familia_id, int(subcategoria_id)))
         else:
-            cat = _categoria_gasto(db, familia_id, categoria)
+            cat = _categoria_de_tipo(db, familia_id, categoria)
             nombre = _texto(subcategoria_nueva, "Subcategoría", 100, obligatorio=True)
             if any(s.SubCategoriaNombre.casefold() == nombre.casefold() for s in subcategorias_activas(cat)):
                 raise ServiceError(f"'{cat.CategoriaNombre}' ya tiene la subcategoría '{nombre}'. "

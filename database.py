@@ -189,10 +189,30 @@ def _seed_finanzas(db: Session) -> None:
     _marcar_manuales_listas(db)
 
 
+# Además de «Alimentación › Supermercado y Despensa»: (tipo, categoría, color, subcategorías).
+CATEGORIAS_BASICAS = (
+    (TIPO_MOVIMIENTO_GASTO_ID, "Vivienda", "#1E293B", ("Arriendo o cuota", "Servicios públicos")),
+    (TIPO_MOVIMIENTO_GASTO_ID, "Transporte", "#0369A1", ("Bus y taxi", "Gasolina")),
+    (TIPO_MOVIMIENTO_GASTO_ID, "Salud", "#15803D", ("Citas y medicinas",)),
+    (TIPO_MOVIMIENTO_GASTO_ID, "Ocio", "#B45309", ("Salidas y restaurantes",)),
+    (TIPO_MOVIMIENTO_INGRESO_ID, "Salario", "#15803D", ()),
+)
+
+
 def sembrar_familia(db: Session, familia_id: int, usuario_id: int) -> None:
-    """Datos con los que arranca una familia (idempotente): categoría de alimentación y cuenta principal.
+    """Datos con los que arranca una familia (idempotente): categorías básicas y cuenta principal.
     No confirma la transacción."""
     from models import Categoria, Cuenta, SubCategoria
+
+    # Las básicas, solo si la familia aún no tiene ninguna: si las cambió o las borró, no se recrean.
+    if db.scalars(select(Categoria.CategoriaId).where(Categoria.FamiliaId == familia_id)).first() is None:
+        for tipo_id, nombre, color, subs in CATEGORIAS_BASICAS:
+            cat = Categoria(FamiliaId=familia_id, TipoMovimientoId=tipo_id, CategoriaNombre=nombre,
+                            CategoriaColor=color, CategoriaEstado="A")
+            db.add(cat)
+            db.flush()
+            db.add_all(SubCategoria(CategoriaId=cat.CategoriaId, SubCategoriaNombre=s, SubCategoriaEstado="A")
+                       for s in subs)
 
     categoria = db.scalars(
         select(Categoria).where(Categoria.FamiliaId == familia_id,

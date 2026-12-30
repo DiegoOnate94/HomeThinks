@@ -155,7 +155,7 @@ def form_articulo_ingrediente(rid: int, pasillos: list[str]) -> None:
                                        help="Precio por unidad del artículo. En 0 queda sin precio.")
             nota = st.text_input("Nota", placeholder="Opcional", key=f"ing_nuevo_nota_{rid}_{n}")
             maneja_inv = st.checkbox(
-                "Maneja inventario", value=True, key=f"ing_nuevo_inv_{rid}_{n}",
+                "Llevar la cuenta de cuánto queda", value=True, key=f"ing_nuevo_inv_{rid}_{n}",
                 help="Se descuenta al preparar comidas. Desmárcalo para artículos que compras por bolsa o paquete "
                      "y agregas a mano a la lista de compras cuando se acaban (ej. arroz).")
             crear = st.form_submit_button(":material/add: Crear y añadir")

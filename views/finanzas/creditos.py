@@ -274,20 +274,22 @@ def indicadores(credito) -> None:
     # Con key: los valores pueden pasar a otra línea ("17 años y / 9 meses") en vez de cortarse (ver styles.py).
     with st.container(key=f"cred_ind_{credito.CreditoId}"):
         c = st.columns(3)
-    c[0].metric("Cuotas ahorradas", f"{ind.cuotas_ahorradas}",
+    c[0].metric("Tiempo restante", _tiempo(ind.cuotas_pendientes), delta_color="off",
+                delta=f"Termina {ind.fecha_fin.strftime('%m/%Y')}" if ind.fecha_fin else None,
+                help=f"{ind.cuotas_pendientes} cuotas pendientes.")
+    if not ind.cuotas_ahorradas and abs(ind.ahorro) < 1:
+        return  # sin abonos no hay nada ahorrado: dos ceros no dicen nada
+    c[1].metric("Cuotas ahorradas", f"{ind.cuotas_ahorradas}",
                 delta=f"{ind.plazo_proyectado} de {ind.plazo_original} pactadas" if ind.cuotas_ahorradas else None,
                 delta_color="off",
                 help="Plazo pactado − plazo proyectado con la cuota actual (por abonos y subsidios a capital).")
     # Espacio duro: el monto no se parte entre "$" y la cifra cuando el valor pasa a otra línea.
-    c[1].metric("Ahorro frente a lo pactado", moneda(ind.ahorro).replace(" ", " "), delta_color="off",
+    c[2].metric("Ahorro frente a lo pactado", moneda(ind.ahorro).replace(" ", " "), delta_color="off",
                 delta=f"{porcentaje(100 * ind.ahorro / ind.costo_esperado, 0)} menos en intereses y seguros"
                 if ind.costo_esperado > 0 and ind.ahorro > 0 else None,
                 help=f"Intereses + seguros del plan original ({ind.plazo_original} cuotas de "
                      f"{moneda(credito.CreditoCuotaOriginal or credito.CreditoCuotaValor)} + seguros): "
                      f"{moneda(ind.costo_esperado)}. Pagados + proyectados ahora: {moneda(ind.costo_real)}.")
-    c[2].metric("Tiempo restante", _tiempo(ind.cuotas_pendientes), delta_color="off",
-                delta=f"Termina {ind.fecha_fin.strftime('%m/%Y')}" if ind.fecha_fin else None,
-                help=f"{ind.cuotas_pendientes} cuotas pendientes.")
 
 
 def form_pagar(credito, cuentas: list, subcategorias: list) -> None:
@@ -536,7 +538,7 @@ def tarjeta_credito(credito, cuentas: list) -> None:
                    f"Cuota sin seguros: {moneda(credito.CreditoCuotaValor)} · Día de pago: "
                    f"{credito.CreditoDiaPago or '—'} · {_texto_seguros(credito)}")
         st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
-                    "color:#64748B'>:material/trending_up: Indicadores frente al plan original</small>",
+                    "color:#64748B'>:material/trending_up: Avance del crédito</small>",
                     unsafe_allow_html=True)
         indicadores(credito)
         # Con key: en la pestaña de proyección, styles.py oculta los botones de abajo (actúan sobre el crédito real).

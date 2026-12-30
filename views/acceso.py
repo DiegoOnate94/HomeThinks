@@ -151,12 +151,15 @@ def _boton_salir(texto: str = ":material/logout: Cerrar sesión") -> None:
         st.rerun()
 
 
-def _entrar(usuario, recordar: bool = False) -> None:
+def _entrar(usuario, recordar: bool = False, clave_nueva: str | None = None) -> None:
+    """`clave_nueva`: la que se acaba de crear en el primer uso; así _renovar() pide solo el código, sin repetirla."""
     with SessionLocal() as db:
         familias = svc.listar_familias(db, usuario.UsuarioId)
     abrir_sesion(usuario.UsuarioId, familias[0].familia_id if familias else None)
     if recordar:
         st.session_state["_recordar"] = int(time.time()) + svc.RECORDAR_DIAS * 86400
+    if clave_nueva:
+        st.session_state["acc_actual"], st.session_state["acc_clave_guardada"] = clave_nueva, True
     st.rerun()
 
 
@@ -379,7 +382,7 @@ def _primer_uso() -> None:
         except svc.ServiceError as e:
             errores.error(str(e))
             return
-    _entrar(usuario)
+    _entrar(usuario, clave_nueva=clave)
 
 
 def _texto_invitacion(inv: svc.InvitacionVista) -> None:
