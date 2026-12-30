@@ -87,7 +87,7 @@ def _opciones(u: svc.UsoApp) -> None:
                   "Texto": _duracion(o.tiempo) if por_tiempo else str(o.veces), "Veces abierta": o.veces,
                   "Personas": o.personas, "Tiempo": _duracion(o.tiempo)} for o in usadas]
         _barras(pd.DataFrame(filas), "Opción", ["Veces abierta", "Personas", "Tiempo"])
-        st.caption("No cuenta el Dashboard cuando la app lo muestra sola al entrar." if not por_tiempo
+        st.caption("No cuenta Inicio cuando la app lo muestra sola al entrar." if not por_tiempo
                    else "Tiempo aproximado, según la actividad en cada opción.")
         if sin_uso := [o.nombre for o in u.opciones if not o.veces and not o.tiempo]:
             st.caption(f"**Sin abrir en el periodo:** {', '.join(sin_uso)}.")
@@ -162,8 +162,8 @@ def _personas(u: svc.UsoApp) -> None:
             st.caption(f"{plural(nunca, 'persona')} sin conexiones desde que se empezó a medir.")
 
 
-def render(db, opciones: list[str]) -> None:
-    """`opciones`: las del menú que se comparan (app.py)."""
+def render(db, opciones: dict[str, str]) -> None:
+    """`opciones`: las del menú que se comparan, {texto guardado en UsoVisita: nombre que se muestra} (app.py)."""
     styles.render_page_header(TITULO, SUBTITULO)
     if not svc.es_admin_app(db, usuario_id()):
         st.error("Solo el administrador de la app puede ver esta sección.", icon=":material/error:")
@@ -172,7 +172,11 @@ def render(db, opciones: list[str]) -> None:
     yo = usuario_id()
     dias, quien = _filtros(svc.nombres_usuarios(db, yo))
     incluir = {TODOS: None, SIN_MI: lambda uid: uid != yo}.get(quien, lambda uid: uid == quien)
-    u = svc.analizar_uso(db, yo, opciones, dias, incluir)
+    u = svc.analizar_uso(db, yo, list(opciones), dias, incluir)
+    for o in u.opciones:
+        o.nombre = opciones[o.nombre]
+    for p in u.personas:
+        p.favorita = opciones.get(p.favorita)
     if u.medido_desde is None:
         st.info("Las conexiones se empiezan a medir desde ahora: aquí irán apareciendo a medida que se use la app.",
                 icon=":material/info:")

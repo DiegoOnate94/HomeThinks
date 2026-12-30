@@ -114,9 +114,10 @@ MODULO_ADMIN = ("Administrador", "admin_panel_settings", {
 CUENTA = "Mi Cuenta"
 
 
-def _opciones_medidas() -> list[str]:
-    """Las opciones que compara «Uso de la App»: todas menos las del administrador."""
-    return [o for mod, (_, _, ops) in MODULOS.items() if mod != "admin" for o in ops] + [CUENTA]
+def _opciones_medidas() -> dict[str, str]:
+    """Las opciones que compara «Uso de la App», con el nombre que se ve en el menú: todas menos las del administrador."""
+    return {o: titulo if mod in DIRECTOS else o
+            for mod, (titulo, _, ops) in MODULOS.items() if mod != "admin" for o in ops} | {CUENTA: CUENTA}
 
 
 # Íconos de línea (Material Symbols Rounded, incluidos en Streamlit): uno distinto por opción.

@@ -1234,7 +1234,6 @@ def crear_categoria_aqui(tipo: str, categorias: Iterable[str], key: str) -> None
     n = st.session_state.get(f"{key}_n", 0)  # va en las claves: al crear, los campos quedan vacíos y se pliega
     gasto = tipo == "Gasto"
     with st.expander("¿No está la que buscas? Crear una", key=f"{key}_exp_{n}"):
-        # Sin accept_new_options: si no se pulsa Enter, el selector borra lo escrito al pasar a otro campo.
         nueva = "Una categoría nueva"
         en = st.selectbox("Crear en", [nueva, *categorias], key=f"{key}_en_{n}")
         c = st.columns(2)

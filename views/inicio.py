@@ -503,9 +503,9 @@ def _grilla_menu(db, hoy: date, lectura: bool) -> None:
     if st.button(":material/calendar_month: " + ("Ver el planificador" if lectura else "Planificar menú"), key="ini_ir_menu", width="stretch",
                  on_click=_ir_menu, args=(dias[0],)):
         st.rerun()  # sale del fragmento: sin esto solo se volvería a dibujar la tarjeta
-    # Borde izquierdo del color de cada receta, como .ht-comida en la grilla del Planificador.
+    # Borde izquierdo del color de cada receta, como en la grilla del Planificador.
     st.html("<style>" + "".join(
-        f"[class*='st-key-ini_{'hecha' if m.MenuDiaPreparado else 'comida'}_{m.MenuDiaId}'] button"
+        f".st-key-ini_{'hecha' if m.MenuDiaPreparado else 'comida'}_{m.MenuDiaId} button"
         f"{{border-left-color:{escape(color_ui(m.receta.RecetaColorUI))} !important}}" for m in comidas) + "</style>")
     if elegida is not None:
         _ventana_comida(elegida.MenuDiaId, elegida.MenuDiaFecha, elegida.MenuMomento, elegida.receta.RecetaNombre,
@@ -578,8 +578,10 @@ def render(db) -> None:
         with seccion_segura("la guía de primeros pasos", db):
             _guia(r.guia)
 
-    # Primera fila: menú de varios días y calendario (en el teléfono se apilan).
-    c = st.columns([3, 2])
+    # Primera fila: menú de varios días y calendario. En el teléfono todo se apila y styles.py cambia el orden (claves
+    # ini_dia, ini_fin, ini_cocina e ini_graficos): saldo, vencimientos, menú, calendario, presupuesto, cocina y gráficos.
+    with st.container(key="ini_dia"):
+        c = st.columns([3, 2])
     with c[0]:
         _menu_dias(r.hoy, lectura)
     with c[1], seccion_segura("el calendario", db):
@@ -602,8 +604,7 @@ def render(db) -> None:
                    f"({lista}).")
 
     _seccion("Finanzas")
-    # En móvil los gráficos pasan al final (styles.py, .st-key-ini_graficos): primero lo diario, vencimientos y
-    # menú de hoy. El título "Tendencias" solo se ve en móvil, donde quedan separados de Finanzas.
+    # En móvil los gráficos pasan al final (styles.py, .st-key-ini_graficos). El título "Tendencias" solo se ve en móvil, donde quedan separados de Finanzas.
     with st.container(key="ini_graficos"):
         st.markdown("<div class='ht-section-title ht-solo-movil'>Tendencias</div>", unsafe_allow_html=True)
         c = st.columns([3, 2])
@@ -611,14 +612,16 @@ def render(db) -> None:
             _grafico_tendencia(r)
         with c[1], seccion_segura("los gastos por categoría", db):
             _grafico_categorias(r)
-    c = st.columns(2)
+    with st.container(key="ini_fin"):
+        c = st.columns(2)
     with c[0], seccion_segura("los vencimientos", db):
         _vencimientos(r)
     with c[1], seccion_segura("el presupuesto", db):
         _presupuesto(r)
 
-    _seccion("Cocina")
-    c = st.columns(2)
+    with st.container(key="ini_cocina"):
+        _seccion("Cocina")
+        c = st.columns(2)
     with c[0], seccion_segura("la despensa", db):
         _despensa(r)
     with c[1], seccion_segura("las listas de compras", db):

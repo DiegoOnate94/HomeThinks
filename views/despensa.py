@@ -27,7 +27,7 @@ AYUDA_PASILLO = (
     "- **Presupuesto:** con el botón «Pasillos» le asignas a cada pasillo una categoría del presupuesto. "
     "Al cerrar una compra, lo de cada pasillo se registra como gasto en su categoría (por ejemplo, el aseo "
     "aparte del mercado).\n\n"
-    "Elige uno de la lista o escribe el nombre de uno nuevo y pulsa Enter."
+    "Elige uno de la lista o escribe el nombre de uno nuevo."
 )
 
 

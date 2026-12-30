@@ -230,8 +230,8 @@ def form_presupuesto(db, anio: int, mes: int, ejecucion) -> None:
             c = st.columns(2)
         elegida = c[0].selectbox("Categoría", list(cats), index=None, accept_new_options=True, key="pre_def_cat",
                                  placeholder="Elige o escribe una nueva",
-                                 help="Una categoría de gasto existente, o escribe el nombre de una nueva y pulsa "
-                                      "Enter. Agrupa subcategorías en los reportes.")
+                                 help="Una categoría de gasto existente, o escribe el nombre de una nueva. "
+                                      "Agrupa subcategorías en los reportes.")
         categoria = cats.get(elegida, elegida)
         sub_nueva = c[1].text_input("Nombre de la subcategoría", key="pre_def_sub_nueva",
                                     placeholder="Ej: Mercado, Aseo")

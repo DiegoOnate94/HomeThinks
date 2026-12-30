@@ -1526,7 +1526,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   min-height: 2.1rem;
   padding: 0.15rem 0.6rem;
 }
-/* Menú de varios días: grilla días × momentos como .ht-semana del Planificador, con botones */
+/* Menú de varios días: grilla días × momentos como la «Vista de la semana» del Planificador */
 .st-key-ini_semana {
   gap: 0 !important;
   overflow-x: auto;
@@ -1575,7 +1575,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   color: var(--steel-mist);
   padding: 2px 6px;
 }
-:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button {
+:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"], [class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button {
   justify-content: flex-start !important;
   min-height: 0 !important;
   padding: 2px 6px !important;
@@ -1584,24 +1584,24 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   border-radius: 4px !important;
   color: var(--slate-charcoal) !important;
 }
-:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button > div {
+:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"], [class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button > div {
   justify-content: flex-start !important;
   min-width: 0;
 }
-:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button p {
+:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"], [class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button p {
   font-size: 0.8rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-[class*="st-key-ini_hecha_"] button {
+:is([class*="st-key-ini_hecha_"], [class*="st-key-menu_hecha_"]) button {
   opacity: 0.55;
 }
-[class*="st-key-ini_hecha_"] button p {
+:is([class*="st-key-ini_hecha_"], [class*="st-key-menu_hecha_"]) button p {
   text-decoration: line-through;
 }
 @media (hover: hover) and (pointer: fine) {
-  :is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button:hover {
+  :is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"], [class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button:hover {
     background-color: rgba(191, 161, 129, 0.18) !important;
   }
 }
@@ -3226,81 +3226,112 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   .st-key-menu_conf_par2_botones [data-testid="stColumn"]:nth-child(1) {
     grid-column: 1 / -1;
   }
-  /* Grilla de la semana: el momento queda fijo al desplazarla de lado */
-  .ht-semana :is(th:first-child, td.ht-momento) {
+}
+/* ---------- Planificador: semana en grilla (días × momentos) ---------- */
+[class*="st-key-menu_grilla_"] {
+  overflow-x: auto;
+}
+[class*="st-key-menu_grilla_"] [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0 !important;
+}
+/* Los nombres de receta van completos, en varias líneas si hace falta */
+:is([class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button p {
+  white-space: normal;
+  text-align: left;
+}
+.ht-dia-libre {
+  display: none;
+}
+/* Ventana de una comida: sin el margen negativo de Streamlit, que pegaba la tarjeta al botón */
+.st-key-menu_drawer_editar > [data-testid="stElementContainer"] [data-testid="stMarkdownContainer"] {
+  margin-bottom: 0 !important;
+}
+/* Pantallas anchas: cada columna trae el encabezado y una casilla por momento; con display: contents esas casillas
+   quedan en una sola grilla que se llena de arriba abajo, y así las filas se alinean entre días. */
+@media (min-width: 641px) {
+  [class*="st-key-menu_grilla_"] [data-testid="stHorizontalBlock"] {
+    display: grid !important;
+    grid-auto-flow: column;
+    grid-template-columns: 6.5rem;
+    grid-auto-columns: minmax(5.5rem, 1fr);
+    gap: 0 !important;
+  }
+  .st-key-menu_grilla_3 [data-testid="stHorizontalBlock"] {
+    grid-template-rows: repeat(4, auto);
+  }
+  .st-key-menu_grilla_4 [data-testid="stHorizontalBlock"] {
+    grid-template-rows: repeat(5, auto);
+  }
+  [class*="st-key-menu_grilla_"] [data-testid="stColumn"],
+  [class*="st-key-menu_grilla_"] [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    display: contents !important;
+  }
+  [class*="st-key-menu_grilla_"] [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > * {
+    width: auto !important;
+    min-width: 0;
+    padding: 0.35rem 0.3rem 0.35rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  [class*="st-key-menu_cel_"] {
+    gap: 0.25rem !important;
+  }
+  /* El momento queda fijo si la grilla se desplaza de lado */
+  [class*="st-key-menu_grilla_"] [data-testid="stColumn"]:first-child > [data-testid="stVerticalBlock"] > * {
     position: sticky;
     left: 0;
     z-index: 1;
     background-color: var(--pure-white);
   }
-  /* Con los bordes unidos (collapse) asoma una franja a la izquierda de la columna fija */
-  .ht-semana table {
-    border-collapse: separate !important;
-    border-spacing: 0;
-    border-left: none !important;
+}
+/* Teléfono: un bloque por día con sus comidas, el momento a la izquierda; las casillas vacías no se ven */
+@media (max-width: 640px) {
+  [class*="st-key-menu_grilla_"] [data-testid="stHorizontalBlock"] {
+    gap: 0 !important;
   }
-  .ht-semana :is(th, td) {
-    border-left: none !important;
-    border-top: none !important;
+  [class*="st-key-menu_grilla_"] [data-testid="stColumn"]:first-child,
+  [class*="st-key-menu_grilla_"] [data-testid="stElementContainer"]:has(.ht-ini-vacio) {
+    display: none;
   }
-}
-/* ---------- Planificador: semana en grilla (días × momentos) ---------- */
-.ht-semana {
-  overflow-x: auto;
-  margin-bottom: 0.5rem;
-}
-.ht-semana table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-  min-width: 640px;
-  font-size: 0.8rem;
-}
-.ht-semana th {
-  font-weight: 700;
-  font-size: 0.7rem;
-  letter-spacing: 1.2px;
-  text-transform: uppercase;
-  color: var(--label-color);
-  padding: 0.35rem 0.25rem;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-}
-/* Con table-layout: fixed el ancho sale de la primera fila: sin esto "Desayuno" pisa la columna siguiente */
-.ht-semana th:first-child {
-  width: 6.5rem;
-}
-.ht-semana th.ht-hoy {
-  color: var(--slate-charcoal);
-  border-bottom: 2px solid var(--muted-gold);
-}
-.ht-semana td {
-  vertical-align: top;
-  padding: 0.25rem;
-  border-bottom: 1px solid var(--border);
-}
-.ht-semana td.ht-momento {
-  width: 6.5rem;
-  font-weight: 600;
-  color: var(--subtitle-color);
-  white-space: nowrap;
-}
-.ht-semana .ht-comida {
-  border-left: 4px solid var(--muted-gold);
-  border-radius: 4px;
-  padding: 2px 6px;
-  margin-bottom: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--slate-charcoal);
-}
-.ht-semana .ht-comida.ht-hecha {
-  opacity: 0.55;
-  text-decoration: line-through;
-}
-.ht-semana .ht-vacio {
-  color: var(--steel-mist);
+  [class*="st-key-menu_grilla_"] [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {
+    gap: 0.3rem !important;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  [class*="st-key-menu_grilla_"] [data-testid="stColumn"]:last-child > [data-testid="stVerticalBlock"] {
+    border-bottom: none;
+  }
+  .ht-dia-libre {
+    display: inline;
+    margin-left: 0.6rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--subtitle-color);
+  }
+  [class*="st-key-menu_cel_"] {
+    position: relative;
+    padding-left: 5.5rem;
+    gap: 0.25rem !important;
+  }
+  [class*="st-key-menu_cel_"]::before {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--subtitle-color);
+  }
+  [class*="st-key-menu_cel_D_"]::before { content: "Desayuno"; }
+  [class*="st-key-menu_cel_A_"]::before { content: "Almuerzo"; }
+  [class*="st-key-menu_cel_C_"]::before { content: "Cena"; }
+  [class*="st-key-menu_cel_S_"]::before { content: "Snack"; }
+  :is([class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button {
+    min-height: 2.75rem !important;
+  }
+  :is([class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button p {
+    font-size: 0.9rem;
+  }
 }
 .st-key-art_cab {
   background-color: var(--pure-white);
@@ -3339,13 +3370,41 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 .ht-solo-movil {
   display: none;
 }
-/* Dashboard en móvil: los gráficos van al final, después de vencimientos, presupuesto y cocina */
+/* Dashboard en móvil: después del saldo, vencimientos, menú y calendario, presupuesto, cocina y los gráficos al final.
+   Vencimientos y presupuesto son dos columnas de la misma fila: con display: contents cada una se ordena aparte. */
 @media (max-width: 640px) {
   .ht-solo-movil {
     display: block;
   }
-  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_graficos) {
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_fin),
+  .st-key-ini_fin,
+  .st-key-ini_fin > [data-testid="stLayoutWrapper"],
+  .st-key-ini_fin > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    display: contents !important;
+  }
+  .st-key-ini_fin > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
     order: 1;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+  }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_dia) {
+    order: 2;
+  }
+  .st-key-ini_fin > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+    order: 3;
+  }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_cocina) {
+    order: 4;
+  }
+  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_graficos) {
+    order: 5;
+  }
+  /* Calendario: solo la semana de hoy y la siguiente; el mes completo está en «Abrir calendario» */
+  .st-key-ini_cal_grid > [data-testid="stLayoutWrapper"]:has([class*="st-key-ini_cd_"]):not(:has([class*="_hoy"])) {
+    display: none;
+  }
+  .st-key-ini_cal_grid > [data-testid="stLayoutWrapper"]:has([class*="_hoy"]) + [data-testid="stLayoutWrapper"] {
+    display: flex !important;
   }
 }
 /* Leyenda de los gráficos del Dashboard. Con algo debajo (el botón del calendario), sin el margen de -1rem de
@@ -5004,6 +5063,29 @@ _NUBE_SCRIPT = """<script>
 </script>"""
 
 
+# Selectores que admiten un nombre nuevo (accept_new_options): Streamlit solo guarda lo escrito con Enter o al tocar
+# «Add: …», y lo borra al pasar a otro campo. Aquí se elige esa opción al salir (o la que ya existe con ese nombre, sin
+# distinguir mayúsculas ni tildes). Con Escape se descarta. Los demás selectores no tienen la opción __creatable__.
+_NUEVOS_SCRIPT = """<script>(() => {
+  if (window.__htNuevos) return;
+  window.__htNuevos = true;
+  const plano = t => t.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLowerCase();
+  const elegir = (campo, destino) => {
+    if (!campo.matches?.('[role="combobox"][aria-controls]') || !campo.value.trim()) return;
+    const lista = document.getElementById(campo.getAttribute('aria-controls'));
+    const nueva = lista?.querySelector('[data-key="__creatable__"]');
+    if (!nueva || (destino && lista.contains(destino))) return;
+    const igual = [...lista.querySelectorAll('[role="option"]')]
+      .find(o => o !== nueva && plano(o.textContent) === plano(campo.value));
+    (igual || nueva).click();
+  };
+  // isTrusted: la lista simula salidas del campo mientras se escribe
+  document.addEventListener('focusout', e => { if (e.isTrusted) elegir(e.target, e.relatedTarget); }, true);
+  // Tab: el selector descarta lo escrito antes de perder el foco
+  document.addEventListener('keydown', e => { if (e.key === 'Tab') elegir(e.target); }, true);
+})();</script>"""
+
+
 def apply_custom_styles() -> None:
     """Inyecta las fuentes y el CSS global del sistema de diseño. Llamar una vez por ejecución."""
     if hasattr(st, "html"):
@@ -5013,6 +5095,7 @@ def apply_custom_styles() -> None:
         st.html(_HOJA_SCRIPT, unsafe_allow_javascript=True)
         st.html(_MILES_SCRIPT, unsafe_allow_javascript=True)
         st.html(_NUBE_SCRIPT, unsafe_allow_javascript=True)
+        st.html(_NUEVOS_SCRIPT, unsafe_allow_javascript=True)
     else:
         st.markdown(STYLE_BLOCK, unsafe_allow_html=True)
 

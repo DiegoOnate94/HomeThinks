@@ -307,30 +307,45 @@ def tarjeta_comida(m) -> str:
 MOMENTOS_GRILLA = ["D", "A", "C"]  # el snack solo aparece si hay alguno en el rango
 
 
-def grilla_semana(desde: date, hasta: date, hoy: date, por_dia: dict) -> str:
-    """Tabla HTML días × momentos con el nombre de cada receta (se desplaza en horizontal en móvil)."""
-    dias = [desde + timedelta(days=i) for i in range((hasta - desde).days + 1)]
-    momentos = MOMENTOS_GRILLA + (["S"] if any(m.MenuMomento == "S" for ms in por_dia.values() for m in ms)
-                                  else [])
-    cab = "".join(f"<th class='{'ht-hoy' if d == hoy else ''}'>{DIAS[d.weekday()][:3]} {d.day}</th>" for d in dias)
-    filas = []
-    for mo in momentos:
-        celdas = []
-        for d in dias:
-            comidas = [m for m in por_dia.get(d, []) if m.MenuMomento == mo]
-            if not comidas:
-                celdas.append("<td><span class='ht-vacio'>—</span></td>")
-                continue
-            celdas.append("<td>" + "".join(
-                f"<div class='ht-comida{' ht-hecha' if m.MenuDiaPreparado else ''}' "
-                f"style='border-left-color:{escape(color_ui(m.receta.RecetaColorUI))}' "
-                f"title='{escape(m.receta.RecetaNombre)} · {plural(m.MenuComensales, 'comensal', 'comensales')}"
-                f"{' · preparada' if m.MenuDiaPreparado else ''}'>{escape(m.receta.RecetaNombre)}</div>"
-                for m in comidas) + "</td>")
-        filas.append(f"<tr><td class='ht-momento'>{icono_html(ICONO_MOMENTO.get(mo, 'restaurant'))} "
-                     f"{escape(svc.MOMENTOS.get(mo, mo))}</td>{''.join(celdas)}</tr>")
-    return (f"<div class='ht-semana'><table><thead><tr><th></th>{cab}</tr></thead>"
-            f"<tbody>{''.join(filas)}</tbody></table></div>")
+@st.fragment
+def grilla_semana(dias: list[date], hoy: date, comidas: list[tuple]) -> None:
+    """Días × momentos. Cada comida es un botón que abre su ventana (preparar, editar o quitar): por eso no se repiten
+    en una lista debajo. Es un fragmento: al pulsar una no se recarga la página.
+    `comidas`: (id, fecha, momento, receta, color, comensales, preparada, nota).
+
+    Se dibuja por columnas, una por día, y styles.py las alinea en filas; en el teléfono cada día queda como un bloque
+    con sus comidas. Para que cuadre, cada columna lleva siempre el encabezado y un solo elemento por momento."""
+    momentos = MOMENTOS_GRILLA + (["S"] if any(m[2] == "S" for m in comidas) else [])
+    elegida = None
+    with st.container(key=f"menu_grilla_{len(momentos)}"):
+        cols = st.columns([1] * (len(dias) + 1), gap="small")
+        cols[0].markdown("<div class='ht-ini-th'>&nbsp;</div>", unsafe_allow_html=True)
+        for mo in momentos:
+            cols[0].markdown(f"<div class='ht-ini-momento'>{icono_html(ICONO_MOMENTO.get(mo, 'restaurant'))} "
+                             f"{escape(svc.MOMENTOS.get(mo, mo))}</div>", unsafe_allow_html=True)
+        for col, d in zip(cols[1:], dias):
+            del_dia = [m for m in comidas if m[1] == d]
+            libre = "" if del_dia else "<span class='ht-dia-libre'>Sin comidas</span>"
+            col.markdown(f"<div class='ht-ini-th{' ht-hoy' if d == hoy else ''}'>{DIAS[d.weekday()][:3]} {d.day}"
+                         f"{libre}</div>", unsafe_allow_html=True)
+            for mo in momentos:
+                del_momento = [m for m in del_dia if m[2] == mo]
+                if not del_momento:
+                    col.markdown("<div class='ht-ini-vacio'>—</div>", unsafe_allow_html=True)
+                    continue
+                with col.container(key=f"menu_cel_{mo}_{d.isoformat()}"):
+                    for k, _, _, receta, _, comensales, preparada, nota in del_momento:
+                        ayuda = (f"{receta} · {plural(comensales, 'comensal', 'comensales')}"
+                                 + (" · preparada" if preparada else "") + (f" · {nota}" if nota else ""))
+                        with st.container(key=f"menu_{'hecha' if preparada else 'comida'}_{k}"):
+                            if st.button(receta + (" :material/sticky_note_2:" if nota else ""), key=f"menu_com_b_{k}",
+                                         type="tertiary", width="stretch", help=ayuda):
+                                elegida = k
+    st.html("<style>" + "".join(
+        f".st-key-menu_{'hecha' if m[6] else 'comida'}_{m[0]} button{{border-left-color:{escape(m[4])} !important}}"
+        for m in comidas) + "</style>")
+    if elegida is not None:
+        ventana_comida(elegida)
 
 
 # Ventanas corredizas (como en Artículos y Despensa y el Recetario): st.dialog con position="right", panel a
@@ -382,17 +397,33 @@ def ventana_eliminar(desde: date, hasta: date) -> None:
         eliminar_rango(db, desde, hasta)
 
 
-@st.dialog("Editar comida", width="medium", position="right", icon=":material/edit:")
-def ventana_editar_comida(menu_dia_id: int) -> None:
+@st.dialog("Comida del menú", width="medium", position="right", icon=":material/restaurant:")
+def ventana_comida(menu_dia_id: int) -> None:
+    """Todo lo de una comida: marcarla como preparada (o desmarcarla), editarla y quitarla. Con rol de solo lectura,
+    solo su detalle."""
     with st.container(key="menu_drawer_editar"), sesion_ventana() as db:
         try:
             m = svc.obtener_menu_dia(db, familia_id(), menu_dia_id)
         except svc.ServiceError as e:
             st.error(str(e))
             return
-        por_nombre = {r.RecetaNombre: r for r in svc.listar_recetas(db, familia_id(), con_ingredientes=False)}
+        st.markdown(f"**{fecha_larga(m.MenuDiaFecha)}**")
         st.markdown(tarjeta_comida(m), unsafe_allow_html=True)
-        form_editar_comida(m, por_nombre)
+        if en_lectura():
+            return
+        k, nombre = m.MenuDiaId, m.receta.RecetaNombre
+        if m.MenuDiaPreparado:
+            st.caption("Para editarla, primero desmárcala: vuelve a pendiente y se repone al stock lo que se descontó.")
+            if st.button(":material/undo: Desmarcar y reponer stock", key=f"unprep_v_{k}", width="stretch"):
+                desmarcar_comida(k, nombre)
+        else:
+            if st.button(":material/check_circle: Marcar como preparada", key=f"prep_v_{k}", width="stretch",
+                         help="Descuenta del stock los ingredientes de la receta para esos comensales"):
+                preparar_comida(k, nombre)
+            st.markdown("#### Editar")
+            form_editar_comida(m, {r.RecetaNombre: r for r in
+                                   svc.listar_recetas(db, familia_id(), con_ingredientes=False)})
+        quitar_comida(m, "v")
 
 
 def form_editar_comida(m, por_nombre: dict) -> None:
@@ -496,10 +527,6 @@ def render(db) -> None:
     pendientes = sum(1 for m in menu if not m.MenuDiaPreparado)
     st.caption(f"{plural(len(menu), 'comida planificada', 'comidas planificadas')} · {plural(pendientes, 'pendiente')} de preparar.")
 
-    por_dia: dict[date, list] = {}
-    for m in menu:
-        por_dia.setdefault(m.MenuDiaFecha, []).append(m)
-
     if (hasta - desde).days < 14:
         with st.container(border=True):
             with st.container(key="menu_semana"):
@@ -512,10 +539,20 @@ def render(db) -> None:
                               on_click=mover_rango, args=(None,), disabled=desde == hoy)
                     st.button(":material/chevron_right:", key="menu_sem_sig", help="Semana siguiente",
                               on_click=mover_rango, args=(7,))
-            st.markdown(grilla_semana(desde, hasta, hoy, por_dia), unsafe_allow_html=True)
-            if not en_lectura():
-                st.caption("Abajo, cada día con sus acciones: marcar como preparada, editar o quitar.")
+            if menu:
+                st.caption("Toca una comida para ver su detalle." if en_lectura() else
+                           "Toca una comida para marcarla como preparada, editarla o quitarla.")
+            with st.container(key="ht_frag_menu_grilla"):
+                grilla_semana([desde + timedelta(days=i) for i in range((hasta - desde).days + 1)], hoy,
+                              [(m.MenuDiaId, m.MenuDiaFecha, m.MenuMomento, m.receta.RecetaNombre,
+                                color_ui(m.receta.RecetaColorUI), m.MenuComensales, bool(m.MenuDiaPreparado),
+                                m.MenuDiaNota) for m in menu])
+        return
 
+    # Un rango largo no cabe en la grilla: una tarjeta por día.
+    por_dia: dict[date, list] = {}
+    for m in menu:
+        por_dia.setdefault(m.MenuDiaFecha, []).append(m)
     dia = desde
     while dia <= hasta:
         with st.container(border=True):
@@ -557,12 +594,20 @@ def fila_comida(m, k: int) -> None:
             if st.button("Desmarcar y reponer stock", key=f"unprep_{k}", type="primary"):
                 desmarcar_comida(k, m.receta.RecetaNombre)
     with c[2]:
-        boton_ventana(":material/edit: Editar", ventana_editar_comida, k, key=f"edit_menu_{k}", width="stretch",
+        boton_ventana(":material/edit: Editar", ventana_comida, k, key=f"edit_menu_{k}", width="stretch",
                       help="Ya preparada: desmárcala para editarla" if m.MenuDiaPreparado
                       else f"Editar {m.receta.RecetaNombre}", disabled=bool(m.MenuDiaPreparado))
-    with c[3].popover(":material/delete: Quitar", width="stretch", help=f"Quitar {m.receta.RecetaNombre} del menú"):
+    with c[3]:
+        quitar_comida(m)
+
+
+def quitar_comida(m, sufijo: str = "") -> None:
+    """Botón «Quitar» con su confirmación. `sufijo` distingue el de la ventana del de la fila."""
+    k = m.MenuDiaId
+    with st.popover(":material/delete: Quitar", width="stretch", help=f"Quitar {m.receta.RecetaNombre} del menú",
+                    key=f"quitar_menu{sufijo}_{k}"):
         st.write(f"¿Quitar **{m.receta.RecetaNombre}** del menú?")
         if m.MenuDiaPreparado:
             st.caption("Ya fue preparada: el stock descontado no se repone.")
-        if st.button(":material/delete: Quitar", key=f"del_menu_{k}", type="primary"):
+        if st.button(":material/delete: Quitar", key=f"del_menu{sufijo}_{k}", type="primary"):
             ejecutar(svc.eliminar_menu_dia, familia_id(), k, ok="Comida quitada del menú.")
