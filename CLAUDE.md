@@ -251,6 +251,7 @@
   - Chips: `.ht-chip`, `.ht-chip-gold`, `.ht-chip-ok`, `.ht-chip-warn`, `.ht-chip-alert`, `.ht-chip-info`. Montos: `.ht-amount-in` (verde) y `.ht-amount-out` (rojo).
 - **Aplicación de la paleta:**
   - **Marco y hoja:** con sesión iniciada, el azul `#1E293B` envuelve toda la ventana y el contenido (`stMain`) es una hoja `#F8F7F4` con esquinas de 20 px, separada `--marco` (12 px; 8 px hasta 768 px). Las reglas dependen de `.stApp:has([data-testid="stSidebar"])`: el inicio de sesión no tiene menú y no lleva marco. Un alto calculado con `100dvh` dentro de la hoja debe restar `var(--fuera-hoja)`.
+  - **Margen a los lados del contenido** (desde 769 px): entre 1.25rem y 5rem según el ancho de la hoja, no de la ventana (el % es de `stMain`), así que se ajusta también al abrir el menú. Vale para todas las vistas; no ponerle otro a una sola.
   - **Barra superior del móvil** (hasta 768 px, con sesión iniciada): es `stHeader` en azul, de `--barra` (56 px) y fuera de la hoja, así que no se mueve con el scroll. Lleva a la izquierda el botón que abre el menú (`stExpandSidebarButton`, ícono `menu`) y en el centro el logo y el nombre, dibujados con `::after` (`%LOGO%` en `_RAW_CSS` se cambia por `LOGO_BLANCO`).
   - Sidebar oscuro (`--slate-charcoal`): `#1E293B` con texto inactivo `#E2E8F0`, separadores y hover `#334155`.
   - Ítem activo del menú: sin pastilla llena; velo dorado (`rgba(191,161,129,0.14)`), marca dorada de 3 px a la izquierda, ícono `#BFA181` y texto blanco en negrita. «Mi Cuenta» abierta lleva el mismo velo en el pie.

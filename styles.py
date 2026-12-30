@@ -352,6 +352,14 @@ button:disabled {
   width: auto;
   border-radius: 20px 20px 0 0;
 }
+/* Margen a los lados del contenido: crece con el ancho de la hoja (el % es de stMain, así que también cuenta si el
+   menú está abierto). Streamlit deja 5rem fijos, que en una ventana mediana quitan mucho espacio. */
+@media (min-width: 769px) {
+  .stApp:has([data-testid="stSidebar"]) [data-testid="stMainBlockContainer"] {
+    padding-left: clamp(1.25rem, calc(11% - 66px), 5rem);
+    padding-right: clamp(1.25rem, calc(11% - 66px), 5rem);
+  }
+}
 @media (max-width: 768px) {
   :root {
     --marco: 8px;
@@ -1590,9 +1598,15 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 }
 :is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"], [class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button p {
   font-size: 0.8rem;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: left;
+}
+/* En Inicio, hasta tres líneas por comida */
+:is([class*="st-key-ini_comida_"], [class*="st-key-ini_hecha_"]) button p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 :is([class*="st-key-ini_hecha_"], [class*="st-key-menu_hecha_"]) button {
   opacity: 0.55;
@@ -1608,7 +1622,13 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 /* Cada día conserva un ancho mínimo (como la grilla del Planificador): si la tarjeta es angosta, la grilla se
    desplaza de lado y el momento queda fijo */
 .st-key-ini_semana [data-testid="stHorizontalBlock"] {
-  min-width: 31rem;
+  min-width: 27rem;
+}
+/* Ventanas medianas: menos relleno en el menú y el calendario, para que quepan los cinco días */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .st-key-ini_dia [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .ht-ini-card, > [data-testid="stLayoutWrapper"] > .st-key-ini_menu_cab) {
+    padding: 1.1rem 1rem !important;
+  }
 }
 .st-key-ini_semana [data-testid="stColumn"]:first-child {
   position: sticky;
@@ -3233,11 +3253,6 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 }
 [class*="st-key-menu_grilla_"] [data-testid="stMarkdownContainer"] {
   margin-bottom: 0 !important;
-}
-/* Los nombres de receta van completos, en varias líneas si hace falta */
-:is([class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button p {
-  white-space: normal;
-  text-align: left;
 }
 .ht-dia-libre {
   display: none;
