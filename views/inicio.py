@@ -423,17 +423,32 @@ def _ventana_comida(menu_id: int, fecha: date, momento: str, receta: str, comens
             st.rerun()
 
 
+def _fila_recurrente(d: date, hoy: date, concepto: str, monto: str, entrada: bool) -> str:
+    """Fila de un movimiento recurrente que falta registrar ese día."""
+    chip = ("<span class='ht-chip ht-chip-alert'>Atrasado</span>" if d < hoy
+            else "<span class='ht-chip ht-chip-alert'>Hoy</span>" if d == hoy else "")
+    clase = "ht-list-amount ht-amount-in" if entrada else "ht-list-amount"
+    return (f"<div class='ht-list-row'><div class='ht-list-main ht-list-wrap'>{icono_html('event_repeat')} "
+            f"{escape(concepto)}<div class='ht-list-sub'>{'Ingreso' if entrada else 'Gasto'} recurrente</div></div>"
+            f"<div class='ht-list-end'>{chip}<span class='{clase}'>{'+' if entrada else ''}{escape(monto)}</span>"
+            "</div></div>")
+
+
 @st.dialog("Calendario", width="small", icon=":material/event_note:")
-def _ventana_dia(d: date, lectura: bool) -> None:
+def _ventana_dia(d: date, hoy: date, recurrentes: list[tuple[str, str, bool]], lectura: bool) -> None:
     with st.container(key="ini_drawer_dia"), sesion_ventana() as db:
         notas = svc.listar_calendario(db, familia_id(), d, d)
         st.markdown(f"#### {fecha_larga(d)}")
-        _filas([fila_nota_html(n) for n in notas], "No hay notas ni eventos este día.")
+        _filas([fila_nota_html(n) for n in notas] + [_fila_recurrente(d, hoy, *rec) for rec in recurrentes],
+               "No hay notas, eventos ni movimientos recurrentes este día.")
         if not lectura and st.button(":material/add: Agregar nota o evento", type="primary", width="stretch",
                                      key="ini_dia_nueva", on_click=_ir_calendario, args=(d, True)):
             st.rerun()
         if st.button(":material/event_note: Ver en el calendario", width="stretch", key="ini_dia_ver",
                      on_click=_ir_calendario, args=(d,)):
+            st.rerun()
+        if recurrentes and st.button(":material/event_repeat: Ver recurrentes", width="stretch",
+                                     key="ini_dia_recurrentes", on_click=navegar, args=IR["recurrentes"]):
             st.rerun()
 
 
@@ -513,12 +528,13 @@ def _grilla_menu(db, hoy: date, lectura: bool) -> None:
 
 
 @st.fragment
-def _dias_mes(hoy: date, marcas: dict[date, tuple[str, str]], lectura: bool) -> None:
+def _dias_mes(hoy: date, marcas: dict[date, tuple[str, str]], recurrentes: dict[date, list[tuple[str, str, bool]]],
+              lectura: bool) -> None:
     """Mes en curso, un botón por día. Es un fragmento: al pulsar un día se abre su ventana sin recargar el Dashboard.
-    `marcas`: {día con notas: (sufijo de su clave, títulos de sus notas)}."""
+    `marcas`: {día con algo: (sufijos de su clave, títulos)}; `recurrentes`: {día: [(concepto, monto, es ingreso)]}."""
     elegido = None
-    # ini_cal_grid: 7 columnas también en el teléfono; hoy resaltado y un punto en los días con notas
-    # (sufijos _hoy, _ev = con evento, _no = solo notas; ver styles.py).
+    # ini_cal_grid: 7 columnas también en el teléfono; hoy resaltado, un punto en los días con notas
+    # y una raya en los que tienen recurrentes (sufijos _hoy, _ev = con evento, _no = solo notas, _rc; ver styles.py).
     with st.container(key="ini_cal_grid"):
         cab = st.columns(7)
         for col, nombre in zip(cab, DIAS):
@@ -534,11 +550,13 @@ def _dias_mes(hoy: date, marcas: dict[date, tuple[str, str]], lectura: bool) -> 
                                  help=ayuda):
                         elegido = d
     if elegido is not None:
-        _ventana_dia(elegido, lectura)
+        _ventana_dia(elegido, hoy, recurrentes.get(elegido, []), lectura)
 
 
-def _calendario(db, hoy: date, lectura: bool) -> None:
-    """Mes en curso: cada día es un botón que abre sus notas y eventos; debajo, lo próximo."""
+def _calendario(db, r: svc.ResumenInicio, lectura: bool) -> None:
+    """Mes en curso: cada día es un botón que abre sus notas, eventos y movimientos recurrentes por registrar; debajo,
+    las próximas notas (los próximos recurrentes ya salen en «Próximos vencimientos»)."""
+    hoy = r.hoy
     mes = hoy.replace(day=1)
     ultimo = (mes.replace(year=mes.year + mes.month // 12, month=mes.month % 12 + 1) - timedelta(days=1))
     dias_con: dict[date, list] = {}
@@ -547,14 +565,24 @@ def _calendario(db, hoy: date, lectura: bool) -> None:
                                         max(ultimo, hoy + timedelta(days=svc.DIAS_PROXIMOS_CALENDARIO)))
     for n in notas_todas:
         dias_con.setdefault(n.CalendarioNotaFecha, []).append(n)
-    marcas = {d: ("_ev" if any(n.CalendarioNotaTipo == "E" for n in notas) else "_no",
-                  ", ".join(n.CalendarioNotaTitulo for n in notas)) for d, notas in dias_con.items()}
+    # Ya vienen con los vencimientos: no se consultan. DIAS_VENCIMIENTOS (30) alcanza siempre hasta el fin del mes.
+    recurrentes: dict[date, list[tuple[str, str, bool]]] = {}
+    for v in r.vencimientos:
+        if v.tipo == "Recurrente":
+            recurrentes.setdefault(v.fecha, []).append((v.concepto, svc.fmt_monto(v.monto, v.moneda), v.entrada))
+    marcas = {}
+    for d in dias_con.keys() | recurrentes.keys():
+        notas, recs = dias_con.get(d, []), recurrentes.get(d, [])
+        sufijo = ("_ev" if any(n.CalendarioNotaTipo == "E" for n in notas) else "_no") if notas else ""
+        marcas[d] = (sufijo + ("_rc" if recs else ""),
+                     ", ".join([n.CalendarioNotaTitulo for n in notas] + [rec[0] for rec in recs]))
     with st.container(border=True):
         _titulo(f"{MESES[mes.month - 1]} {mes.year}")
         with st.container(key="ht_frag_ini_calendario"):
-            _dias_mes(hoy, marcas, lectura)
+            _dias_mes(hoy, marcas, recurrentes, lectura)
         st.markdown(f"<div class='ht-leyenda'><span><i class='{CLASE_TIPO['E']}'></i>Evento</span>"
-                    f"<span><i class='{CLASE_TIPO['N']}'></i>Nota</span></div>", unsafe_allow_html=True)
+                    f"<span><i class='{CLASE_TIPO['N']}'></i>Nota</span>"
+                    "<span><i class='ht-cal-recurrente'></i>Recurrente</span></div>", unsafe_allow_html=True)
         proximas = svc.proximas_notas_calendario(notas_todas, hoy)
         if proximas:
             st.markdown(f"<div class='ht-ini-dia'>Próximos {svc.DIAS_PROXIMOS_CALENDARIO} días</div>",
@@ -585,7 +613,7 @@ def render(db) -> None:
     with c[0]:
         _menu_dias(r.hoy, lectura)
     with c[1], seccion_segura("el calendario", db):
-        _calendario(db, r.hoy, lectura)
+        _calendario(db, r, lectura)
 
     _periodo(db, r)
     with st.container(key="ini_kpis"), seccion_segura("los indicadores", db):

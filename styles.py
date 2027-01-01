@@ -1693,7 +1693,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 [class*="st-key-ini_cd_"][class*="_hoy"] button p {
   font-weight: 600;
 }
-:is([class*="st-key-ini_cd_"][class*="_ev"], [class*="st-key-ini_cd_"][class*="_no"]) button p {
+:is([class*="st-key-ini_cd_"][class*="_ev"], [class*="st-key-ini_cd_"][class*="_no"], [class*="st-key-ini_cd_"][class*="_rc"]) button p {
   font-weight: 700;
 }
 /* Punto debajo del número: azul si hay un evento, dorado si solo hay notas */
@@ -1710,6 +1710,32 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 }
 [class*="st-key-ini_cd_"][class*="_ev"] button::after {
   background-color: var(--blue);
+}
+/* Raya debajo del número: movimiento recurrente. Si el día también tiene nota o evento, va al lado del punto */
+[class*="st-key-ini_cd_"][class*="_rc"] button::before {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 10px;
+  height: 4px;
+  margin-left: -5px;
+  border-radius: 2px;
+  background-color: var(--subtitle-color);
+}
+[class*="st-key-ini_cd_"][class*="_rc"][class*="_hoy"] button::before {
+  background-color: var(--border);
+}
+:is([class*="st-key-ini_cd_"][class*="_ev_rc"], [class*="st-key-ini_cd_"][class*="_no_rc"]) button::before {
+  margin-left: -1px;
+}
+:is([class*="st-key-ini_cd_"][class*="_ev_rc"], [class*="st-key-ini_cd_"][class*="_no_rc"]) button::after {
+  margin-left: -9px;
+}
+.ht-leyenda i.ht-cal-recurrente {
+  height: 4px;
+  vertical-align: middle;
+  background-color: var(--subtitle-color);
 }
 @media (hover: hover) and (pointer: fine) {
   [class*="st-key-ini_cd_"]:not([class*="_hoy"]) button:hover {
