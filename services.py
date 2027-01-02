@@ -10857,10 +10857,6 @@ class ResumenInicio:
         return (self.saldo_disponible + self.invertido_cdt + self.por_cobrar_prestamos
                 - self.deuda_tarjetas - self.deuda_creditos - self.por_pagar_prestamos)
 
-    @property
-    def vencidos(self) -> list[Vencimiento]:
-        return [v for v in self.vencimientos if v.fecha < self.hoy]
-
 
 def _mes_desplazado(anio: int, mes: int, meses: int) -> tuple[int, int]:
     total = anio * 12 + (mes - 1) + meses

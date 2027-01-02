@@ -205,14 +205,14 @@ def _kpis(r: svc.ResumenInicio) -> None:
         st.metric(":material/balance: Balance del mes", _moneda_signo(r.mes.balance),
                   help="Ingresos menos gastos del mes en curso.")
 
-    # En móvil esta segunda fila se oculta (styles.py, .st-key-ini_kpis_extra): deja a la vista el menú de hoy y
-    # los vencimientos, que son lo que se consulta a diario. Las deudas siguen en Mis Cuentas y Créditos.
+    # En móvil esta segunda fila se oculta (styles.py, .st-key-ini_kpis_extra) para acortar la página.
+    # Las deudas siguen en Mis Cuentas y Créditos.
     with st.container(key="ini_kpis_extra"):
         _kpis_extra(r)
 
 
 def _kpis_extra(r: svc.ResumenInicio) -> None:
-    fila = st.columns(4)
+    fila = st.columns(3)
     with fila[0].container(border=True):
         st.metric(":material/credit_card: Deuda en tarjetas", moneda(r.deuda_tarjetas),
                   help=f"Cupo disponible en tarjetas: {moneda(r.cupo_disponible)}.")
@@ -223,11 +223,6 @@ def _kpis_extra(r: svc.ResumenInicio) -> None:
         st.metric(":material/show_chart: Patrimonio neto", _moneda_signo(r.patrimonio_neto),
                   help="Saldo disponible + CDT + préstamos por cobrar − deudas de tarjetas, créditos y "
                        "préstamos recibidos (moneda principal).")
-    with fila[3].container(border=True):
-        n_vencidos = len(r.vencidos)
-        st.metric(f":material/calendar_month: Vencimientos ({svc.DIAS_VENCIMIENTOS} días)", len(r.vencimientos),
-                  delta=f"{plural(n_vencidos, 'atrasado')}" if n_vencidos else None, delta_color="inverse",
-                  help="Recurrentes, cuotas de crédito, pagos de tarjeta, CDT y préstamos.")
 
 
 def _grafico_tendencia(r: svc.ResumenInicio) -> None:
@@ -285,10 +280,8 @@ def _grafico_categorias(r: svc.ResumenInicio) -> None:
                      alt.Tooltip("Pct:N", title="Participación")],
         )
         dona = base.mark_arc(innerRadius=56, outerRadius=90, stroke="#FFFFFF", strokeWidth=2)
-        centro = alt.Chart(pd.DataFrame({"t": [moneda(total)]})).mark_text(
-            font="Playfair Display", fontSize=17, fontWeight="bold", color=styles.SLATE_CHARCOAL
-        ).encode(text="t:N")
-        st.altair_chart(_config_grafico((dona + centro).properties(height=200)), width="stretch")
+        # Sin el total en el centro: ya está en «Gastos del mes».
+        st.altair_chart(_config_grafico(dona.properties(height=200)), width="stretch")
         _leyenda([(f["Color"], f"{f['Categoría']} {f['Pct']}") for f in df.to_dict("records")])
 
 
@@ -618,8 +611,7 @@ def render(db) -> None:
         with seccion_segura("la guía de primeros pasos", db):
             _guia(r.guia)
 
-    # Primera fila: menú de varios días y calendario. En el teléfono todo se apila y styles.py cambia el orden (claves
-    # ini_dia, ini_fin, ini_cocina e ini_graficos): saldo, vencimientos, menú, calendario, presupuesto, cocina y gráficos.
+    # Primera fila: menú de varios días y calendario. En el teléfono todo se apila en este mismo orden.
     with st.container(key="ini_dia"):
         c = st.columns([3, 2])
     with c[0]:
@@ -644,24 +636,19 @@ def render(db) -> None:
                    f"({lista}).")
 
     _seccion("Finanzas")
-    # En móvil los gráficos pasan al final (styles.py, .st-key-ini_graficos). El título "Tendencias" solo se ve en móvil, donde quedan separados de Finanzas.
-    with st.container(key="ini_graficos"):
-        st.markdown("<div class='ht-section-title ht-solo-movil'>Tendencias</div>", unsafe_allow_html=True)
-        c = st.columns([3, 2])
-        with c[0], seccion_segura("la tendencia", db):
-            _grafico_tendencia(r)
-        with c[1], seccion_segura("los gastos por categoría", db):
-            _grafico_categorias(r)
-    with st.container(key="ini_fin"):
-        c = st.columns(2)
+    c = st.columns([3, 2])
+    with c[0], seccion_segura("la tendencia", db):
+        _grafico_tendencia(r)
+    with c[1], seccion_segura("los gastos por categoría", db):
+        _grafico_categorias(r)
+    c = st.columns(2)
     with c[0], seccion_segura("los vencimientos", db):
         _vencimientos(r)
     with c[1], seccion_segura("el presupuesto", db):
         _presupuesto(r)
 
-    with st.container(key="ini_cocina"):
-        _seccion("Cocina")
-        c = st.columns(2)
+    _seccion("Cocina")
+    c = st.columns(2)
     with c[0], seccion_segura("la despensa", db):
         _despensa(r)
     with c[1], seccion_segura("las listas de compras", db):

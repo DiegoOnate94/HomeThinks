@@ -1335,7 +1335,7 @@ button:disabled {
     overflow: visible !important;
     text-overflow: clip !important;
   }
-  /* Solo 4 KPI en móvil: la segunda fila (deudas, patrimonio, vencimientos) se oculta */
+  /* Solo 4 KPI en móvil: la segunda fila (deudas y patrimonio) se oculta */
   [data-testid="stLayoutWrapper"]:has(> .st-key-ini_kpis_extra),
   .st-key-ini_kpis_extra {
     display: none !important;
@@ -3428,38 +3428,8 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   color: var(--slate-charcoal);
   margin: 1.25rem 0 0.25rem 0;
 }
-.ht-solo-movil {
-  display: none;
-}
-/* Dashboard en móvil: después del saldo, vencimientos, menú y calendario, presupuesto, cocina y los gráficos al final.
-   Vencimientos y presupuesto son dos columnas de la misma fila: con display: contents cada una se ordena aparte. */
+/* Dashboard en móvil: las secciones van en el mismo orden que en pantallas anchas, una debajo de otra. */
 @media (max-width: 640px) {
-  .ht-solo-movil {
-    display: block;
-  }
-  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_fin),
-  .st-key-ini_fin,
-  .st-key-ini_fin > [data-testid="stLayoutWrapper"],
-  .st-key-ini_fin > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
-    display: contents !important;
-  }
-  .st-key-ini_fin > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
-    order: 1;
-    flex: 0 0 auto !important;
-    width: 100% !important;
-  }
-  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_dia) {
-    order: 2;
-  }
-  .st-key-ini_fin > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
-    order: 3;
-  }
-  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_cocina) {
-    order: 4;
-  }
-  [data-testid="stLayoutWrapper"]:has(> .st-key-ini_graficos) {
-    order: 5;
-  }
   /* Calendario: solo la semana de hoy y la siguiente; el mes completo está en «Abrir calendario» */
   .st-key-ini_cal_grid > [data-testid="stLayoutWrapper"]:has([class*="st-key-ini_cd_"]):not(:has([class*="_hoy"])) {
     display: none;
