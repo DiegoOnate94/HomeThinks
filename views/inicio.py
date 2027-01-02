@@ -14,7 +14,7 @@ from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga,
 from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, ejecutar, familia_id, icono_html, mes_corrido, moneda, mostrar_flash, navegar, num,
                           plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
-from views.finanzas import ventana_movimiento
+from views.finanzas import OPCION_TARJETAS, ventana_movimiento
 from views.menu import CLAVE_RANGO, MOMENTOS_GRILLA, desmarcar_comida, preparar_comida
 from views.sesion import sesion_ventana
 
@@ -22,6 +22,10 @@ DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Doming
 ICONO_VENCIMIENTO = {"Recurrente": "event_repeat", "Crédito": "request_quote", "Tarjeta": "credit_card",
                      "CDT": "savings", "Préstamo": "handshake"}
 ICONO_MOMENTO = {"D": "coffee", "A": "lunch_dining", "S": "nutrition", "C": "dinner_dining"}
+# Vencimientos que se marcan en el calendario (los CDT quedan solo en «Próximos vencimientos»): tipo -> (texto del
+# botón de la ventana del día, destino en IR).
+EN_CALENDARIO = {"Recurrente": ("Ver recurrentes", "recurrentes"), "Crédito": ("Ver créditos", "creditos"),
+                 "Tarjeta": ("Ver tarjetas", "tarjetas"), "Préstamo": ("Ver préstamos", "prestamos")}
 UMBRAL_ALERTA = 85
 DIAS_MENU = 5  # días del menú en la primera fila del Dashboard
 K_MENU = "ini_menu_corrido"  # días que se corrió ese menú desde hoy (0 = empieza hoy)
@@ -36,6 +40,9 @@ IR = {
     "cuentas": ("finanzas", "Mis Cuentas"),
     "transacciones": ("finanzas", "Transacciones"),
     "recurrentes": ("finanzas", "Recurrentes"),
+    "tarjetas": ("finanzas", OPCION_TARJETAS),
+    "creditos": ("deudas", "Créditos"),
+    "prestamos": ("deudas", "Préstamos"),
     "presupuestos": ("finanzas", "Presupuestos"),
     "menu": ("recetas", "Planificador de Menú"),
     "recetario": ("recetas", "Recetario"),
@@ -423,33 +430,37 @@ def _ventana_comida(menu_id: int, fecha: date, momento: str, receta: str, comens
             st.rerun()
 
 
-def _fila_recurrente(d: date, hoy: date, concepto: str, monto: str, entrada: bool) -> str:
-    """Fila de un movimiento recurrente que falta registrar ese día."""
+def _fila_vencimiento(d: date, hoy: date, tipo: str, concepto: str, monto: str | None, entrada: bool) -> str:
+    """Fila de un recurrente por registrar o de un pago de crédito, tarjeta o préstamo que vence ese día.
+    `monto` None = no se puede mostrar (tarjeta privada de otra persona)."""
     chip = ("<span class='ht-chip ht-chip-alert'>Atrasado</span>" if d < hoy
             else "<span class='ht-chip ht-chip-alert'>Hoy</span>" if d == hoy else "")
     clase = "ht-list-amount ht-amount-in" if entrada else "ht-list-amount"
-    return (f"<div class='ht-list-row'><div class='ht-list-main ht-list-wrap'>{icono_html('event_repeat')} "
-            f"{escape(concepto)}<div class='ht-list-sub'>{'Ingreso' if entrada else 'Gasto'} recurrente</div></div>"
-            f"<div class='ht-list-end'>{chip}<span class='{clase}'>{'+' if entrada else ''}{escape(monto)}</span>"
-            "</div></div>")
+    sub = f"{'Ingreso' if entrada else 'Gasto'} recurrente" if tipo == "Recurrente" else tipo
+    valor = "" if monto is None else f"<span class='{clase}'>{'+' if entrada else ''}{escape(monto)}</span>"
+    return (f"<div class='ht-list-row'><div class='ht-list-main ht-list-wrap'>{icono_html(ICONO_VENCIMIENTO[tipo])} "
+            f"{escape(concepto)}<div class='ht-list-sub'>{escape(sub)}</div></div>"
+            f"<div class='ht-list-end'>{chip}{valor}</div></div>")
 
 
 @st.dialog("Calendario", width="small", icon=":material/event_note:")
-def _ventana_dia(d: date, hoy: date, recurrentes: list[tuple[str, str, bool]], lectura: bool) -> None:
+def _ventana_dia(d: date, hoy: date, vencen: list[tuple[str, str, str | None, bool]], lectura: bool) -> None:
     with st.container(key="ini_drawer_dia"), sesion_ventana() as db:
         notas = svc.listar_calendario(db, familia_id(), d, d)
         st.markdown(f"#### {fecha_larga(d)}")
-        _filas([fila_nota_html(n) for n in notas] + [_fila_recurrente(d, hoy, *rec) for rec in recurrentes],
-               "No hay notas, eventos ni movimientos recurrentes este día.")
+        _filas([fila_nota_html(n) for n in notas] + [_fila_vencimiento(d, hoy, *v) for v in vencen],
+               "No hay notas, eventos ni vencimientos este día.")
         if not lectura and st.button(":material/add: Agregar nota o evento", type="primary", width="stretch",
                                      key="ini_dia_nueva", on_click=_ir_calendario, args=(d, True)):
             st.rerun()
         if st.button(":material/event_note: Ver en el calendario", width="stretch", key="ini_dia_ver",
                      on_click=_ir_calendario, args=(d,)):
             st.rerun()
-        if recurrentes and st.button(":material/event_repeat: Ver recurrentes", width="stretch",
-                                     key="ini_dia_recurrentes", on_click=navegar, args=IR["recurrentes"]):
-            st.rerun()
+        for tipo in dict.fromkeys(v[0] for v in vencen):  # un botón por cada tipo que vence ese día
+            texto, destino = EN_CALENDARIO[tipo]
+            if st.button(f":material/{ICONO_VENCIMIENTO[tipo]}: {texto}", width="stretch", key=f"ini_dia_{destino}",
+                         on_click=navegar, args=IR[destino]):
+                st.rerun()
 
 
 def _mover_menu(dias: int | None) -> None:
@@ -528,13 +539,13 @@ def _grilla_menu(db, hoy: date, lectura: bool) -> None:
 
 
 @st.fragment
-def _dias_mes(hoy: date, marcas: dict[date, tuple[str, str]], recurrentes: dict[date, list[tuple[str, str, bool]]],
+def _dias_mes(hoy: date, marcas: dict[date, tuple[str, str]], vencen: dict[date, list[tuple[str, str, str | None, bool]]],
               lectura: bool) -> None:
     """Mes en curso, un botón por día. Es un fragmento: al pulsar un día se abre su ventana sin recargar el Dashboard.
-    `marcas`: {día con algo: (sufijos de su clave, títulos)}; `recurrentes`: {día: [(concepto, monto, es ingreso)]}."""
+    `marcas`: {día con algo: (sufijos de su clave, títulos)}; `vencen`: {día: [(tipo, concepto, monto, entra dinero)]}."""
     elegido = None
     # ini_cal_grid: 7 columnas también en el teléfono; hoy resaltado, un punto en los días con notas
-    # y una raya en los que tienen recurrentes (sufijos _hoy, _ev = con evento, _no = solo notas, _rc; ver styles.py).
+    # y una raya con vencimientos (sufijos _hoy, _ev = con evento, _no = solo notas, _ve; ver styles.py).
     with st.container(key="ini_cal_grid"):
         cab = st.columns(7)
         for col, nombre in zip(cab, DIAS):
@@ -550,12 +561,12 @@ def _dias_mes(hoy: date, marcas: dict[date, tuple[str, str]], recurrentes: dict[
                                  help=ayuda):
                         elegido = d
     if elegido is not None:
-        _ventana_dia(elegido, hoy, recurrentes.get(elegido, []), lectura)
+        _ventana_dia(elegido, hoy, vencen.get(elegido, []), lectura)
 
 
 def _calendario(db, r: svc.ResumenInicio, lectura: bool) -> None:
-    """Mes en curso: cada día es un botón que abre sus notas, eventos y movimientos recurrentes por registrar; debajo,
-    las próximas notas (los próximos recurrentes ya salen en «Próximos vencimientos»)."""
+    """Mes en curso: cada día es un botón que abre sus notas, eventos y vencimientos (`EN_CALENDARIO`); debajo, las
+    próximas notas (los próximos vencimientos ya salen en su tarjeta)."""
     hoy = r.hoy
     mes = hoy.replace(day=1)
     ultimo = (mes.replace(year=mes.year + mes.month // 12, month=mes.month % 12 + 1) - timedelta(days=1))
@@ -565,24 +576,25 @@ def _calendario(db, r: svc.ResumenInicio, lectura: bool) -> None:
                                         max(ultimo, hoy + timedelta(days=svc.DIAS_PROXIMOS_CALENDARIO)))
     for n in notas_todas:
         dias_con.setdefault(n.CalendarioNotaFecha, []).append(n)
-    # Ya vienen con los vencimientos: no se consultan. DIAS_VENCIMIENTOS (30) alcanza siempre hasta el fin del mes.
-    recurrentes: dict[date, list[tuple[str, str, bool]]] = {}
+    # Ya vienen en el resumen: no se consultan. DIAS_VENCIMIENTOS (30) alcanza siempre hasta el fin del mes.
+    vencen: dict[date, list[tuple[str, str, str | None, bool]]] = {}
     for v in r.vencimientos:
-        if v.tipo == "Recurrente":
-            recurrentes.setdefault(v.fecha, []).append((v.concepto, svc.fmt_monto(v.monto, v.moneda), v.entrada))
+        if v.tipo in EN_CALENDARIO:
+            monto = None if v.monto is None else svc.fmt_monto(v.monto, v.moneda)
+            vencen.setdefault(v.fecha, []).append((v.tipo, v.concepto, monto, v.entrada))
     marcas = {}
-    for d in dias_con.keys() | recurrentes.keys():
-        notas, recs = dias_con.get(d, []), recurrentes.get(d, [])
+    for d in dias_con.keys() | vencen.keys():
+        notas, del_dia = dias_con.get(d, []), vencen.get(d, [])
         sufijo = ("_ev" if any(n.CalendarioNotaTipo == "E" for n in notas) else "_no") if notas else ""
-        marcas[d] = (sufijo + ("_rc" if recs else ""),
-                     ", ".join([n.CalendarioNotaTitulo for n in notas] + [rec[0] for rec in recs]))
+        marcas[d] = (sufijo + ("_ve" if del_dia else ""),
+                     ", ".join([n.CalendarioNotaTitulo for n in notas] + [v[1] for v in del_dia]))
     with st.container(border=True):
         _titulo(f"{MESES[mes.month - 1]} {mes.year}")
         with st.container(key="ht_frag_ini_calendario"):
-            _dias_mes(hoy, marcas, recurrentes, lectura)
+            _dias_mes(hoy, marcas, vencen, lectura)
         st.markdown(f"<div class='ht-leyenda'><span><i class='{CLASE_TIPO['E']}'></i>Evento</span>"
                     f"<span><i class='{CLASE_TIPO['N']}'></i>Nota</span>"
-                    "<span><i class='ht-cal-recurrente'></i>Recurrente</span></div>", unsafe_allow_html=True)
+                    "<span><i class='ht-cal-vencimiento'></i>Vencimiento</span></div>", unsafe_allow_html=True)
         proximas = svc.proximas_notas_calendario(notas_todas, hoy)
         if proximas:
             st.markdown(f"<div class='ht-ini-dia'>Próximos {svc.DIAS_PROXIMOS_CALENDARIO} días</div>",

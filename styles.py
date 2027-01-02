@@ -1675,6 +1675,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   gap: 0 !important;
 }
 [class*="st-key-ini_cd_"] button {
+  display: flex; /* con el inline-flex de Streamlit, los días sin ayuda no quedaban centrados */
   width: 2.1rem !important;
   max-width: 100%;
   height: 2.1rem;
@@ -1693,7 +1694,7 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 [class*="st-key-ini_cd_"][class*="_hoy"] button p {
   font-weight: 600;
 }
-:is([class*="st-key-ini_cd_"][class*="_ev"], [class*="st-key-ini_cd_"][class*="_no"], [class*="st-key-ini_cd_"][class*="_rc"]) button p {
+:is([class*="st-key-ini_cd_"][class*="_ev"], [class*="st-key-ini_cd_"][class*="_no"], [class*="st-key-ini_cd_"][class*="_ve"]) button p {
   font-weight: 700;
 }
 /* Punto debajo del número: azul si hay un evento, dorado si solo hay notas */
@@ -1711,8 +1712,8 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 [class*="st-key-ini_cd_"][class*="_ev"] button::after {
   background-color: var(--blue);
 }
-/* Raya debajo del número: movimiento recurrente. Si el día también tiene nota o evento, va al lado del punto */
-[class*="st-key-ini_cd_"][class*="_rc"] button::before {
+/* Raya debajo del número: vencimiento (recurrente, crédito, tarjeta o préstamo). Si el día también tiene nota o evento, va al lado del punto */
+[class*="st-key-ini_cd_"][class*="_ve"] button::before {
   content: "";
   position: absolute;
   bottom: 4px;
@@ -1723,16 +1724,16 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   border-radius: 2px;
   background-color: var(--subtitle-color);
 }
-[class*="st-key-ini_cd_"][class*="_rc"][class*="_hoy"] button::before {
+[class*="st-key-ini_cd_"][class*="_ve"][class*="_hoy"] button::before {
   background-color: var(--border);
 }
-:is([class*="st-key-ini_cd_"][class*="_ev_rc"], [class*="st-key-ini_cd_"][class*="_no_rc"]) button::before {
+:is([class*="st-key-ini_cd_"][class*="_ev_ve"], [class*="st-key-ini_cd_"][class*="_no_ve"]) button::before {
   margin-left: -1px;
 }
-:is([class*="st-key-ini_cd_"][class*="_ev_rc"], [class*="st-key-ini_cd_"][class*="_no_rc"]) button::after {
+:is([class*="st-key-ini_cd_"][class*="_ev_ve"], [class*="st-key-ini_cd_"][class*="_no_ve"]) button::after {
   margin-left: -9px;
 }
-.ht-leyenda i.ht-cal-recurrente {
+.ht-leyenda i.ht-cal-vencimiento {
   height: 4px;
   vertical-align: middle;
   background-color: var(--subtitle-color);
