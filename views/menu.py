@@ -98,7 +98,7 @@ def calendario_multiple(key: str, mes_inicial: date) -> set[date]:
     cab = st.columns(7)
     for col, nombre in zip(cab, DIAS):
         col.markdown(f"<div style='text-align:center;font-size:.75rem;font-weight:700;"
-                     f"color:#64748B'>{nombre[:2]}</div>", unsafe_allow_html=True)
+                     f"color:{styles.SUBTITULO}'>{nombre[:2]}</div>", unsafe_allow_html=True)
     hoy = reloj.hoy()
     for semana in calendar.Calendar(firstweekday=0).monthdatescalendar(mes.year, mes.month):
         cols = st.columns(7)

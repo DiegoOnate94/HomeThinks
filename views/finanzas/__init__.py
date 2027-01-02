@@ -412,7 +412,7 @@ def lista_bolsillos(padre, bolsillos) -> None:
         return svc.fmt_monto(valor, padre.moneda)
 
     st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
-                "color:#64748B'>:material/wallet: Bolsillos</small>", unsafe_allow_html=True)
+                f"color:{styles.SUBTITULO}'>:material/wallet: Bolsillos</small>", unsafe_allow_html=True)
     for b in bolsillos:
         # El contenedor con key mantiene barra y botón en una fila en móvil (ver styles.py), para que el
         # "Opciones" del bolsillo no se confunda con el de la cuenta.
@@ -1838,7 +1838,7 @@ def resumen_estado(estado) -> None:
     """Estado de cuenta vigente: fechas, pago mínimo, intereses, cuota de manejo y pago total."""
     moneda = moneda_de(estado.cuenta)
     st.markdown(f"<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
-                f"color:#64748B'>:material/description: Estado de cuenta · corte {estado.corte.strftime('%d/%m/%Y')} · "
+                f"color:{styles.SUBTITULO}'>:material/description: Estado de cuenta · corte {estado.corte.strftime('%d/%m/%Y')} · "
                 f"pagar antes del {estado.fecha_pago.strftime('%d/%m/%Y')}</small>", unsafe_allow_html=True)
     m = st.columns(3)
     m[0].metric("Pago mínimo", moneda(estado.minimo),
@@ -2069,14 +2069,14 @@ def fila_subcategoria(s, pasillos: list[str]) -> None:
 def bloque_categoria(cat, etiquetas: list[str], pasillos: dict[int, list[str]]) -> None:
     """Dibuja la categoría, con «Editar categoría», que abre su ventana."""
     subs = svc.subcategorias_activas(cat)
-    color = cat.CategoriaColor or "#94A3B8"
+    color = cat.CategoriaColor or styles.STEEL_MIST
     etiqueta = cat.etiqueta.EtiquetaNombre if cat.etiqueta else None
     with st.expander(f"{cat.CategoriaNombre} · {plural(len(subs), 'subcategoría')}"
                      + (f" · :material/sell: {etiqueta}" if etiqueta else "")):
         st.markdown(f"<span style='display:inline-block;width:12px;height:12px;border-radius:3px;"
                     f"background:{escape(color)};vertical-align:middle'></span> "
                     f"<small>{escape(color)}</small>"
-                    + (f" &nbsp;<span style='background:{styles.MUTED_GOLD};color:#1E293B;font-weight:600;"
+                    + (f" &nbsp;<span style='background:{styles.MUTED_GOLD};color:{styles.SLATE_CHARCOAL};font-weight:600;"
                        f"font-size:0.7rem;letter-spacing:1.2px;text-transform:uppercase;padding:2px 8px;"
                        f"border-radius:6px'>{escape(etiqueta)}</span>" if etiqueta else ""),
                     unsafe_allow_html=True)
@@ -2114,7 +2114,7 @@ def categorias_desactivadas(categorias: list, tipo: str) -> None:
 
 
 def form_editar_categoria(cat, etiquetas: list[str]) -> None:
-    color = cat.CategoriaColor or "#94A3B8"
+    color = cat.CategoriaColor or styles.STEEL_MIST
     etiqueta = cat.etiqueta.EtiquetaNombre if cat.etiqueta else None
     with st.form(f"form_edit_cat_{cat.CategoriaId}", border=False):
         nuevo = st.text_input("Nombre", value=cat.CategoriaNombre)

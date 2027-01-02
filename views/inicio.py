@@ -279,7 +279,7 @@ def _grafico_categorias(r: svc.ResumenInicio) -> None:
             tooltip=[alt.Tooltip("Categoría:N"), alt.Tooltip("Texto:N", title="Monto"),
                      alt.Tooltip("Pct:N", title="Participación")],
         )
-        dona = base.mark_arc(innerRadius=56, outerRadius=90, stroke="#FFFFFF", strokeWidth=2)
+        dona = base.mark_arc(innerRadius=56, outerRadius=90, stroke=styles.PURE_WHITE, strokeWidth=2)
         # Sin el total en el centro: ya está en «Gastos del mes».
         st.altair_chart(_config_grafico(dona.properties(height=200)), width="stretch")
         _leyenda([(f["Color"], f"{f['Categoría']} {f['Pct']}") for f in df.to_dict("records")])

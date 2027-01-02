@@ -538,7 +538,7 @@ def tarjeta_credito(credito, cuentas: list) -> None:
                    f"Cuota sin seguros: {moneda(credito.CreditoCuotaValor)} · Día de pago: "
                    f"{credito.CreditoDiaPago or '—'} · {_texto_seguros(credito)}")
         st.markdown("<small style='font-weight:700;letter-spacing:1.2px;text-transform:uppercase;"
-                    "color:#64748B'>:material/trending_up: Avance del crédito</small>",
+                    f"color:{styles.SUBTITULO}'>:material/trending_up: Avance del crédito</small>",
                     unsafe_allow_html=True)
         indicadores(credito)
         # Con key: en la pestaña de proyección, styles.py oculta los botones de abajo (actúan sobre el crédito real).
