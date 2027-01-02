@@ -1545,6 +1545,82 @@ def crear_articulo(
     return art
 
 
+@dataclass(frozen=True)
+class ProductosComunes:
+    """Productos que se proponen en «Elige tus productos» para un pasillo."""
+    clave: str
+    pasillo: str
+    frecuencia: str  # la de los productos que la persona escriba en este grupo
+    productos: dict[str, tuple[str, str]]  # nombre: (unidad, frecuencia de compra)
+    comestible: bool = True
+
+
+def _con(unidad: str, frecuencia: str, *nombres: str) -> dict[str, tuple[str, str]]:
+    return {n: (unidad, frecuencia) for n in nombres}
+
+
+# Los pasillos son los de Mercado en GRUPOS_SUGERIDOS. Nombres como los deja `nombre_propio`.
+PRODUCTOS_COMUNES = (
+    ProductosComunes("carnes", "Carnes", "Q", {
+        **_con("lb", "Q", "Pechuga de Pollo", "Carne de Res", "Carne Molida", "Carne de Cerdo", "Pescado"),
+        **_con("paquete", "Q", "Jamón", "Salchichas")}),
+    ProductosComunes("verduras", "Frutas y verduras", "S", {
+        **_con("lb", "S", "Tomate", "Cebolla Cabezona", "Papa", "Zanahoria", "Limón"),
+        **_con("und", "S", "Cebolla Larga", "Cilantro", "Lechuga", "Aguacate", "Plátano", "Banano", "Manzana")}),
+    ProductosComunes("despensa", "Despensa", "M", {
+        **_con("l", "S", "Leche"), **_con("und", "S", "Huevos"), **_con("paquete", "S", "Pan Tajado"),
+        **_con("lb", "S", "Queso"), **_con("lb", "M", "Arroz", "Lentejas", "Frijoles", "Azúcar", "Sal"),
+        **_con("l", "M", "Aceite"), **_con("paquete", "M", "Pasta", "Café", "Chocolate", "Harina de Maíz", "Avena"),
+        **_con("und", "M", "Panela", "Atún", "Mantequilla")}),
+    ProductosComunes("aseo", "Aseo", "M", {
+        **_con("paquete", "M", "Papel Higiénico", "Bolsas de Basura", "Detergente"),
+        **_con("und", "M", "Crema de Dientes", "Jabón de Baño", "Shampoo", "Desodorante", "Jabón de Loza", "Límpido",
+               "Esponja")}, comestible=False),
+    ProductosComunes("snacks", "Snacks", "M", {
+        **_con("paquete", "M", "Galletas", "Papas de Paquete"), **_con("und", "M", "Gaseosa")}),
+)
+
+
+def _nombres_articulos(db: Session, familia_id: int) -> set[str]:
+    """Nombres (casefold) de los artículos de la familia, también los eliminados: no se pueden repetir."""
+    return {n.casefold() for n in db.scalars(select(Articulo.ArticuloNombre).where(Articulo.FamiliaId == familia_id))}
+
+
+def productos_sugeridos(db: Session, familia_id: int) -> list[tuple[ProductosComunes, list[str]]]:
+    """(grupo, productos que la familia no tiene) de los pasillos que tiene la familia. Si no tiene ninguno de ellos
+    (no armó sus categorías o les cambió el nombre), de todos."""
+    pasillos = {clave_pasillo(p) for p in listar_pasillos(db, familia_id)}
+    grupos = [g for g in PRODUCTOS_COMUNES if clave_pasillo(g.pasillo) in pasillos] or PRODUCTOS_COMUNES
+    existentes = _nombres_articulos(db, familia_id)
+    sugeridos = [(g, [n for n in g.productos if n.casefold() not in existentes]) for g in grupos]
+    return [(g, nombres) for g, nombres in sugeridos if nombres]
+
+
+def crear_productos_comunes(db: Session, familia_id: int, elegidos: list[tuple[ProductosComunes, list[str]]]) -> int:
+    """Crea los productos elegidos (o escritos) de cada grupo en una transacción: sin precio, existencias ni mínimo.
+    Omite los que ya existen. Devuelve cuántos creó."""
+    creados = 0
+    with _transaccion(db):
+        existentes = _nombres_articulos(db, familia_id)
+        pasillos = {clave_pasillo(p): p for p in listar_pasillos(db, familia_id)}  # como los escribió la familia
+        for grupo, nombres in elegidos:
+            comunes = {n.casefold(): datos for n, datos in grupo.productos.items()}
+            for texto in nombres:
+                nombre = nombre_propio(_texto(texto, "Producto", 100))
+                if not nombre or nombre.casefold() in existentes:
+                    continue
+                existentes.add(nombre.casefold())
+                unidad, frecuencia = comunes.get(nombre.casefold(), ("und", grupo.frecuencia))
+                db.add(Articulo(FamiliaId=familia_id, ArticuloNombre=nombre, ArticuloUnidad=unidad,
+                                ArticuloPasillo=pasillos.get(clave_pasillo(grupo.pasillo), grupo.pasillo),
+                                ArticuloFrecuenciaCompra=frecuencia, ArticuloComestible=grupo.comestible,
+                                ArticuloEstado="A"))
+                creados += 1
+        if not creados:
+            raise ServiceError("Elige al menos un producto que aún no tengas.")
+    return creados
+
+
 def listar_articulos(
     db: Session,
     familia_id: int,

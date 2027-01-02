@@ -7,6 +7,11 @@ paths:
 
 # Despensa, recetario y planificador
 
+## Productos comunes
+
+- «Elige tus productos» (`ventana_productos_comunes()` en `views/despensa.py`) propone `svc.PRODUCTOS_COMUNES` ya elegidos y los guarda con `svc.crear_productos_comunes()`: sin precio, existencias ni mínimo (para no dar alertas de bajo stock), y los de Aseo no comestibles. Se abre desde «Primeros pasos» y desde la despensa vacía.
+- `svc.productos_sugeridos()` solo propone los pasillos que tiene la familia (si no tiene ninguno de la lista, todos) y omite los nombres que ya existen, también de artículos eliminados. Los pasillos de `PRODUCTOS_COMUNES` deben llamarse igual que las subcategorías de Mercado en `GRUPOS_SUGERIDOS`.
+
 ## Artículo nuevo desde una receta
 
 - En «Editar receta», «¿No está en la lista? Crear un artículo» (`form_articulo_ingrediente()` en `views/recetario.py`) llama a `svc.crear_articulo_ingrediente()`: crea el artículo (siempre comestible) y lo agrega a la receta en una sola transacción. Un error se muestra junto al formulario y conserva lo escrito.

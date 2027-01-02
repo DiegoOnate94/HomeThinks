@@ -230,6 +230,31 @@ def ventana_nuevo_articulo() -> None:
         form_nuevo_articulo(svc.listar_pasillos(db, familia_id()))
 
 
+@st.dialog("Elige tus productos", width="medium", position="right", icon=":material/checklist:")
+def ventana_productos_comunes() -> None:
+    """También la abre la guía de Inicio."""
+    with st.container(key="art_drawer_comunes"), sesion_ventana() as db:
+        form_productos_comunes(svc.productos_sugeridos(db, familia_id()))
+
+
+def form_productos_comunes(sugeridos: list) -> None:
+    """Productos comunes de cada pasillo, ya elegidos, para quitar o agregar antes de guardar."""
+    if not sugeridos:
+        st.info("Ya tienes todos los productos de la lista. Crea los demás con «Nuevo artículo».")
+        return
+    st.caption("Quita con la ✕ lo que no compras y escribe lo que falte. Quedan sin precio y en cero; los completas "
+               "cuando quieras. Si ya tienes tu lista en Excel, súbela en Artículos y Despensa › Importar Excel.")
+    with st.form("form_productos_comunes", border=False, enter_to_submit=False):
+        elegidos = []
+        for g, nombres in sugeridos:
+            with st.container(key=f"art_comunes_{g.clave}"):
+                elegidos.append((g, st.multiselect(g.pasillo, nombres, default=nombres, accept_new_options=True,
+                                                   select_all=False, key=f"art_com_{g.clave}",
+                                                   placeholder="Elige o escribe otro")))
+        if st.form_submit_button("Guardar mis productos", type="primary"):
+            ejecutar(svc.crear_productos_comunes, familia_id(), elegidos, ok="Productos guardados en tu despensa.")
+
+
 @st.dialog("Importar artículos desde Excel", width="medium", position="right", icon=":material/upload_file:")
 def ventana_importar_articulos() -> None:
     # Sesión propia: la ventana se vuelve a ejecutar sola (sin el resto de la página) al subir el archivo.
@@ -361,8 +386,10 @@ def render(db) -> None:
                 st.button("Limpiar filtros", key="art_limpiar", on_click=limpiar_filtros_articulos)
             else:
                 st.markdown("**Aún no hay artículos**" if en_lectura() else "**Aún no tienes artículos**  \n"
-                            "<small>Crea el primero con «Nuevo artículo» o súbelos todos de una vez con "
+                            "<small>Empieza con una lista de productos comunes, o usa «Nuevo artículo» o "
                             "«Importar Excel», arriba.</small>", unsafe_allow_html=True)
+                boton_ventana(":material/checklist: Elegir productos comunes", ventana_productos_comunes,
+                              key="art_btn_comunes", ancho="content")
         return
 
     with st.container(border=True):

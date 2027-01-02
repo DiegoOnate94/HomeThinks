@@ -14,6 +14,7 @@ from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga,
 from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, ejecutar, familia_id, icono_html, mes_corrido, moneda, mostrar_flash, navegar, num,
                           plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
+from views.despensa import ventana_productos_comunes
 from views.finanzas import OPCION_TARJETAS, ventana_armar_categorias, ventana_movimiento
 from views.menu import CLAVE_RANGO, MOMENTOS_GRILLA, desmarcar_comida, preparar_comida
 from views.sesion import sesion_ventana
@@ -144,11 +145,12 @@ GUIA = (
     ("movimientos", "Registra un gasto", "O un ingreso. Así empiezan a moverse los saldos y los totales del mes.", None),
     ("presupuestos", "Define un presupuesto", "Un tope al mes, por ejemplo para mercado: verás cuánto te queda.",
      "presupuestos"),
-    ("articulos", "Anota tu despensa", "Artículo por artículo o todos juntos desde un archivo de Excel.", "despensa"),
+    ("articulos", "Anota tu despensa", "Elige de una lista de productos comunes y agrega los tuyos.", None),
     ("menu", "Planifica una comida", "Crea una receta y asígnala a un día.", "menu"),
     ("compras", "Haz la lista de compras", "Sale del menú y de lo que se está acabando.", "compras"),
 )
-VENTANAS_GUIA = {"categorias": ventana_armar_categorias, "movimientos": ventana_movimiento}
+VENTANAS_GUIA = {"categorias": ventana_armar_categorias, "movimientos": ventana_movimiento,
+                 "articulos": ventana_productos_comunes}
 
 
 def _guia(pasos: dict[str, bool]) -> None:

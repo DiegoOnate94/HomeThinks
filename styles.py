@@ -3001,12 +3001,18 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
    Igual que en Presupuestos, los st.form van sin marco propio. */
 .st-key-cat_cols [data-testid="stForm"],
 .st-key-fin_mov_armar [data-testid="stForm"],
+.st-key-art_drawer_comunes [data-testid="stForm"],
 [class*="st-key-cat_drawer_"] [data-testid="stForm"] {
   border: none !important;
   box-shadow: none !important;
   background-color: transparent !important;
 }
-/* «Arma tus categorías»: una línea entre una categoría sugerida y la siguiente. */
+/* En esas dos ventanas el campo crece con lo elegido: el tope de alto de Streamlit escondía parte de la lista. */
+[data-testid="stForm"] :is([class*="st-key-art_comunes_"], [class*="st-key-cat_armar_"]) [data-testid="stMultiSelect"] [role="group"] {
+  max-height: none !important;
+}
+/* «Arma tus categorías» y «Elige tus productos»: una línea entre un grupo y el siguiente. */
+[data-testid="stForm"] .stVerticalBlock[class*="st-key-art_comunes_"],
 [data-testid="stForm"] .stVerticalBlock[class*="st-key-cat_armar_"] {
   gap: 0.75rem !important;
   padding-bottom: 1.25rem;
