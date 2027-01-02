@@ -17,6 +17,6 @@ paths:
 
 ## Consultas de estas pantallas
 
-- Artículos y Despensa pide una vez `listar_articulos(incluir_inactivos=True)` y de ahí saca los pasillos (`pasillos_de_articulos()`), los activos y los filtros (`filtrar_articulos()`): un filtro nuevo va ahí, no en otra consulta.
-- Recetario: `listar_recetas()` y `obtener_receta()` traen los ingredientes y sus artículos en la misma consulta (son pocos por receta). La ventana de editar saca los comestibles y los pasillos de un solo `listar_articulos(incluir_inactivos=True)`.
+- Artículos y Despensa pide una vez `listar_articulos(incluir_inactivos=True)` y de ahí saca los pasillos del filtro (`pasillos_de_articulos()`), los activos y los filtros (`filtrar_articulos()`): un filtro nuevo va ahí, no en otra consulta.
+- Recetario: `listar_recetas()` y `obtener_receta()` traen los ingredientes y sus artículos en la misma consulta (son pocos por receta). La ventana de editar saca los comestibles de un solo `listar_articulos(incluir_inactivos=True)` y los pasillos de `listar_pasillos()`.
 - Planificador de Menú: la página solo pide `listar_menu()` (y `hay_recetas()` si el rango está vacío). Las recetas se piden en sus ventanas, con `listar_recetas(con_ingredientes=False)`; los ingredientes de una comida los trae `_get_menu_dia()`, en una consulta.

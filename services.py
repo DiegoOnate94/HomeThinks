@@ -702,8 +702,8 @@ def _fijar_zona(db: Session, familia_id: int, zona: str) -> None:
 
 def crear_familia(db: Session, usuario_id: int, nombre: str, personal: bool = False,
                   zona: str = reloj.ZONA_DEFECTO) -> Familia:
-    """Crea la familia con el usuario como propietario y administrador, la cuenta principal en $ 0 y unas
-    categorías básicas. Una familia personal no admite más miembros. `zona`: una de `reloj.ZONAS`."""
+    """Crea la familia con el usuario como propietario y administrador, la cuenta principal en $ 0 y sin
+    categorías (las arma en «Primeros pasos»). Una familia personal no admite más miembros. `zona`: una de `reloj.ZONAS`."""
     with _transaccion(db, exigir_rol=False):
         _usuario_activo(db, usuario_id)
         familia = Familia(UsuarioId=usuario_id, FamiliaNombre=_validar_nombre_familia(db, usuario_id, nombre),
@@ -1649,20 +1649,16 @@ def filtrar_articulos(vistas: list[ArticuloVista], *, pasillo: Optional[str] = N
 
 
 def pasillos_de_articulos(vistas: list[ArticuloVista]) -> list[str]:
-    """`listar_pasillos` a partir de `listar_articulos(incluir_inactivos=True)`, sin consultar la BD."""
+    """Los pasillos que tienen artículos, a partir de `listar_articulos(incluir_inactivos=True)`, sin consultar la BD.
+    Sirve para filtrar; para elegir el pasillo de un artículo, `listar_pasillos`, que ofrece también los vacíos."""
     return sorted({v.articulo.ArticuloPasillo for v in vistas if v.articulo.ArticuloPasillo is not None},
                   key=clave_alfabetica)
 
 
 def listar_pasillos(db: Session, familia_id: int) -> list[str]:
-    return list(
-        db.scalars(
-            select(Articulo.ArticuloPasillo)
-            .where(Articulo.FamiliaId == familia_id, Articulo.ArticuloPasillo.is_not(None))
-            .distinct()
-            .order_by(Articulo.ArticuloPasillo)
-        )
-    )
+    """Los pasillos de los artículos y los que ya tienen subcategoría del presupuesto aunque aún no tengan artículos
+    (los de «Arma tus categorías»)."""
+    return [p for p, _ in pasillos_con_subcategoria(db, familia_id)]
 
 
 def actualizar_articulo(
@@ -4448,6 +4444,8 @@ def _columnas_uso(familia_id: int) -> list:
         "guia_cuentas": (Cuenta.FamiliaId == familia_id, Cuenta.CuentaEstado == "A",
                          or_(Cuenta.CuentaSaldoActual != 0, Cuenta.CuentaTipo == "TCR",
                              Cuenta.CuentaEsPrincipal.is_(False))),
+        "guia_categorias": (SubCategoria.CategoriaId == Categoria.CategoriaId, Categoria.FamiliaId == familia_id,
+                            Categoria.CategoriaEstado == "A", SubCategoria.SubCategoriaEstado == "A"),
         "guia_movimientos": (Movimiento.FamiliaId == familia_id,),
         "guia_presupuestos": (Presupuesto.FamiliaId == familia_id,),
         "guia_articulos": (Articulo.FamiliaId == familia_id, Articulo.ArticuloEstado == "A"),
@@ -4463,7 +4461,7 @@ def _anotar_uso(db: Session, familia_id: int, fila) -> None:
                                          if n.startswith("uso_")}
 
 
-PASOS_GUIA = ("cuentas", "movimientos", "presupuestos", "articulos", "menu", "compras")
+PASOS_GUIA = ("cuentas", "categorias", "movimientos", "presupuestos", "articulos", "menu", "compras")
 
 
 def _guia_inicio(db: Session, familia_id: int) -> Optional[dict[str, bool]]:
@@ -5907,7 +5905,7 @@ def subcategorias_y_pasillos(db: Session, familia_id: int) -> tuple[list[SubCate
 
 def pasillos_presupuesto(db: Session, familia_id: int,
                          mapa: Optional[dict[str, SubCategoria]] = None) -> list[tuple[str, Optional[SubCategoria]]]:
-    """Cada pasillo de los artículos con la subcategoría del presupuesto a la que se carga (None = sin
+    """Cada pasillo (`listar_pasillos`) con la subcategoría del presupuesto a la que se carga (None = sin
     asociar), en orden alfabético. `mapa`: el de `subcategorias_y_pasillos`, si ya se consultó."""
     mapa = mapa_pasillos(db, familia_id) if mapa is None else mapa
     return [(p, mapa.get(clave_pasillo(p))) for p in listar_pasillos(db, familia_id)]
@@ -5930,7 +5928,10 @@ def pasillos_con_subcategoria(db: Session, familia_id: int) -> list[tuple[str, O
         .where(Articulo.FamiliaId == familia_id, Articulo.ArticuloPasillo.is_not(None)).distinct(),
     ).order_by("pasillo")).all()
     mapa = {clave_pasillo(pasillo): sub_id for pasillo, sub_id in filas if sub_id is not None}
-    memoria[clave] = [(pasillo, mapa.get(clave_pasillo(pasillo))) for pasillo, sub_id in filas if sub_id is None]
+    pasillos = {pasillo for pasillo, sub_id in filas if sub_id is None}  # los de los artículos
+    con_articulos = {clave_pasillo(p) for p in pasillos}
+    pasillos |= {pasillo for pasillo, sub_id in filas if sub_id is not None and clave_pasillo(pasillo) not in con_articulos}
+    memoria[clave] = [(p, mapa.get(clave_pasillo(p))) for p in sorted(pasillos, key=clave_alfabetica)]
     return list(memoria[clave])
 
 
@@ -8196,6 +8197,84 @@ def crear_clasificacion(db: Session, familia_id: int, tipo, categoria: str,
     return ids
 
 
+@dataclass(frozen=True)
+class GrupoSugerido:
+    """Una categoría de las que se proponen en «Arma tus categorías»."""
+    clave: str
+    tipo: str  # "Gasto" / "Ingreso"
+    nombre: str
+    color: str
+    subcategorias: tuple[str, ...]
+    con_pasillos: bool = False  # cada subcategoría es también un pasillo de la despensa, cargado a ella
+
+
+GRUPOS_SUGERIDOS = (
+    GrupoSugerido("mercado", "Gasto", "Mercado", "#BFA181",
+                  ("Carnes", "Frutas y verduras", "Despensa", "Aseo", "Snacks"), con_pasillos=True),
+    GrupoSugerido("servicios", "Gasto", "Hogar y servicios", "#0369A1",
+                  ("Arriendo", "Administración", "Agua", "Luz", "Gas", "Internet", "Celular")),
+    GrupoSugerido("otros", "Gasto", "Otros gastos", "#B45309",
+                  ("Transporte", "Salud", "Salidas", "Educación", "Mascotas", "Ropa")),
+    GrupoSugerido("ingresos", "Ingreso", "Salario", "#15803D", ()),
+)
+POCAS_SUBCATEGORIAS = 3  # con menos de estas de gasto, la pantalla Categorías sigue ofreciendo «Armar mis categorías»
+
+
+def armar_categorias(db: Session, familia_id: int, grupos: list[tuple[GrupoSugerido, str, list[str]]]) -> int:
+    """Crea las categorías de «Arma tus categorías» en una transacción: (grupo, nombre elegido, subcategorías). Completa
+    lo que ya exista con el mismo nombre, sin duplicarlo ni cambiarlo. Un gasto sin subcategorías o un ingreso sin
+    nombre no se crea. En un grupo `con_pasillos`, cada subcategoría queda también como pasillo, salvo que ese pasillo
+    ya se cargue a otra. Devuelve cuántas categorías y subcategorías creó."""
+    elegidos = []
+    for grupo, nombre, subs in grupos:
+        largo = 50 if grupo.con_pasillos else 100  # el pasillo admite 50
+        unicas: dict[str, str] = {}
+        for s in (_texto(x, "Subcategoría", largo) for x in subs):
+            if s:
+                unicas.setdefault(s.casefold(), s)
+        subs = list(unicas.values())
+        if (grupo.tipo == "Gasto" and not subs) or (not subs and not (nombre or "").strip()):
+            continue
+        if not (nombre or "").strip():
+            raise ServiceError(f"Escribe el nombre de la categoría de «{', '.join(subs[:2])}…», o quita sus subcategorías.")
+        elegidos.append((grupo, _texto(nombre, "Categoría", 100, obligatorio=True), subs))
+    if not elegidos:
+        raise ServiceError("Deja al menos una categoría con sus subcategorías.")
+    creadas = 0
+    with _transaccion(db):
+        actuales = {(c.TipoMovimientoId, c.CategoriaNombre.casefold()): (c, {s.SubCategoriaNombre.casefold(): s
+                                                                          for s in subcategorias_activas(c)})
+                    for c in listar_categorias(db, familia_id)}
+        pasillos = {clave_pasillo(f.PasilloNombre): f for f in db.scalars(
+            select(PasilloSubCategoria).where(PasilloSubCategoria.FamiliaId == familia_id)
+            .options(joinedload(PasilloSubCategoria.subcategoria).joinedload(SubCategoria.categoria)))}
+        for grupo, nombre, subs in elegidos:
+            clave = (_tipo_movimiento(grupo.tipo), nombre.casefold())
+            if clave not in actuales:
+                cat = Categoria(FamiliaId=familia_id, TipoMovimientoId=clave[0], CategoriaNombre=nombre,
+                                CategoriaColor=grupo.color, CategoriaEstado="A")
+                db.add(cat)
+                actuales[clave] = (cat, {})
+                creadas += 1
+            cat, propias = actuales[clave]
+            for s in subs:
+                sub = propias.get(s.casefold())
+                if sub is None:
+                    sub = propias[s.casefold()] = SubCategoria(categoria=cat, SubCategoriaNombre=s, SubCategoriaEstado="A")
+                    db.add(sub)
+                    creadas += 1
+                if not grupo.con_pasillos:
+                    continue
+                fila = pasillos.get(clave_pasillo(s))
+                if fila is None:
+                    fila = pasillos[clave_pasillo(s)] = PasilloSubCategoria(FamiliaId=familia_id, PasilloNombre=s,
+                                                                            subcategoria=sub)
+                    db.add(fila)
+                elif fila.subcategoria.SubCategoriaEstado != "A" or fila.subcategoria.categoria.CategoriaEstado != "A":
+                    fila.subcategoria = sub
+    return creadas
+
+
 def definir_presupuesto(db: Session, familia_id: int, anio: int, mes: int, monto, *,
                         subcategoria_id: Optional[int] = None, categoria=None,
                         subcategoria_nueva: Optional[str] = None,
@@ -8229,14 +8308,14 @@ def definir_presupuesto(db: Session, familia_id: int, anio: int, mes: int, monto
 
 
 def _fijar_pasillos(db: Session, familia_id: int, sub: SubCategoria, pasillos: list[str]) -> None:
-    """Deja exactamente `pasillos` cargándose a `sub` (dentro de una transacción). Solo pasillos que tienen
-    artículos; los que estaban en otra subcategoría se mueven a esta."""
+    """Deja exactamente `pasillos` cargándose a `sub` (dentro de una transacción). Solo pasillos de
+    `listar_pasillos`; los que estaban en otra subcategoría se mueven a esta."""
     existentes = {clave_pasillo(p): p for p in listar_pasillos(db, familia_id)}
     elegidos = set()
     for p in pasillos:
         clave = clave_pasillo(p)
         if clave not in existentes:
-            raise ServiceError(f"No hay artículos en el pasillo '{p}'.")
+            raise ServiceError(f"El pasillo '{p}' ya no existe.")
         elegidos.add(clave)
     filas = {clave_pasillo(f.PasilloNombre): f for f in db.scalars(
         select(PasilloSubCategoria).where(PasilloSubCategoria.FamiliaId == familia_id))}

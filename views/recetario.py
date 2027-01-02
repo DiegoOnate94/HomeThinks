@@ -194,7 +194,7 @@ def _contenido_dialogo_receta(receta_id: int) -> None:
         except svc.ServiceError as e:
             st.error(str(e))
             return
-        articulos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)  # también da los pasillos
+        articulos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)
         opciones_art = {etiqueta_articulo(v.articulo): v.articulo.ArticuloId for v in articulos
                         if v.articulo.ArticuloEstado == "A" and v.articulo.ArticuloComestible}
 
@@ -221,7 +221,7 @@ def _contenido_dialogo_receta(receta_id: int) -> None:
         st.markdown(f"#### :material/grocery: Ingredientes ({len(r.ingredientes)}) · "
                     + (f"{moneda(costo)} estimado" if costo > 0 else "Sin precio"))
         with st.container(key="rec_ing"):  # styles.py mide su ancho para compactar las filas
-            gestor_ingredientes(r, opciones_art, svc.pasillos_de_articulos(articulos))
+            gestor_ingredientes(r, opciones_art, svc.listar_pasillos(db, familia_id()))
 
     st.divider()
     if st.button("Listo", width="stretch", key=f"dlg_listo_{receta_id}"):

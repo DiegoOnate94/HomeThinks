@@ -3000,10 +3000,17 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
 /* ---------- Categorías y Etiquetas ----------
    Igual que en Presupuestos, los st.form van sin marco propio. */
 .st-key-cat_cols [data-testid="stForm"],
+.st-key-fin_mov_armar [data-testid="stForm"],
 [class*="st-key-cat_drawer_"] [data-testid="stForm"] {
   border: none !important;
   box-shadow: none !important;
   background-color: transparent !important;
+}
+/* «Arma tus categorías»: una línea entre una categoría sugerida y la siguiente. */
+[data-testid="stForm"] .stVerticalBlock[class*="st-key-cat_armar_"] {
+  gap: 0.75rem !important;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid #E2E8F0;
 }
 /* En las ventanas corredizas sobra ancho: Rubro | Color en una línea también en escritorio. */
 [class*="st-key-cat_drawer_"] [class*="st-key-cat_rubro_"] {

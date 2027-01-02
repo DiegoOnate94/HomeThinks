@@ -938,7 +938,9 @@ def form_movimiento(db) -> None:
             st.session_state[f"fin_mov_cat_{tipo}"] = creada[0]
             st.session_state[f"fin_mov_sub_{tipo}_{creada[0]}"] = creada[1]
         sin_cat = "Elige una" if tipo == "Gasto" and categorias else "Sin categoría"  # obligatoria en un gasto
-        cat_id = c[1].selectbox("Categoría", [None, *por_cat], key=f"fin_mov_cat_{tipo}",
+        # Otra clave sin categorías: el navegador guarda el texto de la opción y seguiría diciendo «Sin categoría».
+        cat_id = c[1].selectbox("Categoría", [None, *por_cat],
+                                key=f"fin_mov_cat_{tipo}" if por_cat else f"fin_mov_cat_vacia_{tipo}",
                                 placeholder=sin_cat,
                                 format_func=lambda i: sin_cat if i is None else por_cat[i].CategoriaNombre)
         subs = svc.subcategorias_activas(por_cat[cat_id]) if cat_id else []
@@ -956,7 +958,18 @@ def form_movimiento(db) -> None:
         monto = input_monto(arriba[1], "Monto", cuenta_sel, f"fin_mov_monto_{n}_{cuenta_sel.MonedaId}",
                             help=f"{AYUDA_SUMA} El movimiento se registra en la moneda de la cuenta elegida.")
         fecha = arriba[2].date_input("Fecha", value=reloj.hoy(), format="DD/MM/YYYY", key=f"fin_mov_fecha_{n}")
-        crear_categoria_aqui(tipo, [cat.CategoriaNombre for cat in categorias], f"fin_mov_nueva_{tipo}")
+        sin_ninguna = tipo == "Gasto" and not categorias  # familia nueva: nace sin categorías
+        if sin_ninguna:
+            st.info("Aún no tienes categorías de gasto. Crea una para este gasto o arma todas de una vez.",
+                    icon=":material/category:")
+        crear_categoria_aqui(tipo, [cat.CategoriaNombre for cat in categorias], f"fin_mov_nueva_{tipo}", abierta=sin_ninguna)
+        omitir_cat = False
+        if sin_ninguna:
+            with st.expander("Armar todas mis categorías", key="fin_mov_armar"):
+                form_armar_categorias(db, en_formulario=True)
+            omitir_cat = st.checkbox("Registrar sin categoría", key="fin_mov_sin_cat",
+                                     help="El gasto no contará en ningún presupuesto. Puedes clasificarlo después en "
+                                          "Transacciones.")
         descripcion = st.text_input("Descripción (opcional)", key=f"fin_mov_desc_{n}", max_chars=250)
         extra = {}
         es_tarjeta = cuenta_sel.CuentaTipo == "TCR"
@@ -986,12 +999,12 @@ def form_movimiento(db) -> None:
         con_gasto = tipo == "Gasto" and compra.get("registrar_gasto", True)
         subs_etq = compra.get("subcategorias_etiquetas") or {}
         repartido = monto > 0 and sum(m for e, m in compra.get("etiquetas", []) if subs_etq.get(e)) >= monto
-        falta_sub = con_gasto and not repartido and bool(categorias) and (cat_id is None or (bool(subs) and sub_id is None))
+        falta_sub = con_gasto and not repartido and not omitir_cat and (cat_id is None or (bool(subs) and sub_id is None))
         if tipo == "Gasto":
             avisar_saldo(cuenta_sel, monto)
         # Por qué el botón está deshabilitado.
         falta = [texto for texto, si in (("escribir el monto", monto <= 0),
-                                         ("elegir la categoría", falta_sub and cat_id is None),
+                                         ("elegir la categoría" if categorias else "crear la categoría", falta_sub and cat_id is None),
                                          ("elegir la subcategoría", falta_sub and cat_id is not None),
                                          ("corregir el reparto entre etiquetas", not valido)) if si]
         if falta:
@@ -1227,13 +1240,14 @@ def input_tasa(k: str, actual_mv: float = 0.0, cuotas_n: int = 2, tipo_defecto: 
     return round(mv, 4)
 
 
-def crear_categoria_aqui(tipo: str, categorias: Iterable[str], key: str) -> None:
+def crear_categoria_aqui(tipo: str, categorias: Iterable[str], key: str, abierta: bool = False) -> None:
     """«¿No está la que buscas?»: crea una categoría o subcategoría sin salir del formulario. Los ids creados quedan en
     `st.session_state[f"{key}_creada"]` para que el formulario los elija al volver a dibujarse (antes de sus
-    selectores: después no se puede cambiar su valor)."""
+    selectores: después no se puede cambiar su valor). `abierta`: empieza desplegada."""
     n = st.session_state.get(f"{key}_n", 0)  # va en las claves: al crear, los campos quedan vacíos y se pliega
     gasto = tipo == "Gasto"
-    with st.expander("¿No está la que buscas? Crear una", key=f"{key}_exp_{n}"):
+    with st.expander("Crear solo una" if abierta else "¿No está la que buscas? Crear una", key=f"{key}_exp_{n}_{abierta}",
+                     expanded=abierta):
         nueva = "Una categoría nueva"
         en = st.selectbox("Crear en", [nueva, *categorias], key=f"{key}_en_{n}")
         c = st.columns(2)
@@ -2165,6 +2179,55 @@ def ventana_nueva_categoria() -> None:
         form_nueva_categoria(_rubros(svc.listar_categorias(db, familia_id())))
 
 
+@st.dialog("Arma tus categorías", width="medium", position="right", icon=":material/category:")
+def ventana_armar_categorias() -> None:
+    """También la abre la guía de Inicio."""
+    with st.container(key="cat_drawer_armar"), sesion_ventana() as db:
+        form_armar_categorias(db)
+
+
+AYUDA_ARMAR = {
+    "mercado": "Cada una queda también como **pasillo** de tu despensa: al cerrar una compra, lo de ese pasillo cuenta "
+               "en su presupuesto.",
+    "ingresos": "Si entra más de un salario, puedes llevar cada uno aparte.",
+}
+
+
+def form_armar_categorias(db, en_formulario: bool = False) -> None:
+    """Las categorías sugeridas (`svc.GRUPOS_SUGERIDOS`), ya elegidas, para quitar, cambiar o agregar antes de guardar.
+    `en_formulario`: dentro de «Ingreso / gasto»; al guardar se redibuja solo esa ventana, que conserva lo escrito."""
+    k = "cat_armar_mov" if en_formulario else "cat_armar"
+    personas = [nombre for uid, nombre in svc.opciones_titular(db, familia_id()).items() if uid is not None]
+    st.caption("Quita con la ✕ lo que no uses y escribe lo que falte. Todo se puede cambiar después en Categorías.")
+    with st.form(f"form_{k}", border=False, enter_to_submit=False):
+        elegidos = []
+        for g in svc.GRUPOS_SUGERIDOS:
+            ingreso = g.tipo == "Ingreso"
+            opciones = [f"{g.nombre} de {p.split()[0]}" for p in personas] if ingreso and len(personas) > 1 else g.subcategorias
+            opciones = list(dict.fromkeys(opciones))
+            with st.container(key=f"{k}_{g.clave}"):
+                nombre = st.text_input("Categoría de ingreso" if ingreso else "Categoría de gasto", value=g.nombre,
+                                       max_chars=100, key=f"{k}_nom_{g.clave}")
+                subs = st.multiselect("Subcategorías (opcional)" if ingreso else "Subcategorías", opciones,
+                                      default=[] if ingreso else opciones, accept_new_options=True, select_all=False,
+                                      key=f"{k}_sub_{g.clave}", placeholder="Elige o escribe otra",
+                                      help=AYUDA_ARMAR.get(g.clave))
+            elegidos.append((g, nombre, subs))
+        if not st.form_submit_button("Guardar mis categorías", type="secondary" if en_formulario else "primary"):
+            return
+    if not en_formulario:
+        ejecutar(svc.armar_categorias, familia_id(), elegidos, ok="Categorías listas.")
+        return
+    with SessionLocal() as s:
+        try:
+            svc.armar_categorias(s, familia_id(), elegidos)
+        except svc.ServiceError as e:
+            st.error(str(e))
+            return
+    st.toast("Categorías listas. Elige la de este gasto.", icon=":material/check_circle:")
+    st.rerun(scope="fragment")
+
+
 @st.fragment
 def encabezado_categorias() -> None:
     """Título a la izquierda y "Nueva categoría" a la derecha, que abre su ventana corrediza."""
@@ -2197,6 +2260,14 @@ def seccion_categorias(db) -> None:
     if libres:
         st.caption(":material/signpost: Pasillos sin categoría del presupuesto (su gasto va a la subcategoría elegida al "
                    f"cerrar la compra): {', '.join(libres)}. Asígnala en Artículos y Despensa › Pasillos.")
+    de_gasto = [s for c in categorias if c.TipoMovimientoId == svc.TIPOS_MOVIMIENTO["Gasto"] and c.CategoriaEstado == "A"
+                for s in svc.subcategorias_activas(c)]
+    if len(de_gasto) < svc.POCAS_SUBCATEGORIAS and not en_lectura():
+        with st.container(border=True):
+            st.markdown("**Empieza con una lista sugerida** · mercado, servicios, otros gastos y salario. Quitas lo que no "
+                        "uses y agregas lo tuyo antes de guardar.")
+            boton_ventana(":material/checklist: Armar mis categorías", ventana_armar_categorias, key="cat_btn_armar",
+                          ancho="content")
     # Con key: si no caben lado a lado, la columna derecha baja debajo de la izquierda (ver styles.py).
     with st.container(key="cat_cols"):
         izq, der = st.columns([3, 2])

@@ -14,7 +14,7 @@ from views.calendario import ABRIR_NUEVA, CLASE_TIPO, K_DIA, K_MES, fecha_larga,
 from views.common import (MESES, ajuste_inicio_mes, boton_ventana, color_ui, ejecutar, familia_id, icono_html, mes_corrido, moneda, mostrar_flash, navegar, num,
                           plural,
                           porcentaje, rango_periodo, seccion_segura, solo_lectura, usuario_id)
-from views.finanzas import OPCION_TARJETAS, ventana_movimiento
+from views.finanzas import OPCION_TARJETAS, ventana_armar_categorias, ventana_movimiento
 from views.menu import CLAVE_RANGO, MOMENTOS_GRILLA, desmarcar_comida, preparar_comida
 from views.sesion import sesion_ventana
 
@@ -137,9 +137,10 @@ def _encabezado(db, lectura: bool) -> None:
                           type="primary", help="Registra un gasto o un ingreso en una cuenta")
 
 
-# (paso de svc.PASOS_GUIA, título, explicación, destino en IR; None = abre la ventana de registrar)
+# (paso de svc.PASOS_GUIA, título, explicación, destino en IR; None = abre su ventana, en VENTANAS_GUIA)
 GUIA = (
     ("cuentas", "Crea tus cuentas", "Banco, efectivo y tarjetas, con lo que hay hoy en cada una.", "cuentas"),
+    ("categorias", "Arma tus categorías", "Elige de una lista sugerida: mercado, servicios y lo que gastes.", None),
     ("movimientos", "Registra un gasto", "O un ingreso. Así empiezan a moverse los saldos y los totales del mes.", None),
     ("presupuestos", "Define un presupuesto", "Un tope al mes, por ejemplo para mercado: verás cuánto te queda.",
      "presupuestos"),
@@ -147,6 +148,7 @@ GUIA = (
     ("menu", "Planifica una comida", "Crea una receta y asígnala a un día.", "menu"),
     ("compras", "Haz la lista de compras", "Sale del menú y de lo que se está acabando.", "compras"),
 )
+VENTANAS_GUIA = {"categorias": ventana_armar_categorias, "movimientos": ventana_movimiento}
 
 
 def _guia(pasos: dict[str, bool]) -> None:
@@ -169,7 +171,8 @@ def _guia(pasos: dict[str, bool]) -> None:
                 st.markdown(f":material/radio_button_unchecked: **{titulo}**  \n<small>{detalle}</small>",
                             unsafe_allow_html=True, width="stretch")
                 if destino is None:
-                    boton_ventana("Abrir", ventana_movimiento, key="ini_guia_registrar", ancho="content", help=titulo)
+                    boton_ventana("Abrir", VENTANAS_GUIA[paso], key=f"ini_guia_abrir_{paso}", ancho="content",
+                                  help=titulo)
                 else:
                     st.button("Abrir", key=f"ini_guia_ir_{paso}", on_click=navegar, args=IR[destino], help=titulo)
 

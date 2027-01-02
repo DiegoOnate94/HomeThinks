@@ -197,7 +197,7 @@ def chips_filtros_movil(pasillo: str, frecuencia: str) -> None:
 
 
 @st.fragment
-def encabezado_articulos(pasillos: list[str]) -> None:
+def encabezado_articulos() -> None:
     """Título a la izquierda y, a la derecha, "Nuevo artículo" e "Importar Excel", que abren su ventana corrediza."""
     with st.container(key="art_encabezado"):
         c = st.columns([3, 2], vertical_alignment="center")
@@ -213,7 +213,7 @@ def encabezado_articulos(pasillos: list[str]) -> None:
         ver_pasillos = st.button(":material/signpost: Pasillos", key="art_btn_pasillos",
                                  help="Elige la categoría del presupuesto de cada pasillo")
     if nuevo:
-        ventana_nuevo_articulo(pasillos)
+        ventana_nuevo_articulo()
     elif importar:
         ventana_importar_articulos()
     elif ver_pasillos:
@@ -225,9 +225,9 @@ def encabezado_articulos(pasillos: list[str]) -> None:
 # un error, queda abierta con el aviso.
 
 @st.dialog("Nuevo artículo", width="medium", position="right", icon=":material/add:")
-def ventana_nuevo_articulo(pasillos: list[str]) -> None:
-    with st.container(key="art_drawer_nuevo"):  # marca la ventana para el fondo blanco (styles.py)
-        form_nuevo_articulo(pasillos)
+def ventana_nuevo_articulo() -> None:
+    with st.container(key="art_drawer_nuevo"), sesion_ventana() as db:  # la key le da el fondo blanco (styles.py)
+        form_nuevo_articulo(svc.listar_pasillos(db, familia_id()))
 
 
 @st.dialog("Importar artículos desde Excel", width="medium", position="right", icon=":material/upload_file:")
@@ -316,7 +316,7 @@ def render(db) -> None:
     pasillos = svc.pasillos_de_articulos(con_inactivos)
     todos = [v for v in con_inactivos if v.articulo.ArticuloEstado == "A"]
     with st.container(key="ht_frag_encabezado_art"):
-        encabezado_articulos(pasillos)
+        encabezado_articulos()
     mostrar_flash()
 
     st.session_state.setdefault("art_orden", ("nombre", False))
@@ -411,14 +411,14 @@ def ventana_editar_articulo(articulo_id: int) -> None:
     """Ventana corrediza de "Editar" (como "Nuevo artículo"): editar, agregar a una lista de compras o eliminar.
     Lee con `sesion_ventana()`: la ventana se vuelve a ejecutar sola al cambiar sus campos."""
     with st.container(key="art_drawer_editar"), sesion_ventana() as db:
-        articulos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)  # también da los pasillos
+        articulos = svc.listar_articulos(db, familia_id(), incluir_inactivos=True)
         v = next((x for x in articulos if x.articulo.ArticuloId == articulo_id and x.articulo.ArticuloEstado == "A"),
                  None)
         if v is None:
             st.info("Este artículo ya no existe. Cierra la ventana para actualizar la lista.")
             return
         panel_acciones_articulo(v, svc.listar_listas_compra(db, familia_id(), estado="P"),
-                                svc.pasillos_de_articulos(articulos))
+                                svc.listar_pasillos(db, familia_id()))
 
 
 def panel_acciones_articulo(v, pendientes: list, pasillos: list[str]) -> None:
