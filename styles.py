@@ -3308,13 +3308,14 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   margin-bottom: 0 !important;
 }
 /* Pantallas anchas: cada columna trae el encabezado y una casilla por momento; con display: contents esas casillas
-   quedan en una sola grilla que se llena de arriba abajo, y así las filas se alinean entre días. */
+   quedan en una sola grilla que se llena de arriba abajo, y así las filas se alinean entre días. Cada día mide al
+   menos 5.5rem y lo que ocupe su palabra más larga («Trasnochada»): si no caben todos, la grilla se desplaza de lado. */
 @media (min-width: 641px) {
   [class*="st-key-menu_grilla_"] [data-testid="stHorizontalBlock"] {
     display: grid !important;
     grid-auto-flow: column;
     grid-template-columns: 6.5rem;
-    grid-auto-columns: minmax(5.5rem, 1fr);
+    grid-auto-columns: minmax(min-content, 1fr);
     gap: 0 !important;
   }
   .st-key-menu_grilla_3 [data-testid="stHorizontalBlock"] {
@@ -3329,9 +3330,14 @@ div:has(> [role="dialog"] [class*="st-key-ini_drawer_"]) {
   }
   [class*="st-key-menu_grilla_"] [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > * {
     width: auto !important;
-    min-width: 0;
+    min-width: 5.5rem;
     padding: 0.35rem 0.3rem 0.35rem 0;
     border-bottom: 1px solid var(--border);
+  }
+  /* Streamlit permite partir las palabras; así min-content no las contaría */
+  :is([class*="st-key-menu_comida_"], [class*="st-key-menu_hecha_"]) button p {
+    overflow-wrap: normal;
+    word-break: normal;
   }
   [class*="st-key-menu_cel_"] {
     gap: 0.25rem !important;
