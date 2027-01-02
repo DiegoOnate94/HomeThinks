@@ -15,7 +15,7 @@ from pathlib import Path
 
 import streamlit as st
 
-# Paleta oficial (ver CLAUDE.md > Sistema de Diseño UI). Ningún color fuera de esta lista.
+# Paleta oficial (ver .claude/rules/interfaz.md > Colores). Ningún color fuera de esta lista.
 SLATE_CHARCOAL = "#1E293B"   # Azul principal
 SLATE_LIGHT = "#334155"      # Azul claro principal
 PURE_WHITE = "#FFFFFF"       # Blanco

@@ -1,0 +1,49 @@
+---
+paths:
+  - "views/finanzas/*.py"
+---
+
+# Cuentas, monedas y recurrentes
+
+## Titular de las cuentas
+
+- `Cuenta.CuentaTitularId`: miembro titular; NULL = toda la familia (`svc.TITULAR_FAMILIA`). Por sí solo es informativo: no limita quién ve o usa la cuenta, salvo que se marque como privada (ver «Cuentas privadas»). Se elige en «Nueva cuenta» y en Opciones de cada cuenta (`form_titular_cuenta()`), con las opciones de `svc.opciones_titular()`, que conserva al titular actual aunque ya no sea miembro. Se muestra en Mis Cuentas y en Tarjetas con `linea_titular()`.
+- Los bolsillos lo tienen siempre en NULL: vale el titular de su cuenta, y lo toman al volverse independientes (`mover_cuenta`).
+- Un bolsillo con saldo no se elimina (`eliminar_cuenta()` lo rechaza): su dinero desaparecería del total de la cuenta. Antes se deja en cero con «Mover dinero». Al deshacer un movimiento de un bolsillo ya eliminado (anular, eliminar, corregir un préstamo o CDT), el dinero va a la cuenta que lo tenía: usar `_devolver_saldo()`, no sumar a `mov.cuenta` directamente. Tampoco se elimina una cuenta con CDT activos: su capital solo puede volver a ella, y cerrada no se podrían liquidar.
+- **Cuentas privadas:** `Cuenta.CuentaPrivada` (exige titular; en bolsillos siempre False: vale la de su cuenta). Solo el titular ve saldos, cupo, deuda y compras pendientes, y solo él la marca, edita, mueve o elimina (`_exigir_gestion_cuenta`). Los demás pueden usar la cuenta.
+  - **Movimientos de cuentas privadas:** los demás solo ven los gastos que cuentan en un presupuesto (subcategoría con tope en el mes del movimiento) y las transferencias cuyo otro extremo es una cuenta visible. Toda consulta nueva que liste o sume `Movimiento` para mostrar debe incluir `_filtro_movimientos(db, familia_id)`; para recurrentes, `recurrentes_visibles()` (`listar_recurrentes()` es la lista completa, para el registro automático). Los totales del mes, tendencia y gastos por categoría excluyen lo oculto.
+  - Todo lugar nuevo que muestre un saldo de una cuenta debe consultar `svc.saldo_visible(cuenta)`; los selectores usan `svc.etiqueta_cuenta()` (o, si son angostos, `svc.etiqueta_cuenta_corta()` con el saldo debajo: `texto_disponible()` de `views/finanzas`) y los mensajes de error `_fmt_saldo()`, que ya lo hacen. Los totales (Mis Cuentas y Dashboard) excluyen las ocultas y lo avisan.
+  - **CDT:** `listar_cdts()` omite los de cuentas privadas de otra persona (página CDT, patrimonio y vencimientos), y solo el titular los abre o gestiona (`_get_cdt`, `_cuenta_cdt`).
+  - **Créditos y préstamos:** `listar_creditos()` y `listar_prestamos()` omiten los asociados a una cuenta privada de otra persona (`Credito.CuentaId`, «Cuenta asociada» opcional del crédito; `Prestamo.CuentaId`), y solo el titular los abre o gestiona (`_get_credito`, `_get_prestamo`) o asocia esa cuenta (`_cuenta_credito`, `crear_prestamo`).
+  - **Tarjetas de crédito privadas:** `listar_cuentas()` las omite para los demás (no salen en Mis Cuentas, Tarjetas ni en los selectores); `incluir_tarjetas_ocultas=True` es para usos internos (`_ids_cuentas_ocultas`, orden de cuentas, conteo del Dashboard). Las compras que cuentan en el presupuesto siguen en el historial.
+  - Si el titular deja la familia, un administrador puede quitar la privacidad (`liberar_cuenta_privada`).
+
+## Cuentas compartidas entre familias
+
+- Una cuenta de débito/ahorros o una tarjeta de crédito (no bolsillos) se comparte con otra familia del usuario donde tenga rol `A` o `M`: «Compartir con otra familia» en Opciones de la cuenta (`form_compartir_cuenta()` en `views/finanzas/__init__.py`) llama a `svc.compartir_cuenta()`, que crea una copia en esa familia con el mismo saldo (o cupo) y todo su historial, también las compras de la tarjeta. No hay cuenta común: cada familia tiene su fila en `Cuenta`, unidas por `CuentaGrupoId` (el `CuentaId` de la original; NULL = no compartida).
+- **Sincronización en ambos sentidos:** el evento `before_flush` `_sincronizar_compartidas()` en `services.py` lo hace para cualquier servicio, sin código extra:
+  - Copia los campos de saldo (`_CAMPOS_SALDO_COMPARTIDO`) a todas las cuentas del grupo.
+  - Cada `Movimiento` nuevo se duplica en las demás cuentas (`MovimientoOrigenId` apunta al original). Fecha, monto, descripción y estado se propagan (`_CAMPOS_MOV_COMPARTIDO`), y si se borra uno se borra todo el grupo (`_grupo_movimiento`).
+  - La clasificación es de cada familia: la copia toma la categoría y subcategoría del mismo nombre si existen (`_clasificacion_equivalente`), y reclasificar no se propaga.
+- **Transferencias:** no crean movimientos, así que en las copias se ven como un gasto o ingreso espejo con el `TransferenciaId` de la original (`_espejo_transferencia`): no suman en los totales, solo se reversan desde la familia donde se hicieron y se anulan con ella. Un espejo nunca se copia como un movimiento más (`_sincronizar_movimientos()` lo salta). CDT y préstamos solo mueven el saldo, igual que en la familia original.
+- **Tarjetas:** cada `CompraTarjeta` se duplica igual (`CompraTarjetaOrigenId`, `_copia_compra`, `_sincronizar_compras`), enlazada a la copia de su gasto. Saldo, cuotas, tasa, fecha, descripción y estado se propagan (`_CAMPOS_COMPRA_COMPARTIDA`). El reparto entre etiquetas usa las del mismo nombre: al compartir se crean las que falten; después solo se usan las que existan, y editar el reparto no se propaga. Los pagos aplican a las compras de la familia donde se hacen (`PagoTarjetaAplicacion`) y el saldo de las compras se propaga. Por eso `estado_cuenta_tarjeta()` traduce los abonos de pagos hechos en otra familia a las compras de la tarjeta propia, y anular o eliminar un movimiento revierte las aplicaciones de todo su grupo. Día de corte, día de pago, cuota de manejo y `CuentaUltimoCargoCorte` también se sincronizan, para que los cargos del corte no se registren dos veces.
+- Un movimiento cuya copia u original viene de otro módulo no se anula ni se elimina desde ninguna familia (`_exigir_movimiento_simple`).
+- `dejar_de_compartir()` y `eliminar_cuenta()` llaman a `_desvincular_cuenta()`: la familia que sale conserva su cuenta y su historial como independientes. Una cuenta compartida no se vuelve bolsillo ni cambia de moneda.
+
+## Cuentas y tarjetas en otra moneda
+
+- En lo que es de una cuenta o tarjeta, los montos se escriben con `moneda_de(cuenta)` de `views/finanzas` (o `svc.fmt_monto(valor, cuenta.moneda)`), nunca con `moneda()` de `views/common.py`, que siempre es en pesos; los campos llevan `**formato_campo(es_moneda_base(cuenta))` (o `input_monto()`).
+- Las cuotas, los intereses y el reparto entre etiquetas de una tarjeta se redondean con `svc.unidad_moneda(cuenta)`: al peso en COP y al centavo en otras monedas.
+- El pago de un préstamo propone la cuenta principal si es de su moneda; si no, la cuenta del préstamo (`_selector_cuenta(preferida=)`).
+- **Pagar algo en pesos con otra moneda:** los créditos y el costo de las listas de compras son siempre en pesos. Si se pagan con una cuenta o tarjeta en otra moneda, `input_sale_de_cuenta()` (`views/finanzas`) pide cuánto salió de ella y va como `monto_cuenta=` a `pagar_cuota_credito()`, `registrar_abono_capital_credito()`, `finalizar_lista_compra()` y `asentar_gasto_lista()`: el Gasto (y su reparto por pasillo y etiquetas) queda por ese monto y `_importe_en_cuenta()` rechaza el pago si falta. Nunca descontar un importe en pesos de una cuenta sin pasar por ahí.
+- **Recurrentes:** su monto está en la moneda de su cuenta. Al registrarlo o editarlo con una cuenta en otra moneda no se propone ese monto: hay que escribirlo (`registrar_ocurrencia_recurrente()` lo rechaza sin `monto=`).
+- **Totales en pesos:** los movimientos de cuentas en otra moneda no suman en los ingresos y gastos del mes, la tendencia, los gastos por categoría ni el presupuesto (`_en_moneda_base()`, ya incluida en `_partes_movimientos()`); siguen en Transacciones con «Otra moneda» en la columna «Presupuesto». Por eso, de una cuenta privada en otra moneda los demás no ven ningún gasto (`_filtro_movimientos()`, `recurrentes_visibles()`). El Dashboard avisa si hay cuentas, CDT o préstamos en otra moneda (`ResumenInicio.cuentas_otra_moneda`, `cdts_otra_moneda`, `prestamos_otra_moneda`; los dos últimos siguen pendientes aunque se cierre su cuenta).
+
+## Recurrentes
+
+- **Recurrentes automáticos:** con `MovimientoRecurrenteAutomatico`, `_recurrentes_automaticos()` en `app.py` llama a `svc.registrar_recurrentes_automaticos()` una vez al día por sesión y familia, al abrir la app (no hay proceso en segundo plano). Cada ocurrencia va en su transacción; si una falla, ese recurrente queda pendiente para registrarlo a mano. Con rol `L` no se hace nada.
+- Recurrentes no pide las cuentas en la página (cada recurrente trae la suya en `recurrentes_visibles()`); solo sus ventanas usan `listar_cuentas(con_bolsillos=False)`. «Registrar todos» (`registrar_pendientes_recurrentes()`) no llama a `registrar_ocurrencia_recurrente()` por cada una: usa la cuenta y la clasificación ya cargadas y envía juntos los movimientos y luego sus compras (solo el abono a una tarjeta va aparte). Un cambio en cómo se registra una ocurrencia va en los dos; el cupo, el saldo y el `Movimiento` salen de funciones comunes con `registrar_movimiento()` (`_cupo_tras_movimiento()`, `_mover_saldo()`, `_nuevo_movimiento()`).
+
+## Consultas de Mis Cuentas
+
+- Mis Cuentas arma los bolsillos de cada cuenta con la misma lista (`listar_cuentas(con_bolsillos=False)`; no usar ahí `cuenta.bolsillos` ni `bolsillos_activos()`, que consultarían cuenta por cuenta), toma el resumen de compras del estado de cada tarjeta (`EstadoTarjeta.n_compras`, `saldo_compras`) y pide `listar_cdts(con_pagos=False)` y `estados_cuenta_tarjetas(con_reparto=False)`. Sus ventanas de «Opciones» piden las cuentas una vez (`_cuentas_en_ventana()`).
